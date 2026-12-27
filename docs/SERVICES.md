@@ -9,6 +9,16 @@
 | 向量编码 | C++17、ONNX Runtime，workers/semantic | 由索引器按需拉起，空闲约 45 秒退出。没有权重也能进行普通搜索 |
 | 桌面与窗口 | C++、QML，apps/desktop | 窗口、菜单、通知、控件和授权提示依附图形会话。音量、网络等访问现有系统服务 |
 
+## 登录桌面上的设备与提醒
+
+**切换声音输出**　在控制中心点击音量数值旁的箭头，或在设置的「设备与输出」中点「音频输出」。点击目标旁的「使用」。音量与静音仍由 `wpctl` 优先读取，在支持 PulseAudio 协议的服务上通过 `pactl` 列出设备、设置默认输出和回读。支持 PipeWire 的 `pipewire-pulse`。旧设备消失或被替换时请点「刷新」。新播放的声音使用默认输出，已经播放的应用可能自行固定了设备。
+
+**日历提醒**　从顶栏日期打开日历，选择日期后输入事项。需要通知时点「设置时间」，输入本地 24 小时时刻再添加。纯日期事项仍然可用。提前勾选或删除可取消待发提醒。到期后会记录在本机通知中心，勿扰时不弹出横幅。定时检查依靠桌面会话运行，锁屏期间会延后，离线退出期间错过的事项在登录桌面后补发。未接入云端日历。
+
+**应用通知**　独立桌面使用 `--notifications` 尝试注册 `org.freedesktop.Notifications`。系统已有通知服务时不会替换它。支持点击正文触发默认动作，最多显示三个操作按钮。桌面只给发布应用回送动作键，应用自行处理。普通操作后关闭，应用声明常驻时可继续操作。更新通知后旧按钮失效，过期、发送方退出或锁屏时移除回调。不会把外部动作带入下次登录。
+
+可以在编译好的桌面目录执行 `bash tests/system.sh` 测试设备选择和移除。安装 Python GObject 绑定后，运行 `/usr/bin/python3 -IB tests/notifications.py` 对独立会话执行点击与应用信号检查。日历测试使用 `QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software qmltestrunner -input tests/tst_calendarreminders.qml`，需安装 Qt 5 的 QtTest QML 模块。
+
 ## 安装和启用
 
 **搜索与索引 R2**　桌面和独立索引服务需要成对升级。先退出旧桌面并停止旧索引服务，再启用同版程序。R2 使用本地协议 v2，旧版握手不会进入查询阶段。只更新便携包不会替换已安装的 systemd 单元。首次体验可在独立 Wayland 会话中运行 `TANDEM_INDEX_MODE=embedded ./run.sh --offline --fresh`。
