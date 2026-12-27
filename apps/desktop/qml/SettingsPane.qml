@@ -6,6 +6,7 @@ import QtQuick.Layouts 1.15
 Item {
     id: pane
     property string appId: "settings"
+    property bool dateOpen: false
     objectName: "settingsPane_"+appId
     function command(key){if(key==="settings"){desk.showApp("settings");return true}return false}
     readonly property var shortcuts: (desk.assistantInstalled ?
@@ -22,7 +23,8 @@ Item {
         ScrollBar.vertical:ScrollBar{policy:ScrollBar.AsNeeded}
         Loader{
             id:inner;x:Math.max(16,Math.min(30,scroller.width*.05));y:20;width:scroller.width-x*2
-            sourceComponent:appId==="keys"?keys:appId==="guide"?guide:appId==="about"?about:settings
+            sourceComponent:appId==="keys"?keys:appId==="guide"?guide:appId==="about"?about:pane.dateOpen?datePage:settings
+            onLoaded:scroller.contentY=0
         }
     }
     Component {
@@ -53,6 +55,15 @@ Item {
                             Rectangle{visible:theme.checked;width:7;height:7;radius:4;color:desk.accent;anchors.right:parent.right;anchors.rightMargin:12;y:61}
                         }
                     }
+                }
+            }
+            RowLayout {
+                width:parent.width;spacing:10
+                Caption {text:"日期与时间";strong:true;px:15;Layout.fillWidth:true}
+                Caption {visible:parent.width>300;text:Qt.formatDateTime(desk.today,"M月d日  HH:mm");color:desk.muted;px:13}
+                WishButton {
+                    objectName:"settingsAction_datetime";text:"查看详情";implicitHeight:29
+                    Accessible.name:"查看日期与时间";onClicked:pane.dateOpen=true
                 }
             }
             Column {
@@ -194,6 +205,98 @@ Item {
                 }
             }
             DeviceSettings { width: parent.width }
+        }
+    }
+    Component {
+        id:datePage
+        Column {
+            id:clockPage
+            objectName:"settings-datetime"
+            spacing:14
+            property date now:new Date()
+            readonly property var info:systemServices.timeInfo
+            readonly property bool active:visible && !systemServices.locked
+            readonly property int offset:-now.getTimezoneOffset()
+            function padded(n){return (n<10?"0":"")+n}
+            function value(key){
+                if(info.available!==true)return "—"
+                if(key==="Timezone")return info.Timezone || "未知"
+                if(key==="NTP"){
+                    if(info.CanNTP===false)return "系统未提供"
+                    return info.NTP===true?"已启用":info.NTP===false?"已关闭":"未知"
+                }
+                return info.NTPSynchronized===true?"已同步":info.NTPSynchronized===false?"未同步":"未知"
+            }
+            Timer {interval:1000;repeat:true;running:clockPage.active;onTriggered:clockPage.now=new Date()}
+            // NTPSynchronized can change without a PropertiesChanged signal.
+            Timer {
+                interval:30000;repeat:true;triggeredOnStart:true;running:clockPage.active
+                onTriggered:systemServices.refreshTime()
+            }
+            Connections {
+                target:systemServices;enabled:clockPage.active
+                function onTimeSettingsChanged(){reread.restart()}
+            }
+            Timer {id:reread;interval:250;onTriggered:if(clockPage.active)systemServices.refreshTime()}
+            RowLayout {
+                width:parent.width;spacing:10
+                WishButton {
+                    objectName:"datetime-back";text:"返回";Accessible.name:"返回设置"
+                    onClicked:pane.dateOpen=false
+                }
+                Caption {text:"日期与时间";strong:true;px:18;Layout.fillWidth:true}
+                WishButton {
+                    objectName:"datetime-refresh";enabled:!systemServices.timeBusy
+                    text:enabled?"刷新":"读取中";onClicked:systemServices.refreshTime()
+                }
+            }
+            Rectangle {
+                width:parent.width;height:134;radius:16;color:desk.paper;border.color:desk.line
+                Column {
+                    anchors.centerIn:parent;spacing:3
+                    Caption {
+                        anchors.horizontalCenter:parent.horizontalCenter;color:desk.muted;px:14
+                        text:Qt.formatDate(clockPage.now,"yyyy 年 M 月 d 日")+"  星期"+"日一二三四五六"[clockPage.now.getDay()]
+                    }
+                    Caption {
+                        objectName:"datetime-clock";anchors.horizontalCenter:parent.horizontalCenter
+                        text:Qt.formatTime(clockPage.now,"HH:mm:ss");px:clockPage.width<270?32:40;strong:true
+                    }
+                    Caption {
+                        anchors.horizontalCenter:parent.horizontalCenter;px:13;color:desk.accent
+                        text:"本地时间  UTC"+(clockPage.offset<0?"−":"+")+
+                             clockPage.padded(Math.floor(Math.abs(clockPage.offset)/60))+":"+
+                             clockPage.padded(Math.abs(clockPage.offset)%60)
+                    }
+                }
+            }
+            Column {
+                width:parent.width
+                Repeater {
+                    model:[["Timezone","系统时区"],["NTP","网络校时 (NTP)"],["NTPSynchronized","系统时钟"]]
+                    Item {
+                        width:parent.width;height:Math.max(46,result.implicitHeight+18)
+                        Caption {width:parent.width*.48;anchors.verticalCenter:parent.verticalCenter;text:modelData[1]}
+                        Caption {
+                            id:result;objectName:"datetime-"+modelData[0]
+                            anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter
+                            horizontalAlignment:Text.AlignRight;width:parent.width*.52
+                            text:clockPage.value(modelData[0]);strong:true
+                            wrapMode:Text.WrapAnywhere;elide:Text.ElideNone
+                        }
+                        Rectangle {anchors.bottom:parent.bottom;width:parent.width;height:1;color:desk.line}
+                    }
+                }
+            }
+            Caption {
+                objectName:"datetime-status";width:parent.width;px:13;color:desk.muted
+                wrapMode:Text.Wrap;elide:Text.ElideNone
+                text:clockPage.info.available===undefined?"正在读取系统时间服务…":
+                     !clockPage.info.available?"系统时间服务不可用。上方显示本机时钟，无法核实时区和同步状态。":
+                     clockPage.info.NTP===true && clockPage.info.NTPSynchronized===false?
+                        "网络校时已启用，系统时钟尚未同步。请检查网络连接后刷新。":
+                        "校时状态由系统报告，每 30 秒刷新一次。"
+            }
         }
     }
     Component {

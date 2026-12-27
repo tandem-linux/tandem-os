@@ -52,6 +52,9 @@ public:
     TD_INT(batteryPercent)
     TD_BOOL(charging)
     TD_TEXT(batteryStatus)
+    TD_BOOL(timeBusy)
+    Q_PROPERTY(QVariantMap timeInfo READ timeInfo NOTIFY changed)
+    QVariantMap timeInfo() const { return state.value("timeInfo").toMap(); }
     TD_BOOL(mediaAvailable)
     TD_BOOL(mediaPlaying)
     TD_BOOL(mediaCanPlay)
@@ -93,6 +96,8 @@ public:
         debounce(mediaDelay,[this]{ readPlayers(); },100);
         debounce(radioDelay,[this]{ readWifi(); readBluetooth(); },180);
         debounce(sessionDelay,[this]{ readSession(); readLocker(); },180);
+        system.connect(timedate,timedatePath,properties,"PropertiesChanged",this,
+                       SLOT(timePropertiesChanged(QString,QVariantMap,QStringList)));
         for (auto bus : {session,system}) {
             bus.connect("","",properties,"PropertiesChanged",this,
                         SLOT(changedProperties(QString,QVariantMap,QStringList)));
@@ -119,6 +124,23 @@ public:
     Q_INVOKABLE void refresh() {
         readBattery(); readLight(); readAudio(); readWifi(); readBluetooth();
         readPlayers(); readSession(); readLocker(); readPower();
+    }
+    // timedated exits when idle. Only the open date and time view requests
+    // this snapshot. Missing or wrongly typed properties must stay unknown.
+    Q_INVOKABLE void refreshTime() {
+        if (timeBusy()) return;
+        put("timeBusy",true);
+        call(system,timedate,timedatePath,properties,"GetAll",{timedate},[this](Reply reply){
+            const auto values=map(reply);
+            QVariantMap info{{"available",ok(reply)}};
+            const auto zone=values.value("Timezone");
+            if (zone.type()==QVariant::String && !zone.toString().isEmpty())
+                info.insert("Timezone",zone);
+            for (QString key : {"CanNTP","NTP","NTPSynchronized"})
+                if (values.value(key).type()==QVariant::Bool) info.insert(key,values.value(key));
+            put("timeInfo",info);
+            put("timeBusy",false);
+        },3500,false,true);
     }
     Q_INVOKABLE void setWifi(bool enabled) {
         if (!wifiAvailable()) return fail(wifiStatus());
@@ -252,6 +274,7 @@ public:
     }
 signals:
     void changed();
+    void timeSettingsChanged();
     void lockedChanged();
     void windowSessionChanged();
     void taskSessionInvalidated();
@@ -259,6 +282,9 @@ signals:
     void lockResult(bool success,QString message);
 
 private slots:
+    void timePropertiesChanged(const QString &iface,const QVariantMap &,const QStringList &) {
+        if (iface==timedate) emit timeSettingsChanged();
+    }
     void changedProperties(const QString &iface,const QVariantMap &fields,const QStringList &invalidated) {
         if (iface==playerIface && (fields.isEmpty() || fields.size()!=1 || !fields.contains("Position")))
             queue(mediaDelay);
@@ -301,6 +327,7 @@ private:
     using Bus = QDBusConnection;
     Bus session=Bus::sessionBus(),system=Bus::systemBus();
     const QString properties="org.freedesktop.DBus.Properties";
+    const QString timedate="org.freedesktop.timedate1",timedatePath="/org/freedesktop/timedate1";
     const QString nm="org.freedesktop.NetworkManager",nmPath="/org/freedesktop/NetworkManager";
     const QString playerPrefix="org.mpris.MediaPlayer2.",playerPath="/org/mpris/MediaPlayer2",
                   playerIface="org.mpris.MediaPlayer2.Player";
@@ -337,9 +364,9 @@ private:
         emit feedback(message);
     }
     void call(Bus bus,QString service,QString path,QString iface,QString method,
-              QVariantList args,Handler handler,int timeout=2200,bool interactive=false) {
+              QVariantList args,Handler handler,int timeout=2200,bool interactive=false,bool autoStart=false) {
         QDBusMessage request=QDBusMessage::createMethodCall(service,path,iface,method);
-        request.setAutoStartService(false);
+        request.setAutoStartService(autoStart);
         request.setInteractiveAuthorizationAllowed(interactive);
         request.setArguments(args);
         // With no system bus, Qt can return an already-completed failure.
@@ -381,7 +408,11 @@ private:
             return QCoreApplication::applicationFilePath();
         return {};
 #else
-        if (name=="swaylock") return QStandardPaths::findExecutable(name);
+        if (name=="swaylock") {
+            const QString path=QCoreApplication::applicationDirPath()+"/session/tandem-lock";
+            if (QFileInfo(path).isExecutable()) return path;
+            return QStandardPaths::findExecutable(name);
+        }
         auto path="/usr/bin/"+name;
         return QFileInfo(path).isExecutable()?path:QString();
 #endif

@@ -20,6 +20,8 @@ struct Fixture : QDBusVirtualObject {
     bool playing=true,wifi=true,bluetooth=true,locked=false;
     int next=0,saver=0,power=0;
     int sessionReads=0;
+    int timeReads=0;
+    QVariantMap timeProperties;
     bool holdManager=false;
     QList<QDBusMessage> held;
     QVariantMap idle{{"PreparingForSleep",false},{"PreparingForShutdown",false}};
@@ -42,6 +44,13 @@ struct Fixture : QDBusVirtualObject {
         auto send=[&](QVariant v){return bus.send(m.createReply(v));};
         auto prop=[&](QVariant v){return send(QVariant::fromValue(QDBusVariant(v)));};
         auto done=[&](){return bus.send(m.createReply());};
+        if (m.path()=="/org/freedesktop/timedate1") {
+            VERIFY(m.interface()=="org.freedesktop.DBus.Properties" && method=="GetAll");
+            VERIFY(iface=="org.freedesktop.timedate1" && m.signature()=="s");
+            VERIFY(m.autoStartService() && !m.isInteractiveAuthorizationAllowed());
+            ++timeReads;
+            return send(timeProperties);
+        }
         if (deviceServer && m.path()=="/test" && m.interface()=="org.tandem.Test.Devices") {
             if (method=="State" && m.signature().isEmpty()) {
                 QJsonObject state{{"wifi",wifi},{"bluetooth",bluetooth},{"scans",scans},
@@ -204,6 +213,45 @@ static int serveDevices(QCoreApplication &app) {
     bus.connect("","/org/freedesktop/DBus/Local","org.freedesktop.DBus.Local",
                 "Disconnected",&app,SLOT(quit()));
     return app.exec();
+}
+
+static void verifyTime(SystemServices &api,Fixture &fake,QDBusConnection &bus) {
+    const QString service="org.freedesktop.timedate1";
+    VERIFY(api.timeInfo().isEmpty() && !api.timeBusy());
+    api.refreshTime();
+    WAIT(!api.timeBusy());
+    VERIFY(api.timeInfo().value("available")==false && !api.timeInfo().contains("NTP"));
+    VERIFY(bus.registerService(service));
+    fake.timeProperties={{"Timezone","Asia/Shanghai"},{"CanNTP",true},{"NTP",true},{"NTPSynchronized",false}};
+    api.refreshTime();
+    api.refreshTime();
+    WAIT(!api.timeBusy());
+    VERIFY(fake.timeReads==1 && api.timeInfo().value("available")==true);
+    VERIFY(api.timeInfo().value("Timezone")=="Asia/Shanghai" && api.timeInfo().value("CanNTP")==true);
+    VERIFY(api.timeInfo().value("NTP")==true && api.timeInfo().value("NTPSynchronized")==false);
+    bool changed=false;
+    auto listener=QObject::connect(&api,&SystemServices::timeSettingsChanged,[&]{changed=true;});
+    fake.timeProperties["NTPSynchronized"]=true;
+    auto signal=QDBusMessage::createSignal("/org/freedesktop/timedate1",
+                                          "org.freedesktop.DBus.Properties","PropertiesChanged");
+    signal<<service<<QVariantMap{{"NTPSynchronized",true}}<<QStringList{};
+    VERIFY(bus.send(signal));
+    WAIT(changed);
+    QObject::disconnect(listener);
+    VERIFY(fake.timeReads==1); // No subscriber page to trigger a fresh read.
+    api.refreshTime();
+    WAIT(!api.timeBusy());
+    VERIFY(api.timeInfo().value("NTPSynchronized")==true);
+    fake.timeProperties={{"CanNTP",false},{"NTP",false},{"NTPSynchronized","yes"},{"Timezone",42}};
+    api.refreshTime();
+    WAIT(!api.timeBusy());
+    VERIFY(api.timeInfo().value("CanNTP")==false && api.timeInfo().value("NTP")==false);
+    VERIFY(!api.timeInfo().contains("NTPSynchronized") && !api.timeInfo().contains("Timezone"));
+    VERIFY(bus.unregisterService(service));
+    api.refreshTime();
+    WAIT(!api.timeBusy());
+    VERIFY(api.timeInfo().size()==1 && api.timeInfo().value("available")==false);
+    qInfo()<<"timedated: read-only activation, missing service, mixed NTP states, invalid properties, service loss: OK";
 }
 
 static void verifyPower(SystemServices &api,Fixture &fake,const QDBusConnection &bus,int &failed) {
@@ -392,6 +440,7 @@ int main(int argc,char **argv) {
     api.setWifi(true);api.setBluetooth(true);api.setVolume(55);api.setBrightness(80);api.media("next");
     api.lock();VERIFY(rejected==1 && failed==5);
     qInfo()<<"Unavailable state: OK";
+    verifyTime(api,backend,bus);
     for (QString service : {"org.mpris.MediaPlayer2.test","org.freedesktop.NetworkManager","org.bluez",
                             "org.freedesktop.ScreenSaver","org.freedesktop.login1"})
         VERIFY(bus.registerService(service));

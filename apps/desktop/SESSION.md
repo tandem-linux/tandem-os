@@ -33,6 +33,22 @@ sudo apt install ./tandem-os_4.0.0-1_amd64.deb
 - 此保护依赖活动的本地 logind 会话、支持会话锁协议的合成器和正常工作的 swaylock。logind 的 InhibitDelayMaxSec 限制了睡眠前的最大等待时间。强制休眠、锁屏程序失败或缺失 logind 时无法保证睡眠前锁定。首次使用请先在目标设备上验证手动锁屏、密码解锁和睡眠恢复。离开机器前应确认锁屏实际生效。
 - 如果空闲监控进程意外退出，启动器关闭对应的桌面与 Sway 会话。会话清理只处理本次启动的进程和 IPC 套接字。桌面运行需要可用的 Wayland 图形驱动。电源、背光、网络等权限仍受系统策略限制，详见 SYSTEM.md。
 
+## 锁屏外观
+
+装有 `session/tandem-lock` 的版本会在锁屏后直接显示日期、时间、用户名和密码框。键盘始终可以输入，按退格删除、Esc 清空、回车验证。大写锁定和验证失败会显示在密码框下方。锁屏使用会话壁纸，和 SDDM 登录页分开。可在「设置 → 日期与时间 → 查看详情」核对本机时区、网络校时服务和同步状态。
+
+这个版本基于 [Debian 13 的 swaylock 1.8.2 源码](https://packages.debian.org/source/trixie/swaylock)。定制部分只负责绘制和时钟刷新，界面不读取密码内容，仅按缓冲区长度画出有限数量的圆点。快捷键、菜单和空闲锁定仍由同一套 Wayland 锁和系统 PAM 处理。安装时保留发行版的 swaylock 和 PAM 配置。未安装定制程序时调用系统自带的 swaylock。
+
+在 Debian 13 构建环境准备 `build-essential pkg-config meson ninja-build libpam0g-dev libaudit-dev libgdk-pixbuf-2.0-dev libpango1.0-dev libcairo2-dev libxkbcommon-dev libwayland-dev wayland-protocols python3 curl`，在源码根目录执行以下命令。脚本会校验上游归档的 SHA-256，强制启用 PAM，再生成二进制、许可证和校验清单。输出目录必须是全新目录。
+
+~~~bash
+curl -fLO https://deb.debian.org/debian/pool/main/s/swaylock/swaylock_1.8.2.orig.tar.gz
+bash platform/session/locker/build.sh swaylock_1.8.2.orig.tar.gz ./locker-output
+export TANDEM_LOCK_DIR="$PWD/locker-output"
+~~~
+
+后续在同一环境运行 `platform/session/stage.sh` 或镜像构建脚本。桌面程序也需要从本次源码构建，旧桌面的菜单入口仍直接调用系统自带的 swaylock。
+
 ## 可选的 SDDM 主题
 
 仅适用于已使用 SDDM Qt 6 的机器。其他登录管理器可以选择 Wayland 会话，但不会读取这个主题。无需更改默认登录管理器。先在现有图形桌面内用测试模式预览，不输入真实密码。

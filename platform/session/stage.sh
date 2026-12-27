@@ -70,6 +70,15 @@ for file in "$root"/*.md "$root"/LICENSE* "$root"/COPYING*; do
 done
 install -m644 "$here/../../apps/desktop/SESSION.md" "$app/"
 install -m755 "$here"/{start,desktop,lock}.sh "$app/session/"
+if [[ -n ${TANDEM_LOCK_DIR:-} ]]; then
+    locker=$(realpath -e "$TANDEM_LOCK_DIR")
+    check_amd64 "$locker/tandem-lock"
+    (cd "$here/locker" && sha256sum prepare.py tandem-face.h build.sh) | cmp - "$locker/source.sha256"
+    (cd "$locker" && sha256sum tandem-lock swaylock.LICENSE) | cmp - "$locker/binary.sha256"
+    install -m755 "$locker/tandem-lock" "$app/session/"
+    install -m644 "$locker/swaylock.LICENSE" "$app/session/"
+    agentdeps+="libpangocairo-1.0-0, libpango-1.0-0, libcairo2, libgdk-pixbuf-2.0-0, libpam0g, fonts-noto-cjk, "
+fi
 install -m644 "$here/sway.conf" "$app/session/"
 install -m644 "$here/tandem.desktop" "$sessions/"
 cp -a -- "$here/sddm/." "$greeter/"
