@@ -369,7 +369,13 @@ int main(int argc,char **argv){
         && !args.contains("--windowed") && !args.contains("--aci-windows") && getuid()!=0;
     ctx->setContextProperty("sddmSession",sddm);
     if(sddm)ctx->setContextProperty("loginPreferences",new LoginPreferences(&view,system,cards));
-    if(sddm && qgetenv("TANDEM_LOGIN_VIEWER")=="1")new WifiPrompt(&view,system);
+    if(sddm && qgetenv("TANDEM_LOGIN_VIEWER")=="1"){
+        new WifiPrompt(&view,system);
+        system.setPairingView([window=QPointer<QWindow>(&view)]{
+            return window && window->isVisible() && window->isActive();
+        });
+        QObject::connect(&view,&QWindow::activeChanged,&system,&SystemServices::pairingFocusChanged);
+    }
     ctx->setContextProperty("taskSession",&taskSession);
     ctx->setContextProperty("calendarSession",&calendarSession);
     ctx->setContextProperty("volumeSession",&volumeSession);

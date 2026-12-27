@@ -51,6 +51,7 @@ Item {
     function welcome(){dismiss();inWelcome=true}
     function askPower(action){dismiss();requestedPower=action}
     function lockScreen(){
+        pairing.cancel()
         if(requestedPower==="logout")requestedPower=""
         // Revoke on intent, even if the lock service is absent or fails.
         sessionNotices.revokeActions()
@@ -76,6 +77,7 @@ Item {
             else if(desk.ready)entry.reveal()
         }
         function onTaskSessionInvalidated(){
+            pairing.cancel()
             if(desk.requestedPower==="logout")desk.requestedPower=""
             sessionNotices.revokeActions()
         }
@@ -623,7 +625,7 @@ Item {
     property double requestPhotoEpoch:0
     readonly property string requestWindows: {
         if(!(windowActions.enabled || trackingRequest) || !ready || !active || inWelcome || systemServices.locked ||
-           (panel && panel!=="assistant") || menu.visible || tiles.modalOpen || requestedPower || stage || pinZone ||
+           pairing.visible || (panel && panel!=="assistant") || menu.visible || tiles.modalOpen || requestedPower || stage || pinZone ||
            snapPreview || fileOps.busy || !Window.active) return ""
         var rows=[],allowed=["files","notes","settings","studio"]
         if(allowed.indexOf(active.appId)<0)return ""
@@ -689,7 +691,7 @@ Item {
         return true
     }
     function pointerStart(x,y){
-        if(systemServices.locked || windowReview.hits(x,y))return
+        if(pairing.visible || systemServices.locked || windowReview.hits(x,y))return
         if(recovery.visible && recovery.contains(recovery.mapFromItem(desk,x,y)))return
         if(albumCard.visible && albumCard.contains(albumCard.mapFromItem(desk,x,y)))return
         if(inWelcome||requestedPower||panel||menu.visible||tiles.modalOpen||y<barH||y>=dockY)return
@@ -846,6 +848,14 @@ Item {
     LayoutRestore {id:recovery;z:295}
     WindowReview {id:windowReview;z:300}
     Welcome {id:entry;anchors.fill:parent;z:400}
+    PairingPrompt {
+        id:pairing;z:420
+        allowed:desk.ready && !desk.inWelcome && !desk.requestedPower && !systemServices.locked &&
+                !menu.visible && !tiles.modalOpen && !windowReview.preview && !recovery.deciding &&
+                !!desk.deviceBrowser && desk.deviceBrowser.visible && desk.deviceBrowser.page==="bluetooth" &&
+                (desk.deviceBrowser.compact ? desk.panel==="controls" && controls.detail==="bluetooth" :
+                 !desk.panel && !!desk.active && desk.active.appId==="settings")
+    }
     Shortcut {sequence:"Ctrl+Alt+L";onActivated:desk.lockScreen()}
     Shortcut {sequence:"Ctrl+Shift+N";enabled:!desk.active||desk.active.appId!=="files";onActivated:desk.openPanel("notifications")}
     Shortcut {sequence:"Ctrl+Alt+W";onActivated:desk.welcome()}

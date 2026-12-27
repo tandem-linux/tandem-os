@@ -37,7 +37,10 @@ struct Fixture : QDBusVirtualObject {
     bool deviceServer=false;
     bool paired=false,connected=false,deny=false;
     bool deferBt=false,holdBt=false;
-    int btDisconnects=0;
+    int btDisconnects=0,btCancels=0;
+    QString agentPath,agentClient;
+    QDBusMessage pairCall;
+    QString btAlias="Test headset";
     QString btAddress="01:02:03:04:05:06",btAdapter="/org/bluez/hci0";
     QByteArray ssid="Tandem guest";
     QString active="/active",ap="/ap",station="/devices/wlan";
@@ -47,7 +50,7 @@ struct Fixture : QDBusVirtualObject {
         return QDBusObjectPath(active=="/" ? "/" : ap);
     }
     QVariantMap headset() const {
-        return {{"Alias","Test headset"},{"Address",btAddress},{"RSSI",short(-40)},
+        return {{"Alias",btAlias},{"Address",btAddress},{"RSSI",short(-40)},
                 {"Adapter",QVariant::fromValue(QDBusObjectPath(btAdapter))},
                 {"Paired",paired},{"Connected",connected}};
     }
@@ -206,6 +209,33 @@ struct Fixture : QDBusVirtualObject {
         }
         if (method=="StartDiscovery") {++btStarts;return done();}
         if (method=="StopDiscovery") {++btStops;return done();}
+        if(method=="RegisterAgent" || method=="UnregisterAgent"){
+            VERIFY(m.path()=="/org/bluez" && m.interface()=="org.bluez.AgentManager1");
+            const auto path=m.arguments().first().value<QDBusObjectPath>().path();
+            if(method=="RegisterAgent"){
+                VERIFY(agentPath.isEmpty() && m.signature()=="os" && m.arguments()[1]=="DisplayYesNo");
+                agentPath=path;agentClient=m.service();
+            }else{
+                VERIFY(m.service()==agentClient && path==agentPath);
+                agentPath.clear();agentClient.clear();
+            }
+            return done();
+        }
+        if(method=="CancelPairing"){
+            ++btCancels;
+            VERIFY(m.service()==agentClient && m.path()=="/org/bluez/hci0/dev_test");
+            if(pairCall.type()==QDBusMessage::MethodCallMessage){
+                bus.send(pairCall.createErrorReply("org.bluez.Error.Canceled","Canceled"));
+                pairCall=QDBusMessage();
+            }
+            return done();
+        }
+        if (method=="Pair" && !agentPath.isEmpty()){
+            VERIFY(!paired && m.service()==agentClient && m.path()=="/org/bluez/hci0/dev_test");
+            m.setDelayedReply(true);
+            pairCall=m;
+            return true;
+        }
         if (method=="Pair") {VERIFY(!paired);paired=true;return done();}
         if (method=="Connect") {VERIFY(paired);connected=true;return done();}
         if (method=="Get") {
@@ -920,6 +950,75 @@ int main(int argc,char **argv) {
     api.chooseDevice(btList,0,-1);
     VERIFY(!api.deviceBusy() && backend.btDisconnects==1 && backend.paired && !backend.btSets && api.bluetooth());
     qInfo()<<"BlueZ disconnect: service target, cancellation, lock, permission and readback without unpairing: OK";
+    bool foreground=true;
+    api.setPairingView([&]{return foreground;});
+    backend.paired=false;
+    auto challenge=[&](QDBusConnection from,QString device,uint number){
+        auto request=QDBusMessage::createMethodCall(backend.agentClient,backend.agentPath,
+                                                   "org.bluez.Agent1","RequestConfirmation");
+        request<<QDBusObjectPath(device)<<number;
+        return from.asyncCall(request,3500);
+    };
+    const QString correct="/org/bluez/hci0/dev_test";
+    auto stranger=QDBusConnection::connectToBus(QDBusConnection::SessionBus,"unrelated");
+    QString previous;
+    WAIT(api.windowSessionActive());
+    scan("bluetooth");
+    api.chooseDevice(generation(),0,-1);
+    WAIT(backend.pairCall.type()==QDBusMessage::MethodCallMessage);
+    VERIFY(bus.send(backend.pairCall.createErrorReply("org.bluez.Error.InProgress","Other client")));
+    backend.pairCall=QDBusMessage();
+    WAIT(!api.deviceBusy() && backend.agentPath.isEmpty());
+    VERIFY(!backend.btCancels && api.pairingRequest().isEmpty());
+    for(const QString scenario:{"reject","timeout","switch","lock","closed","wrong owner",
+                                "wrong device","out of range","alias","address","accept"}){
+        WAIT(api.windowSessionActive());
+        scan("bluetooth");
+        api.chooseDevice(generation(),0,-1);
+        WAIT(backend.pairCall.type()==QDBusMessage::MethodCallMessage);
+        VERIFY(api.deviceBusy() && api.pairingRequest().isEmpty());
+        auto reply=challenge(scenario=="wrong owner"?stranger:bus,
+                             scenario=="wrong device"?correct+"2":correct,
+                             scenario=="out of range"?1000000u:27u);
+        if(scenario.startsWith("wrong") || scenario=="out of range"){
+            WAIT(reply.isFinished());
+            VERIFY(reply.isError() && api.pairingRequest().isEmpty());
+            api.releaseDevices();
+        }else{
+            WAIT(!api.pairingRequest().isEmpty());
+            const auto request=api.pairingRequest();
+            const auto id=request.value("id").toString();
+            VERIFY(request.size()==4 && request["number"]=="000027" && request["address"]=="05:06");
+            VERIFY(!id.isEmpty() && id!=previous);
+            api.answerPairing(previous,true);
+            previous=id;
+            VERIFY(!reply.isFinished() && api.pairingRequest()==request);
+            if(scenario=="reject")api.answerPairing(id,false);
+            if(scenario=="switch"){foreground=false;api.pairingFocusChanged();}
+            if(scenario=="closed")api.releaseDevices();
+            if(scenario=="lock"){backend.locked=true;api.refresh();WAIT(api.locked());}
+            if(scenario=="alias")backend.btAlias="Another headset";
+            if(scenario=="address")backend.btAddress="00:00:00:00:05:06";
+            if(scenario=="alias" || scenario=="address" || scenario=="accept"){
+                api.answerPairing(id,true);
+                api.answerPairing(id,true);
+            }
+            WAIT(reply.isFinished());
+            if(scenario=="accept"){
+                VERIFY(!reply.isError() && api.pairingRequest().isEmpty());
+                backend.paired=true;
+                VERIFY(bus.send(backend.pairCall.createReply()));
+                backend.pairCall=QDBusMessage();
+            }else VERIFY(reply.isError());
+        }
+        WAIT(!api.deviceBusy() && backend.agentPath.isEmpty());
+        VERIFY(api.pairingRequest().isEmpty() && backend.paired==(scenario=="accept"));
+        if(backend.paired)VERIFY(api.deviceStatus()=="已配对 Test headset");
+        foreground=true;backend.btAlias="Test headset";backend.btAddress="01:02:03:04:05:06";
+        backend.locked=false;api.refresh();
+    }
+    api.setPairingView({});
+    qInfo()<<"PASS BlueZ per-call agent, target, sender, digits, focus, lock, timeout, cancellation and readback";
     qputenv("TANDEM_TEST_TOOLS","pactl,ddcutil");
     const QString connector="sys/class/drm/card0-DP-1/";
     write(connector+"status","connected");

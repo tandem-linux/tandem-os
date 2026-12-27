@@ -1,5 +1,6 @@
 #pragma once
 
+#include "BluezPrompt.h"
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
 #include <QtCore/QElapsedTimer>
@@ -44,6 +45,15 @@ public:
     TD_BOOL(bluetoothAvailable)
     TD_BOOL(bluetooth)
     TD_TEXT(bluetoothStatus)
+    Q_PROPERTY(QVariantMap pairingRequest READ pairingRequest NOTIFY pairingRequestChanged)
+    QVariantMap pairingRequest() const {return pairing;}
+    void setPairingView(std::function<bool()> active){
+        pairingForeground=std::move(active);
+    }
+    void pairingFocusChanged(){
+        if(comparing && !canCompare())abandonComparison();
+    }
+    Q_INVOKABLE void answerPairing(const QString &id,bool accept){replyToNumber(id,accept);}
     TD_BOOL(deviceBusy)
     TD_TEXT(deviceStatus)
     TD_TEXT(devicePage)
@@ -104,6 +114,7 @@ public:
         notify.setSingleShot(true);
         connect(&poll,&QTimer::timeout,this,&SystemServices::refresh);
         connect(this,&SystemServices::lockedChanged,this,[this]{ if (locked()) releaseDevices(); });
+        connect(this,&SystemServices::windowSessionChanged,this,&SystemServices::pairingFocusChanged);
         poll.start(6000);
         debounce(volumeDelay,[this]{ writeVolume(); },80);
         debounce(lightDelay,[this]{ writeLight(); },75);
@@ -140,6 +151,7 @@ public:
         QTimer::singleShot(0,this,&SystemServices::refresh);
     }
     ~SystemServices() override {
+        pairAgent.close(system,true);
         // Transient audio and display probes can outlive a quick desktop exit.
         // Never run their callbacks during teardown. The session locker has
         // independent ownership and must remain running.
@@ -177,12 +189,14 @@ public:
         setRadio(nm,nmPath,nm,"WirelessEnabled",enabled);
     }
     Q_INVOKABLE void setBluetooth(bool enabled) {
+        if(comparing)releaseDevices();
         if (!bluetoothAvailable()) return fail(bluetoothStatus());
         setRadio("org.bluez",adapter,"org.bluez.Adapter1","Powered",enabled);
     }
     void setWifiPrompt(std::function<bool()> prompt) { wifiPrompt=std::move(prompt); }
     Q_INVOKABLE void releaseDevices() {
         ++discovery;
+        finishComparison(true);
         stopDiscovery();
         targets.clear();
         put("deviceRows",QVariantList{});
@@ -333,6 +347,7 @@ public:
 signals:
     void changed();
     void timeSettingsChanged();
+    void pairingRequestChanged();
     void lockedChanged();
     void windowSessionChanged();
     void manualAudioChange();
@@ -599,6 +614,7 @@ private:
             }
             put("bluetoothAvailable",!adapter.isEmpty());
             put("bluetooth",powered);
+            if(comparing && (!powered || adapter!=compareDevice.parent))abandonComparison();
             put("bluetoothStatus",!ok(r)?QString("蓝牙服务不可用"):adapter.isEmpty()?QString("未检测到适配器"):
                 !powered?QString("已关闭"):connected?QString("已连接 %1 台").arg(connected):QString("已开启"));
         });
@@ -645,7 +661,7 @@ private:
     // object paths, addresses, EDID and raw SSID bytes stay in this process.
     struct Target {
         QString path,parent,label,detail,action,address,security;
-        QString owner,connection; // Only for disconnect. Never follow a replacement service.
+        QString owner,connection; // Pin the service for disconnect and numeric pairing.
         bool paired=false;
         QByteArray identity;
         int strength=-1,value=-1,maximum=-1;
@@ -885,7 +901,7 @@ private:
         });
     }
 
-    // BlueZ owns the authentication UI through its default pairing agent.
+    // Use the default system agent outside the dedicated login VM.
     // Acquire and release just this client's discovery request.
     void scanBluetooth(int gen) {
         const QString dev=adapter;
@@ -919,9 +935,9 @@ private:
                             props.value("Blocked").toBool()) continue;
                         const bool paired=props.value("Paired").toBool(),live=props.value("Connected").toBool();
                         if (!paired&&!live&&!props.contains("RSSI")) continue;
+                        t.owner=reply.service();
+                        t.paired=paired;
                         if (live) {
-                            t.owner=reply.service();
-                            t.paired=paired;
                             if (t.owner.startsWith(':') && sameBluetoothDevice(t,props)) t.action="断开";
                         } else t.action=paired?"连接":"配对";
                         t.detail=t.address.right(5)+(live?" · 已连接":paired?" · 已配对":" · 附近设备");
@@ -977,8 +993,117 @@ private:
             QTimer::singleShot(250,this,[this,gen,t,remaining]{confirmBluetoothDisconnected(gen,t,remaining-1);});
         });
     }
+    // Only the login VM supplies a pairing dialog. Other desktops retain
+    // their own system agent. The unique BlueZ owner is pinned at discovery.
+    BluezPrompt pairAgent;
+    std::function<bool()> pairingForeground;
+    QVariantMap pairing;
+    quint64 pairingSerial=0;
+    bool pairingCheck=false,comparing=false;
+    void clearNumber(){
+        pairingCheck=false;
+        if(pairing.isEmpty())return;
+        pairing.clear();
+        emit pairingRequestChanged();
+    }
+    void finishComparison(bool cancel){
+        comparing=false;
+        pairAgent.close(system,cancel);
+        compareDevice=Target{};
+        clearNumber();
+    }
+    void abandonComparison(){
+        if(!comparing)return;
+        finishComparison(true);
+        bluetoothResult("已取消配对，请重新扫描");
+    }
+    bool canCompare() const {
+        return comparing && windowSessionActive() && devicePage()=="bluetooth" &&
+               bluetooth() && pairingForeground && pairingForeground();
+    }
+    Target compareDevice;
+    void replyToNumber(const QString &id,bool accept){
+        if(!comparing || !pairAgent.waiting() || id.isEmpty() || pairing.value("id")!=id)return;
+        if(!accept || !canCompare())return abandonComparison();
+        if(pairingCheck)return;
+        pairingCheck=true;
+        const auto t=compareDevice;
+        const auto gen=discovery;
+        checkWindowSession([this,gen,t,id](bool allowed){
+            if(gen!=discovery || pairing.value("id")!=id)return;
+            if(!allowed || !canCompare())return abandonComparison();
+            all(system,t.owner,t.path,"org.bluez.Device1",[this,gen,t,id,epoch=reviewEpoch](Reply r){
+                if(gen!=discovery || pairing.value("id")!=id)return;
+                if(!canCompare() || epoch!=reviewEpoch || t.parent!=adapter ||
+                   !sameBluetoothDevice(t,map(r)) || !pairAgent.confirm(system))
+                    return abandonComparison();
+                clearNumber();
+                put("deviceStatus","正在等待设备完成配对…");
+            });
+        });
+    }
+    void compareNumbers(int gen,const Target &t){
+        comparing=true;
+        compareDevice=t;
+        if(!canCompare() || !t.owner.startsWith(':'))return abandonComparison();
+        checkWindowSession([this,gen,t](bool allowed){
+            if(gen!=discovery)return;
+            if(!allowed || !canCompare())return abandonComparison();
+            const auto id=QString::number(++pairingSerial);
+            const auto path="/org/tandem/Pairing/p"+id;
+            const auto show=[this,gen,t,id](uint number){
+                if(gen!=discovery || !canCompare() || adapter!=t.parent)return abandonComparison();
+                pairing={{"id",id},{"label",t.label.left(80)},{"address",t.address.right(5)},
+                         {"number",QString::number(number).rightJustified(6,'0')}};
+                emit pairingRequestChanged();
+#ifdef TANDEM_SYSTEM_TEST
+                const int timeout=1300;
+#else
+                const int timeout=25000;
+#endif
+                QTimer::singleShot(timeout,this,[this,gen,id]{
+                    if(gen==discovery && pairing.value("id")==id)abandonComparison();
+                });
+            };
+            if(!pairAgent.open(system,t.owner,t.path,path,show,[this]{abandonComparison();})){
+                finishComparison(false);
+                return bluetoothResult("无法打开配对确认窗口，请重新扫描");
+            }
+            call(system,t.owner,"/org/bluez","org.bluez.AgentManager1","RegisterAgent",
+                 {QVariant::fromValue(QDBusObjectPath(path)),"DisplayYesNo"},[this,gen,t](Reply r){
+                if(gen!=discovery)return;
+                if(!ok(r)){
+                    finishComparison(false);
+                    return bluetoothResult("无法注册配对确认窗口 · "+error(r));
+                }
+                all(system,t.owner,t.path,"org.bluez.Device1",[this,gen,t](Reply read){
+                    if(gen!=discovery)return;
+                    const auto data=map(read);
+                    if(!canCompare() || adapter!=t.parent || !sameBluetoothDevice(t,data) ||
+                       data.value("Connected").toBool())return abandonComparison();
+                    put("deviceStatus","正在配对，请核对两台设备上的数字…");
+                    pairAgent.start();
+                    call(system,t.owner,t.path,"org.bluez.Device1","Pair",{},[this,gen,t](Reply result){
+                        if(gen!=discovery)return;
+                        const bool done=ok(result) && !pairAgent.waiting();
+                        // The operation has already returned. InProgress can
+                        // refer to a different client's existing Pair request.
+                        finishComparison(false);
+                        if(!done)return bluetoothResult("配对未完成，请检查设备是否支持数字比对");
+                        all(system,t.owner,t.path,"org.bluez.Device1",[this,gen,t](Reply status){
+                            if(gen!=discovery)return;
+                            auto expected=t;expected.paired=true;
+                            bluetoothResult(bluetooth() && t.parent==adapter && sameBluetoothDevice(expected,map(status))
+                                ? "已配对 "+t.label : "设备尚未确认，请重新扫描");
+                        });
+                    },95000);
+                });
+            });
+        });
+    }
     void pairDevice(int gen,Target t) {
         const bool pair=t.action=="配对";
+        if(pair && pairingForeground)return compareNumbers(gen,t);
         const QString iface="org.bluez.Device1";
         all(system,"org.bluez",t.path,iface,[this,gen,t,pair,iface](Reply r){
             if (gen!=discovery) return;

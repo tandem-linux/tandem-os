@@ -8,7 +8,7 @@ Debian 13 amd64 上的原生桌面环境。C++17 与 Qt Quick 5.15 / QML 负责�
 
 在「设置 → 账户与登录 → 管理」可以[暂停本机助手与新图片任务](docs/TASKS.md#暂停本机助手)。关闭后仍可按 **Ctrl+Shift+J** 查看旧回执和撤销。
 
-带本机助手的独立登录版支持[首次登录分屏](docs/AGENT.md#首次登录时分屏)。按 **Ctrl+Shift+K** 输入「打开文件和手记，左右分屏」。可以先看要打开的窗口，再授权并确认布局。在有 PipeWire 输出的系统上，也可以输入「把音量调到 30%」，核对设备后[调节或恢复音量](apps/desktop/SYSTEM.md#让助手调节音量)。按 **Alt+L** 可在支持的会话中[打开终端](apps/desktop/SESSION.md#打开终端)。
+带本机助手的独立登录版支持[首次登录分屏](docs/AGENT.md#首次登录时分屏)。按 **Ctrl+Shift+K** 输入「打开文件和手记，左右分屏」。可以先看要打开的窗口，再授权并确认布局。在有 PipeWire 输出的系统上，也可以输入「把音量调到 30%」，核对设备后[调节或恢复音量](apps/desktop/SYSTEM.md#让助手调节音量)。按 **Alt+L** 可在支持的会话中[打开终端](apps/desktop/SESSION.md#打开终端)和[Firefox](apps/desktop/SESSION.md#打开浏览器)。从控制中心进入[无线网络和蓝牙](apps/desktop/SYSTEM.md#wi-fi)，可通过系统密码框连接 Wi-Fi 或核对蓝牙设备显示的六位数字。
 
 按 **Ctrl+Shift+J** 选择已有副本的清单，再点[交付记录](docs/TASKS.md#交付记录)，可分别核对本机待办、Markdown 与第三方应用里的副本状态。
 
