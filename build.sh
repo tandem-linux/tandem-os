@@ -50,6 +50,9 @@ install_packages() {
 }
 extras() {
     local -a optional=()
+    if [[ -n ${TANDEM_BGE_ARCHIVE:-} ]]; then
+        optional+=(libonnxruntime-dev)
+    fi
     if [[ ${TANDEM_DESKTOP_SERVICES:-0} == 1 ]]; then
         optional+=(pipewire-audio pipewire-bin wireplumber pulseaudio-utils alsa-utils
                    network-manager bluez systemd-timesyncd upower rtkit wpasupplicant wireless-regdb)
@@ -73,6 +76,13 @@ sync_source() {
             --exclude='tandem-os' --exclude='tandem-indexd' --exclude='__pycache__/' \
             --chmod=D755,F644 "$src/$rel/" "$root/build/tandem-os/$rel/"
     done
+    install -d "$root/build/tandem-os/platform/systemd"
+    install -m644 "$src"/platform/systemd/tandem-indexd.{service,socket} \
+        "$root/build/tandem-os/platform/systemd/"
+    if [[ -n ${TANDEM_BGE_ARCHIVE:-} ]]; then
+        install -d "$root/build/semantic"
+        install -m644 "$src"/workers/semantic/{bge_zh.py,semantic-build.sh,semantic-worker.cpp} "$root/build/semantic/"
+    fi
     install -D -m644 "$src/workers/semantic/screen-fixture.cpp" "$root/build/screen-fixture.cpp"
     install -d "$root/build/wish-model"
     install -m644 "$src"/workers/wish-model/{frames.mjs,planner.mjs} "$root/build/wish-model/"

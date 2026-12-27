@@ -74,6 +74,18 @@ loginctl show-session "$session" -p Active -p Class -p State -p Type -p Remote -
 test "$(loginctl show-session "$session" -p Type --value)" = wayland
 test "$(loginctl show-session "$session" -p Active --value)" = yes
 pgrep -ax tandem-os
+if test -f /etc/systemd/system/tandem-vm.service.d/40-index.conf; then
+    # Inspect the service activated by the desktop. A health check must not
+    # start the worker or cause an otherwise unused socket to look healthy.
+    sock="$XDG_RUNTIME_DIR/tandem/index.sock"
+    test -S "$sock" && test ! -L "$sock" || exit 1
+    test "$(stat -c %u:%a "$sock")" = "$(id -u):600"
+    systemctl --user is-active --quiet tandem-indexd.socket
+    systemctl --user is-active --quiet tandem-indexd.service
+    pid=$(systemctl --user show -p MainPID --value tandem-indexd.service)
+    test "/proc/$pid/exe" -ef /opt/tandem/tandem-indexd
+    echo "tandem-indexd is active (PID $pid, user socket 0600)"
+fi
 swaymsg -t get_tree -r | python3 -c '
 import json,sys
 def nodes(n):

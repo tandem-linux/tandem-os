@@ -3,6 +3,14 @@
 set -euo pipefail
 : "${root:?run build.sh image}" "${work:?}" "${here:?}"
 [[ $root == "$work/root" && -x $root/build/tandem-os/apps/desktop/tandem-os ]] || exit 2
+case ${TANDEM_VM_INDEX_MODE:-embedded} in
+    embedded|service) ;;
+    *) echo 'TANDEM_VM_INDEX_MODE must be embedded or service' >&2; exit 2 ;;
+esac
+if [[ -n ${TANDEM_BGE_ARCHIVE:-} ]]; then
+    [[ ${TANDEM_VM_INDEX_MODE:-} == service && -f $TANDEM_BGE_ARCHIVE ]] ||
+        { echo 'Supply a local pinned BGE archive and enable the index service' >&2; exit 2; }
+fi
 umask 022
 dest=${TANDEM_VM_DIR:-$work/images}
 if [[ -z ${TANDEM_VM_DIR:-} ]] && mountpoint -q /mnt/h; then dest=/mnt/h/tandem-linux/vm; fi
@@ -149,6 +157,19 @@ if [[ ${TANDEM_SAMPLES:-1} == 1 ]]; then
     rmdir "$cards"
 fi
 install -m644 "$here/guest/tandem-vm.service" "$mnt/etc/systemd/system/"
+if [[ ${TANDEM_VM_INDEX_MODE:-embedded} == service ]]; then
+    # Enable only the VM user's socket. systemd passes the listening FD to
+    # the indexer at first use. No folder or content extraction is pre-approved.
+    test -x "$app/tandem-indexd" && test -x "$app/run-indexd.sh" || exit 1
+    units=/usr/lib/systemd/user
+    install -d "$mnt$units" "$mnt/etc/systemd/system/tandem-vm.service.d"
+    install -m644 "$src"/platform/systemd/tandem-indexd.{socket,service} "$mnt$units/"
+    wants=/home/tandem/.config/systemd/user/sockets.target.wants
+    chroot "$mnt" runuser -u tandem -- mkdir -pm700 "$wants"
+    chroot "$mnt" runuser -u tandem -- ln -s "$units/tandem-indexd.socket" "$wants/"
+    printf '[Service]\nEnvironment=TANDEM_INDEX_MODE=service\n' >"$mnt/etc/systemd/system/tandem-vm.service.d/40-index.conf"
+    (cd "$mnt$units" && sha256sum tandem-indexd.{socket,service}) >"$out/index-units.sha256"
+fi
 if [[ ${TANDEM_PINYIN:-0} == 1 ]]; then
     install -d -m700 -o 1000 -g 1000 "$mnt/home/tandem/.config"{,/fcitx5}
     install -m600 -o 1000 -g 1000 "$here/guest/fcitx5-profile" "$mnt/home/tandem/.config/fcitx5/profile"
@@ -159,6 +180,32 @@ if [[ -n ${TANDEM_AI_DIR:-} ]]; then
     [[ -x $app/aci-manager && -x $app/aci-mcp && -x $app/tandem-windows ]]
     bash "$here/model/install.sh" "$TANDEM_AI_DIR" "$mnt"
     install -m644 "$here/guest/tandem-ai.env" "$mnt/etc/tandem-ai.env"
+fi
+if [[ -n ${TANDEM_BGE_ARCHIVE:-} ]]; then
+    # Keep the optional encoder, model and service settings in the base image.
+    # The desktop package also upgrades older guests without ONNX Runtime.
+    semantic=/opt/tandem-ai/semantic
+    install -d -m755 "$mnt$semantic"
+    python3 -IB "$root/build/semantic/bge_zh.py" --archive "$TANDEM_BGE_ARCHIVE" "$mnt$semantic"
+    chmod 755 "$mnt$semantic/text"
+    chmod 644 "$mnt$semantic/text/"*
+    chroot "$root" sh /build/semantic/semantic-build.sh /build/semantic/semantic-worker
+    install -m755 "$root/build/semantic/semantic-worker" "$mnt$semantic/"
+    install -d "$mnt/etc/systemd/user/tandem-indexd.service.d"
+    printf '[Service]\nEnvironment=TANDEM_SEMANTIC_DIR=%s TANDEM_SEMANTIC_WORKER=%s/semantic-worker\n' \
+        "$semantic" "$semantic" >"$mnt/etc/systemd/user/tandem-indexd.service.d/20-semantic.conf"
+    (cd "$mnt$semantic" && sha256sum semantic-worker text/*) >"$out/semantic.sha256"
+    # Provide CPU information only for this probe. Keep ONNX registration
+    # diagnostics separately so the build log still shows actionable errors.
+    printf '%s\n' '{"operation":"query","value":"出差凭证"}' | \
+        timeout 25 unshare --mount --pid --fork --propagation private --mount-proc="$mnt/proc" \
+        chroot "$mnt" runuser -u tandem -- env OMP_NUM_THREADS=1 "$semantic/semantic-worker" "$semantic" \
+        2>"$out/semantic-probe.log" | \
+        python3 -IB -c 'import base64,json,struct,sys
+v=struct.unpack("<512f",base64.b64decode(json.load(sys.stdin)["vector"],validate=True))
+if not .99 < sum(x*x for x in v) < 1.01: sys.exit("Invalid local embedding")
+print("PASS local BGE text encoder, 512 dimensions as tandem")'
+    if [[ -s $out/semantic-probe.log ]]; then echo "Encoder diagnostics: $out/semantic-probe.log" >&2; fi
 fi
 ln -s ../tandem-vm.service "$mnt/etc/systemd/system/graphical.target.wants/tandem-vm.service"
 ln -s /dev/null "$mnt/etc/systemd/system/getty@tty1.service"
