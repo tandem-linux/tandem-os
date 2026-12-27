@@ -1,4 +1,5 @@
 import QtQuick 2.15
+import QtQuick.Window 2.15
 import QtQuick.Controls 2.15
 FocusScope {
     id:v
@@ -27,6 +28,23 @@ FocusScope {
     property var taskSelection:[]
     property int taskEpoch:0
     onTaskSelectionChanged:taskEpoch++
+    // Only a fresh, unfiltered directory listing may offer a manual
+    // selection. Never reinterpret query rows or a revoked index grant.
+    property string manualRequestKey:""
+    property string manualRowsKey:""
+    readonly property bool manualFolder:!inScope && !virtualPlace && !hits && !detachedPlace &&
+        !!place && (place===fileOps.home() || place.startsWith(fileOps.home()+"/"))
+    readonly property bool manualScope:manualFolder && !!manualRowsKey && !rowsGrant &&
+        desk.taskView===v && visible && live && Window.active && !error
+    onManualFolderChanged:if(!manualFolder)forgetManualRows()
+    onManualScopeChanged:if(!manualScope)forgetManualSelection()
+    function forgetManualSelection(){
+        if(taskSelection.length && taskSelection[0].manual===true)taskSelection=[]
+    }
+    function forgetManualRows(){
+        manualRequestKey="";manualRowsKey=""
+        forgetManualSelection()
+    }
     // A directory highlight (including back/forward) is never a grant.
     // Only this foreground pane's explicit selection can bind file versions.
     property var renameSelection:[]
@@ -34,12 +52,12 @@ FocusScope {
     readonly property bool renameScope:desk.renameEnabled && desk.taskView===v &&
         visible && !virtualPlace && !hits && !rowsGrant && !!place && !detachedPlace
     onRenameScopeChanged:if(!renameScope)forgetRename()
-    onPlaceChanged:forgetRename()
+    onPlaceChanged:{forgetRename();forgetManualRows()}
     onRenameSelectionChanged:renameEpoch++
     function forgetRename(){if(renameSelection.length)renameSelection=[]}
     Connections {
         target:systemServices
-        function onTaskSessionInvalidated(){v.forgetRename()}
+        function onTaskSessionInvalidated(){v.forgetRename();v.forgetManualSelection()}
     }
     onSelectedChanged:{
         if(selected.length){locating=null;located=""}
@@ -153,15 +171,17 @@ FocusScope {
         openState(list[list.length-1]);forceActiveFocus()
     }
     function bindTaskPictures(paths,extend){
-        if(!desk.tasks.available || !indexed || loading || !paths.length || paths.length>150 ||
+        var manual=manualScope && !desk.panel
+        if(!desk.tasks.available || (!indexed && !manual) || loading || !paths.length || paths.length>150 ||
            (hits && !rowsGrant) || (rowsGrant && rowsGrant!==fileIndex.grantId))return []
-        var root=fileIndex.root, key=fileIndex.directoryKey(root), refs=[]
-        if(!key)return []
+        var root=manual?place:fileIndex.root, key=fileIndex.directoryKey(root), refs=[]
+        if(!key || (manual && key!==manualRowsKey))return []
         var visibleRows=Object.create(null)
         shown.forEach(function(r){if(r.kind==="photo"&&!r.link)visibleRows[r.path]=r})
         for(var i=0;i<paths.length;++i){
             var path=paths[i], row=visibleRows[path]
-            if(!row || !path.startsWith(root+"/"))return []
+            if(!row || !path.startsWith(root+"/") ||
+               (manual && (row.hidden || !fileOps.historyIdentity(path))))return []
             // Remote and embedded index rows must carry the version the
             // index actually checked. A plain folder uses the same native
             // ReferenceImage version at the moment of selection.
@@ -172,22 +192,32 @@ FocusScope {
                 if(!info.regular || info.modified!==row.modified || info.size!==row.size)return []
             }
             var oldIndex=extend?selected.indexOf(path):-1
-            if(oldIndex>=0 && (!taskSelection[oldIndex] || taskSelection[oldIndex].version!==version))return []
-            var ref={path:path,version:version,root:root,directoryKey:key,
-                     grant:fileIndex.grantId,indexRevision:fileIndex.revision}
-            if(!taskSession.valid(ref))return []
+            if(oldIndex>=0 && (!taskSelection[oldIndex] || taskSelection[oldIndex].version!==version ||
+               (taskSelection[oldIndex].manual===true)!==manual))return []
+            var ref={path:path,version:version,root:root,directoryKey:key}
+            if(manual){
+                ref.manual=true
+                if(!taskSession.manualValid(ref))return []
+            }else{
+                ref.grant=fileIndex.grantId
+                ref.indexRevision=fileIndex.revision
+                if(!taskSession.valid(ref))return []
+            }
             refs.push(ref)
         }
         return refs
     }
     function taskScopeCurrent(){
         var ref=taskSelection[0]
-        return !!ref && indexed && ref.root===fileIndex.root && ref.grant===fileIndex.grantId &&
-               ref.indexRevision===fileIndex.revision && taskSelection.length===selected.length
+        if(!ref || taskSelection.length!==selected.length)return false
+        if(ref.manual===true)return manualScope && ref.root===place && ref.directoryKey===manualRowsKey
+        return indexed && ref.root===fileIndex.root && ref.grant===fileIndex.grantId &&
+               ref.indexRevision===fileIndex.revision
     }
     function verifyTaskSelection(){
         if(!taskScopeCurrent() || taskSelection.some(function(ref,i){
-            return v.selected[i]!==ref.path || !taskSession.valid(ref)
+            return v.selected[i]!==ref.path ||
+                   !(ref.manual===true?taskSession.manualValid(ref):taskSession.valid(ref))
         })){
             if(taskSelection.length)taskSelection=[]
             return false
@@ -325,7 +355,8 @@ FocusScope {
         for(var i=0;i<s.length&&j<key.length;i++)if(s[i]===key[j])j++
         return j===key.length
     }
-    function apply(a,err,origin){
+    function apply(a,err,origin,folderKey){
+        manualRowsKey=folderKey || ""
         rowsGrant=origin||""
         if(selected.length&&selectionGrant!==rowsGrant)selected=[]
         loading=false;error=err;rows=a
@@ -353,7 +384,10 @@ FocusScope {
         if(inScope&&hits&&!fileIndex.online){apply([],"索引服务未连接");return}
         if(collection)fileOps.listCollection(request,place,host.historyStore.records(place))
         else if(hits&&indexed)fileIndex.search(request,query.trim(),recent?"":place,reference,probe?probe.id:"")
-        else fileOps.list(request,place,host.hiddenFiles)
+        else {
+            manualRequestKey=manualFolder?fileIndex.directoryKey(place):""
+            fileOps.list(request,place,host.hiddenFiles)
+        }
     }
     Timer{id:debounce;interval:175;onTriggered:v.reload()}
     Connections{
@@ -377,7 +411,10 @@ FocusScope {
             var q=v.query.trim().toLowerCase()
             if(q)entries=entries.filter(function(r){return v.match(r.name,q)})
             if(!err&&path&&path!==v.place&&!v.trash){v.place=path;if(v.current)v.host.syncView()}
-            v.apply(entries,err)
+            var key=v.manualRequestKey
+            v.manualRequestKey=""
+            v.apply(entries,err,"",!err && path===v.place && v.manualFolder && key &&
+                    fileIndex.directoryKey(path)===key ? key : "")
             if(!marker || marker.request!==tag || !marker.path || err || path!==marker.directory ||
                v.place!==path || !v.current || !v.host.front || v.selected.length)return
             var i=v.shown.findIndex(function(r){return r.path===marker.path && !r.link})

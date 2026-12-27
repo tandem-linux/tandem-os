@@ -49,6 +49,11 @@ for(const text of ['整理一下','帮我整理一下','整理这些图片','整
         blocked(ask(text,state))
 }
 assert.equal(ask('整理一下',{selected:150}).choices.length,4)
+const manual={index:false,indexOnline:false,manual:true}
+assert.deepEqual(ask('整理一下',manual),ask('整理一下'))
+assert.deepEqual(ask('把这些图片加入本机待办',manual),ask('把这些图片加入本机待办'))
+for(const state of [none,{selected:151},{images:false},{hasSelection:false},{manual:1}])
+    blocked(ask('整理一下',{...manual,...state}))
 for(const text of ['把这些图片加入本机待办','把选中的图片加入本机待办']){
     const choice=one(ask(text))
     assert.deepEqual(choice.intent,{kind:'selection',output:'list',inbox:true})
@@ -84,6 +89,8 @@ assert.equal(one(ask(search,{},route,plan)).intent.prompt,
              '查找差旅报销截图，整理成核对清单，再把未完成项加入本机待办')
 for(const state of [{index:false},{images:false},{inbox:false}])
     blocked(ask(search,state,route,plan))
+blocked(ask(search,manual,route,plan))
+blocked(ask(search,{...manual,indexOnline:true},route,plan))
 const offline=ask(search,{index:false,indexOnline:false},route,plan)
 blocked(offline)
 assert.match(offline.question,/索引暂不可用/)
@@ -154,7 +161,10 @@ for(const [text,app] of [['把当前清单保存为 Markdown 清单',markdown],[
     assert.doesNotMatch(c.steps.join(''),/检索|图片|生成清单/)
     blocked(ask(text,{apps}))
 }
+assert.deepEqual(target('把这些图片保存为 Markdown 清单',markdown,manual).intent,
+                 {kind:'selection',output:'list',inbox:true,checklistTarget:markdown})
 const namedSearch='把差旅报销截图保存为 Markdown 清单'
+blocked(ask(namedSearch,{...manual,apps},route,plan))
 const listPrompt='查找差旅报销截图，整理成核对清单'
 for(const [text,app] of [[namedSearch,markdown],['把差旅报销截图交给出行备忘',travel]]){
     const calls=[]

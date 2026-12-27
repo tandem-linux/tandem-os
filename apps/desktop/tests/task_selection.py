@@ -4,6 +4,60 @@ import os
 import shutil
 
 
+def check_manual_selection(run, tap, find, wait, home, capture):
+    """Run before the fixture first configures its index. Leave no saved task."""
+    tap("fm-cancel")
+    tap("fm-side-home")
+    wait(lambda: find("01.png") and not run()["files"]["reading"])
+    assert not run()["files"]["indexRoot"]
+    for name in ("差旅报销.txt", "差旅报销.png"):  # Text and symlink
+        tap(name)
+        wait(lambda: run()["files"]["selected"] == [str(home/name)])
+        assert not run()["files"]["taskRefs"]
+    tap("fm-search")
+    run("text", text="01.png")
+    wait(lambda: run()["files"]["shown"] == 1 and not run()["files"]["reading"])
+    tap("fm-entry-0-01.png")
+    assert run()["files"]["selected"] == [str(home/"01.png")]
+    assert not run()["files"]["taskRefs"]
+    tap("fm-side-home")
+    wait(lambda: find("02.png") and not run()["files"]["reading"])
+    tap("01.png")
+    wait(lambda: run()["files"]["taskRefs"] == 1)
+    tap("fm-task")
+    tap("task-submit")
+    wait(lambda: find("允许本次读取"))
+    assert "不建立索引" in find("task-grant-detail")[1]
+    assert not find("task-item-0") and not find("task-save")
+    capture("manual-approval")
+    tap("task-authorize")
+    wait(lambda: find("task-item-0"), 15)
+    assert not find("task-item-1")
+    tap("task-thumbnail-0")
+    assert find(str(home/"01.png"))
+    tap("task-list")
+    tap("task-preview")
+    assert find("task-body")[1].count(".png") == 1 and "01.png" in find("task-body")[1]
+    capture("manual-draft")
+    # Neither a filename nor identical bytes, size and mtime should give a
+    # replacement file the original selection's in-memory read permission.
+    replacement = home.parent / "manual-replacement.png"
+    shutil.copy2(home / "01.png", replacement)
+    os.replace(replacement, home / "01.png")
+    if find("task-save"):
+        tap("task-save")
+    wait(lambda: not find("task-save"))
+    assert not find("task-open-list") and not find("task-open-note")
+    # The file monitor can dismiss a stale selection as soon as replacement
+    # is observed. Do not click a panel that may be closing asynchronously.
+    wait(lambda: not run()["panel"])
+    assert not run()["files"]["indexRoot"]
+    tap("fm-side-home")
+    tap("fm-index")
+    wait(lambda: run()["files"]["overlay"] == "index")
+    print("PASS manual images only from a plain home folder, no index or search expansion, replacement refused", flush=True)
+
+
 def check_selection(run, tap, find, wait, home, capture):
     def assistant():
         run("key", key=75, mod=0x06000000)

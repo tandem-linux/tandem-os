@@ -13,7 +13,7 @@ import time
 
 from activation import Activation
 from task_outputs import check_outputs
-from task_selection import check_selection
+from task_selection import check_manual_selection, check_selection
 from task_rename import check_rename
 from task_move import check_move
 from task_handoff import check_handoff
@@ -163,6 +163,11 @@ def exercise():
     time.sleep(.45)
     wait(lambda: run()["files"].get("indexOnline"))
     wait(lambda: run()["files"].get("overlay") == "index")
+    manual_only = env.get("TANDEM_TEST_MANUAL_ONLY") == "1"
+    if env.get("TANDEM_WINDOW_TEST") != "isolated" or manual_only:
+        check_manual_selection(run, tap, find, wait, home, capture)
+        if manual_only:
+            return
     def settled():
         pos = find("fm-ocr")
         time.sleep(.38)

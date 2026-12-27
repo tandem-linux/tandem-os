@@ -148,10 +148,11 @@ function propose(text,caps,route,plan) {
     var valid=caps.hasSelection===true && typeof n==="number" && n>=1 && n<=150 && n===Math.floor(n)
     var imageError=caps.images!==true?"图片任务暂不可用。":
         source==="search" && caps.indexOnline===false?"索引暂不可用，未查找图片。请稍后重试。":
-        caps.index!==true?"请先在「文件」中设置图片索引并确认授权。":""
+        source==="search" && caps.index!==true?"请先在「文件」中设置图片索引并确认授权。":
+        source==="selection" && !valid?"请先在「文件」中直接选择 1 至 150 张图片。本次不会搜索其他图片。":
+        source==="selection" && caps.index!==true && caps.manual!==true?"选图授权已变化，请重新选择图片。":""
     var recipes={
-        selection:{needs:[],step:"授权读取所选 "+n+" 张",missing:imageError || (valid?"":
-            "请在「文件」的已授权目录中重新选择 1 至 150 张图片。本次不会搜索其他图片。")},
+        selection:{needs:[],step:"授权读取所选 "+n+" 张",missing:imageError},
         search:{needs:[],step:search?"授权检索“"+search.query+"”":"",missing:imageError},
         current:{needs:[],step:"查看当前清单的未完成项",
             missing:caps.currentList===true?"":"请先打开要处理的任务清单，再核对未完成项。"},

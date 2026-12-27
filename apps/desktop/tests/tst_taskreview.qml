@@ -36,13 +36,16 @@ Item {
     QtObject {
         id: fileIndex
         property bool online: true
+        property string status: "offline"
         property string root: "/Pictures"
         property string grantId: "grant"
         property string revision: "revision"
         signal changed()
         signal results(string tag,var entries,string error)
-        function directoryKey(path){return "folder"}
-        function search(tag,query,root,image,version,review){}
+        property string folderKey:"folder"
+        property int searches:0
+        function directoryKey(path){return folderKey}
+        function search(tag,query,root,image,version,review){searches++}
     }
     QtObject {
         id: taskSession
@@ -56,7 +59,19 @@ Item {
         function clearImages(){}
         function stop(){}
         function thumbnail(ref){return assetBase+"symbols/fm-photo-light.svg"}
-        function valid(ref){return true}
+        function valid(ref){return fileIndex.online && !!fileIndex.grantId && !ref.manual &&
+                                  ref.root===fileIndex.root}
+        property int manualReads:0
+        property bool sameFile:true
+        function manualValid(ref){
+            return sameFile && ref.manual===true && !("grant" in ref) && !("indexRevision" in ref) &&
+                   ref.root==="/Home/Trip" && ref.directoryKey===fileIndex.folderKey
+        }
+        function manualThumbnail(ref){
+            if(!manualValid(ref))return ""
+            manualReads++
+            return thumbnail(ref)
+        }
     }
     TaskController {id:controller}
     TaskCenter {id:sheet}
@@ -88,6 +103,9 @@ Item {
         function cleanup(){
             controller.prepare("",[])
             fileIndex.revision="revision"
+            fileIndex.folderKey="folder";fileIndex.searches=0
+            fileIndex.root="/Pictures";fileIndex.grantId="grant";fileIndex.online=true
+            taskSession.sameFile=true;taskSession.manualReads=0;desk.taskSelectionValid=true
             desk.width=900;desk.dark=false
             wait(1)
         }
@@ -147,6 +165,81 @@ Item {
             mouseClick(control("preview"))
             compare(controller.references.length,1)
             compare(controller.references[0].name,"chosen.png")
+        }
+        function manualRef(){
+            return {manual:true,path:"/Home/Trip/one.png",root:"/Home/Trip",
+                    version:"0:1:10:1000000:0",directoryKey:"folder"}
+        }
+        function prepareManual(){
+            fileIndex.root="";fileIndex.grantId="";fileIndex.online=false
+            controller.prepare("",[manualRef()],"both")
+            controller.submit(controller.selectionPrompt)
+            compare(controller.phase,"grant")
+            verify(control("grant-detail").text.indexOf("不建立索引")>=0)
+            compare(taskSession.manualReads,0)
+            compare(controller.grant,"")
+            compare(controller.indexRevision,"")
+        }
+        function test_manual_review(){
+            prepareManual()
+            // An unrelated index coming online cannot change the selection.
+            fileIndex.online=true;fileIndex.root="/Pictures";fileIndex.grantId="other"
+            fileIndex.changed()
+            compare(controller.phase,"grant")
+            controller.authorize()
+            compare(taskSession.manualReads,1)
+            compare(fileIndex.searches,0)
+            compare(controller.searchTag,"")
+            taskSession.action("review.show","search")
+            taskSession.finished("search","ok",1)
+            compare(sheet.selectedCount,1)
+            sheet.showPicture(0)
+            verify(sheet.previewing)
+            sheet.closePicture()
+            mouseClick(control("preview"))
+            compare(controller.phase,"draft")
+            verify(controller.validProposal())
+            var saved=controller.references[0]
+            compare(saved.name,"one.png")
+            for(var key of ["manual","indexRevision","grant","preview"])verify(!(key in saved))
+            verify(!taskSession.valid(saved) && !taskSession.manualValid(saved))
+            verify(!controller.validSource(Object.assign({},saved,{path:"/Home/Trip/two.png"})))
+            taskSession.sameFile=false
+            verify(!controller.validProposal())
+            taskSession.sameFile=true;desk.taskSelectionValid=false
+            verify(!controller.validProposal())
+        }
+        function test_manual_revoke_before_read(){
+            prepareManual()
+            fileIndex.folderKey="replacement"
+            controller.authorize()
+            compare(controller.phase,"error")
+            compare(taskSession.manualReads,0)
+            compare(fileIndex.searches,0)
+        }
+        function test_manual_scope_changed(){
+            prepareManual()
+            fileIndex.root="/Home";fileIndex.changed()
+            compare(controller.phase,"error")
+            controller.authorize()
+            compare(taskSession.manualReads,0)
+        }
+        function test_no_downgrade(){
+            var indexed={path:"/Pictures/one.png",root:fileIndex.root,grant:fileIndex.grantId,
+                         indexRevision:fileIndex.revision,version:"0:1:10:1000000:0",directoryKey:"folder"}
+            controller.prepare("",[manualRef(),indexed])
+            controller.submit(controller.selectionPrompt)
+            compare(controller.phase,"error")
+            controller.prepare("",[indexed])
+            controller.submit(controller.selectionPrompt)
+            compare(controller.phase,"grant")
+            fileIndex.online=false;fileIndex.root="";fileIndex.grantId="";fileIndex.changed()
+            compare(controller.phase,"error")
+            controller.submit(controller.selectionPrompt)
+            compare(controller.phase,"error")
+            controller.authorize()
+            compare(taskSession.manualReads,0)
+            compare(fileIndex.searches,0)
         }
         function test_browse_only(){
             search(["图文语义","文件名"],"找出差旅报销截图")

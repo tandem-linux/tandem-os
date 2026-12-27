@@ -14,6 +14,7 @@ Item {
     readonly property bool busy: phase==="searching" || phase==="saving" || phase==="undoing"
     property string prompt: ""
     property var selection: []
+    readonly property bool manualSelection: selection.length>0 && selection[0].manual===true
     property string selectedOutput: "note"
     property bool selectedInbox:false
     property var selectedTarget:null
@@ -94,11 +95,26 @@ Item {
         interval: 5*60*1000
         onTriggered: control.fail("本次访问已过期，请重新查找")
     }
+    function scopeCurrent(){
+        if(selection.length && (!desk.taskOrigin || !desk.taskSelectionValid))return false
+        if(manualSelection)return !fileIndex.root ||
+            (rootName!==fileIndex.root && !rootName.startsWith(fileIndex.root+"/"))
+        return fileIndex.online && !!grant && fileIndex.grantId===grant &&
+            fileIndex.revision===indexRevision && fileIndex.root===rootName
+    }
     function current(){
-        return foreground && expiry.running && fileIndex.online && !!grant &&
-                (!selection.length || (desk.taskOrigin && desk.taskSelectionValid)) &&
-                fileIndex.grantId===grant && fileIndex.revision===indexRevision &&
-                fileIndex.root===rootName && directoryKey && fileIndex.directoryKey(rootName)===directoryKey
+        return foreground && expiry.running && scopeCurrent() && !!directoryKey &&
+            fileIndex.directoryKey(rootName)===directoryKey
+    }
+    function validSource(ref){
+        if(!manualSelection)return taskSession.valid(ref)
+        // Plan.draft strips transient grants. Only the original in-memory
+        // selection may validate a draft, never a saved note or a pathname.
+        return selection.some(function(source){
+            return source.path===ref.path && source.version===ref.version &&
+                source.root===ref.root && source.directoryKey===ref.directoryKey &&
+                taskSession.manualValid(source)
+        })
     }
     function submit(text,target){
         if(!foreground || busy)return
@@ -120,28 +136,33 @@ Item {
         }
         if(plan.inbox===true && !desk.inboxEnabled)
             return fail("本机待办暂不可用。可以去掉待办这一步，只整理图片。")
-        if(!fileIndex.online)return fail("索引尚未就绪，本次未查找。请稍后重试。")
-        if(!fileIndex.root || !fileIndex.grantId)
+        if(!manualSelection && !fileIndex.online)return fail("索引尚未就绪，本次未查找。请稍后重试。")
+        if(!manualSelection && (!fileIndex.root || !fileIndex.grantId))
             return fail("请先在文件中设置搜索索引")
         query=plan.query;searchOnly=plan.searchOnly;output=plan.output || "note"
         inboxPlanned=plan.inbox===true || !!checklistTarget
         title=desk.library.availableName("notebook",plan.title.slice(0,64),"")
-        rootName=fileIndex.root
-        grant=fileIndex.grantId
-        indexRevision=fileIndex.revision
+        rootName=manualSelection?selection[0].root:fileIndex.root
+        if(!manualSelection){
+            grant=fileIndex.grantId
+            indexRevision=fileIndex.revision
+        }
         directoryKey=fileIndex.directoryKey(rootName)
-        if(!directoryKey)return fail("无法读取目录，请重新选择索引范围")
-        if(selection.length && (!desk.taskOrigin || !desk.taskSelectionValid ||
-           text!==selectionPrompt || selection.length>150 ||
-           selection.some(function(ref){return ref.root!==rootName || ref.grant!==grant ||
-               ref.indexRevision!==indexRevision || ref.directoryKey!==directoryKey || !taskSession.valid(ref)})))
+        if(!directoryKey)return fail("无法读取目录，请重新选图或检查索引范围")
+        if(selection.length && (!scopeCurrent() || text!==selectionPrompt || selection.length>150 ||
+           selection.some(function(ref){
+               if(ref.root!==rootName || ref.directoryKey!==directoryKey ||
+                  (ref.manual===true)!==manualSelection)return true
+               return manualSelection ? !taskSession.manualValid(ref) :
+                   ref.grant!==grant || ref.indexRevision!==indexRevision || !taskSession.valid(ref)
+           })))
             return fail("文件选区已变化，请关闭任务并从文件窗口重新选择")
         phase="grant"
     }
     function authorize(){
         if(phase!=="grant")return
         expiry.restart()
-        if(!current())return fail("索引目录或设置已更改，请重新查找")
+        if(!current())return fail(manualSelection?"选区或目录已更改，请重新选图":"索引目录或设置已更改，请重新查找")
         task=taskSession.newId()
         revision=taskSession.newId()
         phase="searching"
@@ -172,7 +193,7 @@ Item {
         if(phase!=="select" || searchOnly || !reviewed)return
         var proposal=Plan.draft(items)
         if(!proposal.refs.length)return
-        if(!current() || !proposal.refs.every(function(ref){return taskSession.valid(ref)}))
+        if(!current() || !proposal.refs.every(validSource))
             return fail("所选原图或目录已更改，请重新查找")
         noteBody=proposal.body;references=proposal.refs
         labels=Plan.labels(references)
@@ -272,7 +293,7 @@ Item {
                 JSON.stringify(Plan.labels(n.sources))===JSON.stringify(labels)
         }
         return current() && references.length===labels.length &&
-               references.every(function(ref){return taskSession.valid(ref)})
+               references.every(validSource)
     }
     function save(name){
         if(phase!=="draft" || !reviewed || searchOnly)return
@@ -360,7 +381,7 @@ Item {
                 var chosen=[]
                 for(var i=0;i<selection.length;i++){
                     var ref=Object.assign({},selection[i])
-                    ref.preview=taskSession.thumbnail(ref)
+                    ref.preview=manualSelection?taskSession.manualThumbnail(ref):taskSession.thumbnail(ref)
                     if(!ref.preview)return taskSession.answer("stale",0)
                     ref.name=ref.path.split("/").pop()
                     ref.modified=Number(ref.version.split(":")[3])/1000000
@@ -451,9 +472,9 @@ Item {
     Connections {
         target:fileIndex
         function onChanged(){
-            if(control.live && (!fileIndex.online || fileIndex.grantId!==control.grant ||
-               fileIndex.revision!==control.indexRevision || fileIndex.root!==control.rootName))
-                control.fail(fileIndex.online?"索引设置已更改，本次访问已结束":"索引连接中断，本次访问已结束")
+            if(control.live && !control.scopeCurrent())
+                control.fail(control.manualSelection?"选区或目录授权已变化，请重新选图":
+                    fileIndex.online?"索引设置已更改，本次访问已结束":"索引连接中断，本次访问已结束")
         }
         function onResults(tag,entries,err){
             if(!control.searchTag || tag!==control.searchTag || control.phase!=="searching")return

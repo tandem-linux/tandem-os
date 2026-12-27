@@ -53,7 +53,7 @@ Glass {
     function propose(apps){
         return Goal.propose(field.text,{
             images:desk.taskCenterEnabled,index:indexReady,indexOnline:indexOnline,inbox:desk.inboxEnabled,
-            apps:apps,
+            apps:apps,manual:manualSelection,
             selected:bound && origin.taskScopeCurrent()?origin.taskSelection.length:0,
             hasSelection:!!origin && !!origin.selected.length,currentList:sameList()
         },Intent.route,Plan.plan)
@@ -142,6 +142,7 @@ Glass {
     readonly property bool planCurrent: !proposal || (desk.taskCenterEnabled && !busy && Window.active &&
         desk.active===proposal.focus && desk.spaceIndex===proposal.space &&
         (proposal.kind==="inbox-current" ? sameList() :
+         proposal.kind==="selection" && manualSelection ? origin.taskScopeCurrent() :
          indexReady && proposal.grant===fileIndex.grantId && proposal.revision===fileIndex.revision &&
          (proposal.kind==="search" || (bound && origin.taskScopeCurrent()))))
     function staleGoal(){
@@ -202,6 +203,8 @@ Glass {
                                         origin.renameEpoch===renameEpoch && !!origin.renameSelection.length
     readonly property bool bound: !!origin && desk.taskView===origin && origin.taskEpoch===epoch &&
                                    !!origin.taskSelection.length
+    readonly property bool manualSelection: bound && !!origin && !!origin.taskSelection[0] &&
+                                            origin.taskSelection[0].manual===true
     readonly property bool supported: desk.active && ["files","notes","settings","studio"].indexOf(desk.active.appId)>=0
     function suggest(text){
         field.text=text
@@ -217,7 +220,7 @@ Glass {
     }
     function forSelection(output,review,inbox,target){
         if(!bound || !origin.verifyTaskSelection()){
-            feedback="请先在「文件」已建索引的目录里选中图片，再打开助手。本次没有搜索其他图片。"
+            feedback="请先在「文件」的个人文件夹中直接选中图片，再打开助手。本次没有搜索其他图片。"
             return
         }
         desk.openTasks("",origin.taskSelection,output,review,inbox,target)

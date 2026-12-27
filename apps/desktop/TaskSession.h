@@ -1,6 +1,10 @@
 #pragma once
 #include "FileIndex.h"
 #include "IndexClient.h"
+#include "ReferenceImage.h"
+#include <QDir>
+#include <QFile>
+#include <unistd.h>
 #include "SystemServices.h"
 #include <QCoreApplication>
 #include <QFileInfo>
@@ -168,8 +172,32 @@ public:
     }
     Q_INVOKABLE QString newId() const {return QUuid::createUuid().toString(QUuid::WithoutBraces);}
     Q_INVOKABLE bool valid(const QVariantMap &source) const {
-        return index && index->online() && !index->grantId().isEmpty() && index->root()==source.value("root").toString()
+        return index && !source.contains("manual") && index->online() && !index->grantId().isEmpty()
+            && index->root()==source.value("root").toString()
             && FileIndex::checkSource(source);
+    }
+    // A manual selection exists only in a foreground file pane. Its
+    // parent is the displayed folder, never an index root or a subtree.
+    // Check metadata only. TaskImages opens and rechecks the exact object
+    // through FileIndex::checkSource after the separate read approval.
+    Q_INVOKABLE bool manualValid(const QVariantMap &source) const {
+        if(!index || !source.value("manual").toBool() || source.contains("grant") ||
+           source.contains("indexRevision"))return false;
+        const auto home=QDir::homePath(), path=source.value("path").toString();
+        const auto root=source.value("root").toString(), scope=index->root();
+        const auto key=source.value("directoryKey").toString(), version=source.value("version").toString();
+        if(home=="/" || !path.startsWith(home+"/") || path.contains(QChar::Null) ||
+           path.contains("/.") || QDir::cleanPath(path)!=path || QFileInfo(path).absolutePath()!=root ||
+           (!scope.isEmpty() && (root==scope || root.startsWith(scope+"/"))) ||
+           key.isEmpty() || version.isEmpty() || FileIndex::directoryKey(root)!=key)return false;
+        const auto ext=QFileInfo(path).suffix().toLower();
+        if(ext!="png" && ext!="jpg" && ext!="jpeg" && ext!="webp")return false;
+        struct stat st{};
+        return !::lstat(QFile::encodeName(path).constData(),&st) && st.st_uid==::geteuid() &&
+               st.st_nlink==1 && ReferenceImage::version(st)==version;
+    }
+    Q_INVOKABLE QString manualThumbnail(const QVariantMap &source) {
+        return operation=="search" && pending && manualValid(source)?images->add(source):QString();
     }
     Q_INVOKABLE QString thumbnail(const QVariantMap &source) {
         return valid(source)?images->add(source):QString();

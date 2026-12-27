@@ -34,7 +34,8 @@ Glass {
     readonly property bool choosing: (drafting || picking && desk.height>=370) && !task.searchOnly && !task.resuming && !previewing
     property string undoOutput:"note"
     property bool historyOpen:false
-    readonly property bool configured: fileIndex.online && !!fileIndex.root && !!fileIndex.grantId
+    readonly property bool configured: task.manualSelection ? !!desk.taskOrigin && desk.taskSelectionValid :
+        fileIndex.online && !!fileIndex.root && !!fileIndex.grantId
     readonly property int boundCount: task.selection.length
     property int pictureIndex:-1
     readonly property var picture:picking && pictureIndex>=0?task.items[pictureIndex]:null
@@ -152,7 +153,7 @@ Glass {
     }
     function showPicture(i){
         if(!picking || i<0 || i>=task.items.length)return
-        if(!taskSession.valid(task.items[i])){
+        if(!task.current() || !task.validSource(task.items[i])){
             task.fail("原图或目录已变化，请重新查找")
             return
         }
@@ -210,7 +211,7 @@ Glass {
             anchors.left:heading.right;anchors.leftMargin:13;anchors.right:historyButton.visible?historyButton.left:closeButton.left
             height:parent.height;px:12;color:desk.muted
             text:sheet.historyOpen?"保存记录":sheet.previewing?"查看原图 · "+(sheet.pictureIndex+1)+" / "+sheet.task.items.length:
-                 sheet.inputStage?"本机检索":sheet.handoff?sheet.appName+" · 需单独核对":sheet.done?"已完成":sheet.phase==="grant"?"确认范围":
+                 sheet.inputStage?(sheet.boundCount?"整理选图":"本机检索"):sheet.handoff?sheet.appName+" · 需单独核对":sheet.done?"已完成":sheet.phase==="grant"?"确认范围":
                  sheet.drafting?"确认"+sheet.outputName:sheet.picking?"复核原图":"处理中"
         }
         TaskButton {
@@ -342,9 +343,10 @@ Glass {
                 }
                 Caption {
                     width:parent.width;px:13;color:desk.muted;wrapMode:Text.Wrap;elide:Text.ElideNone
-                    text:!fileIndex.online?fileIndex.status:
+                    text:sheet.task.manualSelection?"仅整理本次选图，无需建立索引。关闭后可在「文件」中重新选图。":
+                         !fileIndex.online?fileIndex.status:
                          sheet.boundCount?"仅读取选中的图片。关闭任务后，可回到文件窗口重新选择。":
-                         !sheet.configured?"先在「搜索与索引」中选择一个文件夹。要查找截图里的文字，请启用「图片文字」。":
+                         !sheet.configured?"可在「文件」的个人文件夹中直接选图整理。要搜索图片，请先设置「搜索与索引」。":
                         "输入关键词查找图片。加上「整理成手记」或「做成清单」，可选图并预览，确认后才保存。"
                 }
             }
@@ -369,7 +371,8 @@ Glass {
                     objectName:"task-grant-detail"
                     width:parent.width;color:desk.muted;px:sheet.compact?13:14;lineHeight:1.12;wrapMode:Text.Wrap;elide:Text.ElideNone
                     text:(sheet.task.inboxStep && sheet.plannedApp?"计划交给「"+sheet.appName+"」。":"")+
-                        (sheet.boundCount?"不会搜索选区以外的图片。":"仅读取索引和匹配图片，最多 150 条。")+"\n"+
+                        (sheet.task.manualSelection?"只读本次选图，不建立索引。":
+                         sheet.boundCount?"不会搜索选区以外的图片。":"仅读取索引和匹配图片，最多 150 条。")+"\n"+
                         (sheet.task.searchOnly?"仅在本机查看搜索结果。":sheet.task.inboxStep?
                          "计划保存"+sheet.outputName+"。"+(sheet.output==="both"?"手记保留原图路径。":"")+
                          (sheet.plannedApp?"单独确认后才会交付标题和未完成项。":"另行确认后，只有清单标题和未完成项会写入本机待办。"):
