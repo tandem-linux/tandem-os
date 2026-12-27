@@ -18,7 +18,7 @@ if not SDK.is_dir():
     SDK = APP.parents[1] / "services/aci/sdk/python"
 sys.path.insert(0, str(SDK))
 from workflow import signature
-from checklist_apps import resolve
+from checklist_apps import BUILTINS, resolve
 
 
 def require(condition):
@@ -84,7 +84,19 @@ def private_apps(stack, root, provider, program, *args, pass_fds=(), binding=Non
     while not endpoint.is_socket() or endpoint.stat().st_mode & 0o777 != 0o600:
         require(manager.poll() is None and time.monotonic() < deadline)
         time.sleep(.02)
-    launch(runner, "-IB", program, "serve", *args, fds=pass_fds)
+    if provider == "org.tandem.Files" or provider in BUILTINS:
+        launch(runner, "-IB", program, "serve", *args, fds=pass_fds)
+    else:
+        # Missing runtime support disables only external providers. Never
+        # retry an external provider directly as the logged-in user.
+        from checklist_sandbox import launch_provider
+        child = launch_provider(launch, root, runner, endpoint, app, args[0], read_only)
+        try:
+            child.wait(timeout=.06)
+        except subprocess.TimeoutExpired:
+            pass
+        else:
+            raise ValueError("Isolated checklist provider exited")
     return grant
 
 

@@ -41,7 +41,7 @@ if [[ -n ${notices:-} ]]; then
         test -x "$app/$program"
         install -m755 "$app/$program" "$dir/$program"
     done
-    install -m644 "$app"/tools/{tandem_host.py,local_plan.py,intent.mjs,local_wish.py,studio.mjs,inbox_host.py,private_aci.py,checklist_apps.py,rename_host.py,rename_store.py} "$dir/tools/"
+    install -m644 "$app"/tools/{tandem_host.py,local_plan.py,intent.mjs,local_wish.py,studio.mjs,inbox_host.py,private_aci.py,checklist_apps.py,checklist_sandbox.py,checklist_runtime.py,rename_host.py,rename_store.py} "$dir/tools/"
     install -d "$dir/sdk/python"
     install -m644 services/aci/sdk/python/{tandem_aci.py,_workflow_plan.py,workflow.py,inbox.py,INBOX.md,markdown_tasks.py,MARKDOWN_TASKS.md,reviewable_inbox.py,REVIEWABLE_INBOX.md} "$dir/sdk/python/"
     install -m644 workers/semantic/bge_zh.py "$dir/tools/"
