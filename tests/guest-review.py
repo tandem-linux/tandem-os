@@ -196,6 +196,35 @@ PY
     verify_text("550,232 186x34", "netexampletravel", psm=7)
     if verify("draft")["original"] != original:
         raise RuntimeError("The original changed before approval")
+    if os.environ.get("TANDEM_QA_PROVIDER_ISOLATION")=="1":
+        # Only the new private guest. Check the running provider while the
+        # desktop is waiting for confirmation, without logging launch data.
+        run(r"""
+            test -f /opt/tandem/tools/checklist_sandbox.py
+            test -f /opt/tandem/tools/checklist_runtime.py
+            python3 -IB - <<'PY'
+import os
+from pathlib import Path
+targets=[]
+for proc in Path("/proc").glob("[0-9]*"):
+    try:
+        if proc.stat().st_uid!=os.getuid() or (proc/"comm").read_text().strip()!="app-python":
+            continue
+        mounts=dict((row.split()[4],row.split()[5].split(",")) for row in (proc/"mountinfo").read_text().splitlines())
+    except (FileNotFoundError,ProcessLookupError):
+        continue
+    if "/app/provider.py" in mounts:
+        targets.append((proc,mounts))
+assert len(targets)==1, "Missing isolated checklist process"
+proc,mounts=targets[0]
+for point in ("/","/app/provider.py","/app/inbox.py","/app/tandem_aci.py","/r/aci/manager.sock"):
+    assert "ro" in mounts[point], "Expected read-only runtime"
+assert "rw" in mounts["/data"]
+for namespace in ("mnt","net","pid"):
+    assert not (proc/"ns"/namespace).samefile(Path("/proc/self/ns")/namespace)
+PY
+        """)
+        print("PASS third-party runtime, private namespaces and dedicated data mount before approval",flush=True)
     click(*button((825, 500, 1030, 696)))
     capture("09-created", 2)
     saved = verify("created")

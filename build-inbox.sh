@@ -41,7 +41,7 @@ grep -q '"binding",pin' "$app/InboxSession.h"
 test -s "$app/qml/ChecklistTarget.js"
 grep -q 'needsApps' "$app/qml/TaskGoal.js"
 grep -q 'inbox-switch' "$app/qml/InboxSheet.qml"
-for file in RenameSession.h qml/RenameSheet.qml tools/{private_aci,checklist_apps,rename_host,rename_store}.py; do
+for file in RenameSession.h qml/RenameSheet.qml tools/{private_aci,checklist_apps,checklist_sandbox,checklist_runtime,rename_host,rename_store}.py; do
     test -s "$app/$file"
 done
 if [[ ${1:-inbox} == preview || ${1:-inbox} == login ]]; then

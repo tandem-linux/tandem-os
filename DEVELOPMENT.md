@@ -81,6 +81,21 @@ sudo env TANDEM_QA_REVIEW=1 bash tests/lab-lock.sh "$disk" "$digest"
 sudo env TANDEM_QA_REVIEW=1 bash tests/lab-lock.sh "$disk" "$digest" gpu
 ```
 
+### 隔离第三方清单应用
+
+在配套的新版应用包中，第三方清单提供方通过 Bubblewrap 启动。应用发现使用临时空目录。创建和归档会话仅把自己的数据目录挂载为可写，副本核对会话只读挂载它。隔离进程使用独立网络环境和一个专用的管理器套接字。缺少运行条件时不启动该第三方应用。内置待办和 Markdown 清单不依赖这个沙盒。
+
+仍需管理员审核提供方代码。程序在桌面等待用户确认之前就有权管理自己的目录。宿主收到本次确认后才发出写入动作。示例应用模拟用户编辑的命令行入口单独运行。
+
+以下复验在创建副本的确认页检查正在运行的提供方具有独立的网络、挂载和进程命名空间，只读运行文件及本应用的数据挂载。其余步骤与[另存跟进清单](#另存跟进清单)相同。
+
+```bash
+disk=/mnt/h/tandem-linux/vm-login/debian13-20261228-015828-Yvx806/tandem.qcow2
+digest=6b62c5aaaecba2e42dae1f3cf680598fb39155b591f1de7d2c1534564fe69be3
+sudo env TANDEM_QA_REVIEW=1 TANDEM_QA_SAVE_COPY=1 TANDEM_QA_PROVIDER_ISOLATION=1 bash tests/lab-lock.sh "$disk" "$digest"
+sudo env TANDEM_QA_REVIEW=1 TANDEM_QA_SAVE_COPY=1 TANDEM_QA_PROVIDER_ISOLATION=1 bash tests/lab-lock.sh "$disk" "$digest" gpu
+```
+
 ### 另存跟进清单
 
 在支持跟进清单的构建中，原清单已完成而副本仍保留的条目也会显示在仅副本一侧。勾选确实需要跟进的项目，点「另存跟进清单」，核对本次读取的文字，再点「确认另存」。新回执支持打开、撤销或另设提醒。没有勾选就不会进入另存预览。若应用修改过副本，先取消勾选并点「再次核对副本」可查看最新内容。

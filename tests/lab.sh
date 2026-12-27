@@ -32,7 +32,7 @@ if [[ $kind == *-image ]]; then
 elif [[ $mode == inbox ]]; then
     : "${TANDEM_LAB_NATIVE:?Set TANDEM_LAB_NATIVE to the lab-native.sh build result}"
     [[ $# == 0 ]] || exit 2
-    set -- qml/ tools/inbox_host.py tools/private_aci.py tools/checklist_apps.py tools/rename_host.py tools/rename_store.py
+    set -- qml/ tools/inbox_host.py tools/private_aci.py tools/checklist_apps.py tools/checklist_sandbox.py tools/checklist_runtime.py tools/rename_host.py tools/rename_store.py
 else
     unset TANDEM_LAB_NATIVE
 fi
