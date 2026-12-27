@@ -11,13 +11,18 @@ if [[ $EUID == 0 ]];then
     uid=${TANDEM_DEV_UID:-1000}
     [[ $uid =~ ^[1-9][0-9]*$ && -c /dev/kvm ]]
     gid=$(id -g "$uid")
+    # Only the optional public card fixture passes private, connected Unix
+    # descriptors. The normal two-boot check never opens an external socket.
+    channels=${TANDEM_CARD_CHANNELS:-}
+    [[ -z $channels || $channels =~ ^[3-9],[3-9]$ ]] || exit 2
     exec unshare --net bash -ec '
         [[ $(readlink /proc/self/ns/net) != "$(readlink /proc/1/ns/net)" ]]
         [[ $(ip -o link show | cut -d: -f2) == " lo" ]]
         ip link set dev lo up
         exec setpriv --reuid "$1" --regid "$2" --groups "$2,$(stat -c %g /dev/kvm)" --no-new-privs \
-            env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin PYTHONDONTWRITEBYTECODE=1 bash tests/lab-network.sh "$3" "$4"
-    ' -- "$uid" "$gid" "$1" "$2"
+            env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin PYTHONDONTWRITEBYTECODE=1 TANDEM_CARD_CHANNELS="$5" \
+            bash tests/lab-network.sh "$3" "$4"
+    ' -- "$uid" "$gid" "$1" "$2" "$channels"
 fi
 [[ -w /dev/kvm && $(ip -o link show | cut -d: -f2) == " lo" && -z $(ip route show) &&
    -z $(ip -6 route show default) && $(realpath -e "$1") == "$1" ]]
@@ -43,8 +48,17 @@ finish(){
     local status=$? run
     trap - EXIT
     trap '' INT TERM HUP
-    [[ $home =~ ^/tmp/td-nic-[A-Za-z0-9]{8}$ && $(stat -c %u:%a "$home") == "$EUID:700" &&
-       $(realpath -e "$state") == "$state" && -f $state/path && ! -L $state/path ]] || exit 1
+    [[ $home =~ ^/tmp/td-nic-[A-Za-z0-9]{8}$ && $(stat -c %u:%a "$home") == "$EUID:700" ]] || exit 1
+    if [[ ! -e $state/path && ! -L $state/path ]];then
+        for d in "$state" "$home/.local/state" "$home/.local" "$home"; do
+            if [[ -d $d && $(realpath -e "$d") == "$d" ]];then
+                rmdir -- "$d" || { echo "Incomplete launch, retained $d" >&2; exit 1; }
+            fi
+        done
+        echo "Launch did not publish a run path in $folder" >&2
+        exit 1
+    fi
+    [[ $(realpath -e "$state") == "$state" && -f $state/path && ! -L $state/path ]] || exit 1
     run=$(cat "$state/path")
     [[ ${run%/*} == "$folder" && ${run##*/} =~ ^run-[0-9]{8}-[0-9]{6}-[A-Za-z0-9]{6}$ &&
        $(realpath -e "$run") == "$run" ]] || exit 1
@@ -100,6 +114,10 @@ with HTTPServer(("127.0.0.1",0),Page) as httpd:
         raise SystemExit("Guest DHCP, default route or local-only test page failed")
 print("PASS isolated IPv4 DHCP, network manager, route and synthetic HTTP response")
 PY
+cards_status=0
+if [[ -n ${TANDEM_CARD_CHANNELS:-} ]];then
+    python3 -IB tests/lab-public-cards.py --guest "$state" || cards_status=$?
+fi
 ctl stop
 ctl resume-headless
 ctl info --require-none
@@ -111,3 +129,4 @@ code,_,_=execute(["/bin/bash","-ec",'test "$(ls /sys/class/net)" = lo && test -z
 if code: raise SystemExit("Network persisted on ordinary reboot")
 print("PASS ordinary resume has loopback only")
 PY
+exit "$cards_status"

@@ -89,6 +89,20 @@ sudo bash tests/lab-network.sh /mnt/h/tandem-linux/vm-login/debian13-20261228-04
   2f1b3e647df80e79e0a70179ee4351410c0018b58dd5176ea23181f1c685f3e0
 ~~~
 
+### 在来宾核对真实天气和新闻
+
+可选的 `--live` 验收会访问两个公开 HTTPS 服务。使用与上节相同的独立网络空间、一次性写入层和关机后离线复验。当前目录是 `tandem-distro`，相邻的 `tandem-os` 需要与来宾桌面源码一致。使用已安装 Qt 5 开发包、curl、bubblewrap、CA 证书与 Python 3 的开发镜像。
+
+~~~bash
+sudo python3 -IB tests/lab-public-cards.py --live \
+  /mnt/h/tandem-linux/vm-login/debian13-20261228-050930-VL6zXC/tandem.qcow2 \
+  8aa3842e3c01918d3f23472239417e1fbb009bf4d4a5f012c733ff9d4a5dc69f
+~~~
+
+两条私有通道分别只接一次到 `api.open-meteo.com:443` 和 `www.debian.org:443` 的连接，主机只解析固定域名的公网 IPv4 地址。通道限制目的主机和端口，不解密流量或检查 TLS 内的路径。来宾中的 [天气](https://open-meteo.com/en/docs)和 [新闻](https://www.debian.org/News/)测试程序分别请求固定的上海天气与 Debian RSS，使用来宾证书链，不跟随文章链接。不会传入 Windows 代理配置、个人位置或登录凭据。若网络只允许企业代理，请保留默认的隔离测试。
+
+脚本在登录前以普通用户和临时 HOME 编译并运行 Qt 测试，使用镜像内的天气 QML 和同版的后端头文件。它检查组件获取和解析，桌面交互另用下一节的回环文章。默认的 `lab-network.sh` 不需要也不会建立这些连接。
+
 ### 浏览器与新闻卡片
 
 需要完整的登录镜像。在上面的 `sudo env` 命令中再传入 `TANDEM_BROWSER=1 TANDEM_WIFI_AGENT=1 TANDEM_TRAVEL_DEMO=1` 可制作下方验收所用的组合。附加组件须包含第三方示例清单提供方。浏览器选项单独安装 Debian 的 `firefox-esr` 和 `firefox-esr-l10n-zh-cn`，镜像在 `browser.sha256` 中记录程序和策略摘要。Firefox 的[企业策略](https://mozilla.github.io/policy-templates/)在来宾内关闭遥测及自动开出的欢迎和更新页，避免离线首启时额外打开加载失败的页面。策略文件若已存在，打包会停止。
