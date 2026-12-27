@@ -296,6 +296,11 @@ Glass {
                 text:visible?sheet.controller.filePath:"";textFormat:Text.PlainText
                 wrapMode:Text.Wrap;elide:Text.ElideNone
             }
+            TaskButton {
+                objectName:"inbox-reveal";text:"在文件中显示"
+                visible:sheet.markdown && ["created","changed","undone"].indexOf(sheet.phase)>=0
+                onClicked:if(visible)desk.revealMarkdown()
+            }
             ProgressBar {
                 visible:sheet.pending;width:Math.min(250,parent.width)
                 indeterminate:visible&&!reduceMotion;value:1

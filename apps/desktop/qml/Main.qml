@@ -402,6 +402,42 @@ Item {
         else forceActiveFocus()
         saveSoon()
     }
+    // FileManager1 is synchronous. Check every refusal before showApp()
+    // can dismiss a prompt, restore a frame or change workspaces.
+    function showFileRequest(path,item){
+        return locateInFiles(path,item,false)
+    }
+    function revealMarkdown(){
+        var path=inboxRunner.filePath
+        if(panel!=="inbox" || !inboxRunner.foreground || !inboxRunner.markdown ||
+           ["created","changed","undone"].indexOf(inboxRunner.phase)<0)return
+        if(!path || typeof sessionFiles==="undefined" || !sessionFiles.canReveal(path)){
+            toast("找不到这份清单，请重新核对")
+            return
+        }
+        if(!locateInFiles(path,true,true))toast("请先完成文件窗口中的操作，再试一次")
+    }
+    function locateInFiles(path,item,manual){
+        if(!ready || !Window.active || !canActivatePreview || entry.visible ||
+           panel!==(manual?"inbox":"") || menu.visible || tiles.modalOpen ||
+           windowReview.visible || recovery.visible || recovery.deciding ||
+           windowActions.hosting || windowActions.localBusy || taskRunner.busy ||
+           wishStore.busy || fileOps.busy || systemServices.deviceBusy ||
+           pinZone || snapPreview || slide.running || (!manual && (stage || banner)))return false
+        for(var i=0;i<localFrames.length;i++){
+            var w=localFrames[i]
+            if(w.closing || w.moving || (w.minimized?w.visible:w.t!==0))return false
+            if(["files","notes","trash"].indexOf(w.appId)>=0 &&
+               (!w.content || w.content.dialogOpen))return false
+        }
+        var f=lookup("files")
+        if(f && (f.space!==spaceIndex || f.parked || !f.content ||
+                 !f.content.acceptsLocation(manual)))return false
+        f=showApp("files")
+        if(!f || !f.content || !f.content.ready)return false
+        f.content.showLocation(path,item)
+        return true
+    }
     function showApp(id,arg,state){
         dismiss()
         if(id==="launcher"||id==="search"){openPanel(id);return}

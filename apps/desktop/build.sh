@@ -62,8 +62,9 @@ fi
 "$moc" TaskSession.h -o "$tmp/moc_session.cpp"
 "$moc" InboxSession.h -o "$tmp/moc_inbox.cpp"
 "$moc" RenameSession.h -o "$tmp/moc_rename.cpp"
+"$moc" FileManagerService.h -o "$tmp/moc_filemanager.cpp"
 for pair in WishStream:wish WeatherNetwork:weather SystemServices:system WidgetsBackend:widgets NotificationService:notifications FileOps:fileops FileSupport:filesupport WindowActions:windows IndexClient:indexclient; do
     "$moc" "${pair%:*}.h" -o "$tmp/moc_${pair#*:}.cpp"
 done
-"$cxx" "${common[@]}" main.cpp WindowActions.cpp LocalAgent.cpp IndexClient.cpp "$tmp/moc_indexclient.cpp" "$tmp/index.o" -o "$tmp/tandem-os" "${qt[@]}" "${libs[@]}"
+"$cxx" "${common[@]}" main.cpp WindowActions.cpp LocalAgent.cpp IndexClient.cpp "$tmp/moc_indexclient.cpp" "$tmp/moc_filemanager.cpp" "$tmp/index.o" -o "$tmp/tandem-os" "${qt[@]}" "${libs[@]}"
 mv "$tmp/tandem-indexd" "$tmp/tandem-os" .

@@ -8,6 +8,12 @@ FocusScope {
     property bool live:false
     property var rows:[]
     property var selected:[]
+    // A location is visual feedback only. No selection, anchor, task
+    // reference or file operation can be derived from this path.
+    property string located:""
+    property var locating:null
+    Timer{id:fadeLocation;interval:6500;onTriggered:v.located=""}
+    onRequestChanged:{locating=null;located=""}
     // In-memory only. Reloading a directory or restoring navigation history
     // must not grant access to a replacement at an old selection's path.
     property var photoIds:({})
@@ -36,6 +42,7 @@ FocusScope {
         function onTaskSessionInvalidated(){v.forgetRename()}
     }
     onSelectedChanged:{
+        if(selected.length){locating=null;located=""}
         if(renameSelection.length && (selected.length!==renameSelection.length ||
             renameSelection.some(function(ref,i){return ref.path!==v.selected[i]})))forgetRename()
         if(!selected.length){photoIds=({});selectionGrant="";selectedProbe=null}
@@ -132,6 +139,11 @@ FocusScope {
         future=[]
         openState({place:p,selection:focusPath||""})
         forceActiveFocus()
+    }
+    function locate(directory,path){
+        rows=[];rowsGrant=""
+        go(directory)
+        if(loading)locating={request:request,directory:directory,path:path}
     }
     function history(forward){
         var list=forward?future:past
@@ -360,10 +372,19 @@ FocusScope {
         target:fileOps
         function onListed(tag,path,entries,err){
             if(tag!==v.request)return
+            var marker=v.locating
+            v.locating=null
             var q=v.query.trim().toLowerCase()
             if(q)entries=entries.filter(function(r){return v.match(r.name,q)})
             if(!err&&path&&path!==v.place&&!v.trash){v.place=path;if(v.current)v.host.syncView()}
             v.apply(entries,err)
+            if(!marker || marker.request!==tag || !marker.path || err || path!==marker.directory ||
+               v.place!==path || !v.current || !v.host.front || v.selected.length)return
+            var i=v.shown.findIndex(function(r){return r.path===marker.path && !r.link})
+            if(i<0){desk.toast("文件位置已变化");return}
+            v.located=marker.path
+            fadeLocation.restart()
+            v.revealIndex(i)
         }
     }
     Connections{
@@ -515,7 +536,7 @@ FocusScope {
             readonly property bool hoverDrop:host.dropPath===row.path&&dest
             Rectangle{anchors.fill:parent;anchors.margins:3;radius:12
                 color:entry.chosen||entry.hoverDrop?(desk.dark?"#374968":"#dceaff"):hit.containsMouse?desk.hover:"transparent"
-                border.color:entry.hoverDrop?desk.accent:"transparent";border.width:2}
+                border.color:entry.hoverDrop||v.located===entry.row.path?desk.accent:"transparent";border.width:2}
             FilePicture{
                 id:pic;entry:entry.row
                 height:v.listing?(v.hits?46:34):80;width:v.listing?(v.hits?59:44):104

@@ -38,6 +38,7 @@
 #endif
 #include "WidgetsBackend.h"
 #include "NotificationService.h"
+#include "FileManagerService.h"
 #include "FileSupport.h"
 #include "IndexClient.h"
 #include "TaskSession.h"
@@ -319,6 +320,11 @@ int main(int argc,char **argv){
     SystemServices system;
     WidgetsBackend cards;
     NotificationService notifications(args.contains("--notifications"));
+    FileManagerService fileManager(args.contains("--file-manager")
+        && qgetenv("XDG_SESSION_DESKTOP")=="tandem" && app.platformName().startsWith("wayland")
+        && !args.contains("--fresh") && !args.contains("--inspect") && !args.contains("--agent-workspace"),
+        [&system]{return system.windowSessionActive() && !QGuiApplication::modalWindow()
+                         && !QApplication::activePopupWidget();});
     FileOps operations;
     FileSupport files;
     IndexClient index;
@@ -379,6 +385,7 @@ int main(int argc,char **argv){
     ctx->setContextProperty("systemServices",&system);
     ctx->setContextProperty("widgetBackend",&cards);
     ctx->setContextProperty("sessionNotices",&notifications);
+    ctx->setContextProperty("sessionFiles",&fileManager);
     ctx->setContextProperty("wishStream",&stream);
     ctx->setContextProperty("weatherNetwork",&weather);
     ctx->setContextProperty("bridge",&host);
@@ -389,6 +396,7 @@ int main(int argc,char **argv){
     ctx->setContextProperty("reduceMotion",args.contains("--reduced-motion"));
     view.setSource(QUrl::fromLocalFile(base+"/qml/Main.qml"));
     if(view.status()!=QQuickView::Ready)return 2;
+    fileManager.attach(view.rootObject());
     actions.attach(view,agentWorkspace);
     view.installEventFilter(&host);
     // A bare X server has no WM to negotiate the initial fullscreen size.

@@ -3,6 +3,7 @@ import QtQuick.Controls 2.15
 
 Item {
     id: editor
+    readonly property bool menuOpen:moreMenu.visible
     required property WindowBar windowBar
     property var library: desk.library
     property string currentId: ""

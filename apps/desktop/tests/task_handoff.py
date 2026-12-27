@@ -86,6 +86,7 @@ def check_handoff(run, tap, find, wait, capture, start, stop, inbox):
     def markdown_draft(existing):
         preview = check_inbox_draft(existing)
         assert markdown_id in find("inbox-app")[1] and not find("inbox-undo")
+        assert not find("inbox-reveal")
         assert find("inbox-path")[1].startswith((str(markdown)+"/")[:48])
         return preview
 
@@ -102,6 +103,20 @@ def check_handoff(run, tap, find, wait, capture, start, stop, inbox):
         assert rows() == list(existing)
         return path
 
+    def show_file(path, name):
+        before = path.stat()
+        tap("inbox-reveal")
+        wait(lambda: run()["active"] == "files" and run()["files"]["located"] == str(path))
+        state = run()["files"]
+        assert state["folder"] == str(path.parent) and not state["selected"]
+        assert not state["taskRefs"] and not state["renameRefs"]
+        assert not run()["panel"] and not state["overlay"]
+        assert (path.stat().st_ino, path.stat().st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
+        capture("handoff-reveal-"+name)
+        resume()
+        tap("task-review-inbox")
+        wait(lambda: find("inbox-app"))
+
     def markdown_roundtrip():
         preview = check_inbox_draft()
         assert not markdown.exists()
@@ -116,8 +131,7 @@ def check_handoff(run, tap, find, wait, capture, start, stop, inbox):
         path = create_markdown(preview)
         capture("handoff-markdown-created")
         stat = path.stat()
-        tap("inbox-close")
-        tap("wish-inbox")
+        show_file(path, "created")
         assert check_inbox_draft() == preview
         switch(markdown_id)
         wait(lambda: find("inbox-undo") and find("已创建 Markdown 清单"))
@@ -130,7 +144,8 @@ def check_handoff(run, tap, find, wait, capture, start, stop, inbox):
         assert not path.exists() and archived.read_bytes() == markdown_bytes(*preview)
         assert not find("inbox-create") and not find("inbox-undo") and not rows()
         capture("handoff-markdown-archived")
-        switch(inbox_id)
+        show_file(archived, "archived")
+        print("PASS locate created and archived Markdown without selecting or granting access", flush=True)
         assert check_inbox_draft() == preview
         print("PASS provider selection, cancel, Markdown creation, reopen and independent archive", flush=True)
         return archived

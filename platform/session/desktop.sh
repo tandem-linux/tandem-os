@@ -24,7 +24,7 @@ lock='"$TANDEM_SESSION_DIR/lock.sh"'
 swayidle -C /dev/null -w timeout 300 "$lock" before-sleep "$lock" lock "$lock" &
 idle=$!
 export QT_QPA_PLATFORM=wayland
-"$here/../run.sh" --notifications &
+"$here/../run.sh" --notifications --file-manager &
 desktop=$!
 
 status=0

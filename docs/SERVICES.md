@@ -19,6 +19,16 @@
 
 可以在编译好的桌面目录执行 `bash tests/system.sh` 测试设备选择和移除。安装 Python GObject 绑定后，运行 `/usr/bin/python3 -IB tests/notifications.py` 对独立会话执行点击与应用信号检查。日历测试使用 `QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software qmltestrunner -input tests/tst_calendarreminders.qml`，需安装 Qt 5 的 QtTest QML 模块。
 
+## 在文件中显示
+
+从清单应用把内容存为 Markdown 后，在创建、已修改或已归档的回执中点「在文件中显示」。桌面重新检查本机路径，打开所在目录并短暂描边。实际选取、删除和交给助手都需要另行操作。清单移到归档目录后会定位归档文件。原文件已移走时可返回状态页重新核对。
+
+专用的 Tandem Wayland 会话由 `platform/session/desktop.sh` 传入 `--file-manager`，尝试注册会话总线的 [FileManager1](https://wiki.freedesktop.org/Specifications/file-manager-interface/)。已有服务时不替换它。桌面本身的定位按钮独立工作。当前只支持 `ShowItems`、`ShowFolders` 单个本地 `file:` URI，忽略启动标识。尚不支持批量定位或属性窗口。
+
+范围为用户家目录所在本地文件系统内的可见、可读目录或普通文件。拒绝隐藏路径、链接、挂载边界、远端地址与特殊文件。外部定位需要用户处于活动且已解锁的会话，Tandem 桌面处于前台，未显示审批、欢迎页或其他面板。文件窗口有手选项、搜索或对话框，或位于其他工作区时不会切换过去。拒绝后不排队。正常的目录导航会更新窗口布局和返回历史。定位不会代用户打开文件、生成选区或授予助手访问权限。
+
+在 `apps/desktop` 下执行 `bash tests/file-manager.sh` 可在临时 HOME 和私有总线上复验注册、路径校验、会话状态与同步拒绝。真实 Debian 13 登录客体已分别在软件渲染和 VirGL 下验证中文空格路径、定位后 Delete 不会误删、审批与锁屏期间拒绝以及解锁后恢复服务。
+
 ## 安装和启用
 
 **搜索与索引 R2**　桌面和独立索引服务需要成对升级。先退出旧桌面并停止旧索引服务，再启用同版程序。R2 使用本地协议 v2，旧版握手不会进入查询阶段。只更新便携包不会替换已安装的 systemd 单元。首次体验可在独立 Wayland 会话中运行 `TANDEM_INDEX_MODE=embedded ./run.sh --offline --fresh`。
