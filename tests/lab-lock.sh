@@ -90,7 +90,7 @@ if [[ ${TANDEM_QA_SAVE_COPY:-0} == 1 ]]; then
 fi
 if [[ -n ${TANDEM_QA_DESKTOP:-} ]]; then
     [[ $TANDEM_VM_LOGIN == sddm && ${TANDEM_QA_USB:-0} == 0 && -z ${TANDEM_QA_SHARE:-} &&
-       ${TANDEM_QA_REVIEW:-0} == 0 && $TANDEM_QA_DESKTOP =~ ^(notices|audio|calendar|reminder|refresh|followup|pause|files|layout)$ &&
+       ${TANDEM_QA_REVIEW:-0} == 0 && $TANDEM_QA_DESKTOP =~ ^(notices|audio|calendar|reminder|refresh|followup|pause|files|layout|intent)$ &&
        ( $TANDEM_QA_DESKTOP != pause || -s ${image%/*}/vm-pause.sha256 ) &&
        ( $TANDEM_QA_DESKTOP != refresh || $TANDEM_VM_GPU == 1 ) &&
        -f tests/guest-$TANDEM_QA_DESKTOP.py ]] ||
@@ -601,7 +601,7 @@ if suite=="pause":
     sys.exit(0)
 if suite:
     # A dedicated feature run shares only the fresh login fixture.
-    require(suite in ("review","audio","calendar","notices","reminder","refresh","followup","files","layout"),"Unknown feature test")
+    require(suite in ("review","audio","calendar","notices","reminder","refresh","followup","files","layout","intent"),"Unknown feature test")
     try:
         exercise=runpy.run_path("tests/guest-"+suite+".py")["exercise"]
         if suite=="reminder":
@@ -627,7 +627,8 @@ if suite:
             exercise(vm,frame,save,click,chord,viewer)
             require(original==session(),"Test terminal changed the desktop session")
         else:
-            exercise(vm,frame,save,click,chord)
+            extra = {"updates": lambda: viewer.frames} if suite=="layout" and gpu else {}
+            exercise(vm,frame,save,click,chord,**extra)
             require(original==session(),suite+" changed the desktop session")
     except Exception:
         save(suite+"-unexpected",frame())

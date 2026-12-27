@@ -165,6 +165,15 @@ sudo env TANDEM_QA_DESKTOP=layout bash tests/lab-lock.sh "$disk" "$digest"
 sudo env TANDEM_QA_DESKTOP=layout bash tests/lab-lock.sh "$disk" "$digest" gpu
 ```
 
+在 `env` 后追加 `TANDEM_QA_LAYOUT_TIMES=1`，可额外记录从提交到首次授权期间的桌面进程 CPU 时间、来宾进程启动间隔和 VirGL 更新次数。每轮冷启动都使用新的临时写入层。测量以画面上可点击的按钮为准，包括进程核对、按钮防误触延迟和采样时间。
+
+需要分解推理耗时，可以在同一套一次性登录环境单独跑下面的探针。脚本只在临时目录给打包的分类器副本插入计时点，保持真实模型、校验、沙箱和指令不变。它不会发出桌面连接或布局请求。后续轮次的文件缓存已热，不能直接同首次冷启动比较。最后的开关单测 SDK 导入耗时。
+
+```bash
+sudo env TANDEM_QA_DESKTOP=intent TANDEM_QA_INTENT_THREADS=3,4,3,4 TANDEM_QA_INTENT_IMPORT=1 \
+  bash tests/lab-lock.sh "$disk" "$digest"
+```
+
 ### 在文件中显示
 
 专用会话的文件管理器支持前台单项定位。打开 Markdown 清单的创建或归档回执，点「在文件中显示」。外部应用可以在登录用户的会话总线上调用 `org.freedesktop.FileManager1` 的 `ShowItems` 或 `ShowFolders`。只接受家目录所在本地文件系统内的可见普通文件和目录。短暂描边不会产生选区。当前手选文件、打开任务中心、显示欢迎页或锁屏时不会排队切换。

@@ -37,7 +37,7 @@ def matches(pixels, x, y, width, height, color):
     return count
 
 
-def exercise(vm, frame, save, click, chord):
+def exercise(vm, frame, save, click, chord, updates=None):
     state = vm.get("state")
     if not (vm.get("action") == "qa-lock-only" and os.environ.get("TANDEM_VM_LOGIN") == "sddm"
             and os.environ.get("TANDEM_VM_NETWORK") == "none"
@@ -135,9 +135,54 @@ PY
         run('printf %s "$1" | wl-copy >/dev/null 2>&1', PROMPT)
         chord("ctrl", "v")
         wait_for("03-command", lambda p: matches(p, 889, 174, 63, 30, (53,110,182)) > 110)
+        measure = os.environ.get("TANDEM_QA_LAYOUT_TIMES") == "1"
+        if measure:
+            ticks = int(run(r"""
+                python3 -IB - "$(pgrep -xu tandem tandem-os)" <<'PY'
+from pathlib import Path
+import sys
+stats=(Path("/proc")/sys.argv[1]/"stat").read_bytes().rsplit(b")",1)[1].split()
+print(int(stats[11])+int(stats[12]))
+PY
+            """))
+            if updates:
+                initial = updates()
         submitted = time.monotonic()
         chord("ret")
         wait_for("04-allow", lambda p: matches(p, 876, 262, 92, 28, (53,110,182)) > 160, 37, submitted)
+        if measure:
+            if updates:
+                print("GPU updates to pairing:", updates()-initial,flush=True)
+            # Only the synthetic request's launcher and its two known
+            # descendants. Return bare boot-relative start deltas only.
+            timing = run(r"""
+                python3 -IB - "$(pgrep -xu tandem tandem-os)" "$1" <<'PY'
+import os, sys, time
+from pathlib import Path
+def children(p):
+    return [Path("/proc")/pid for thread in (p/"task").iterdir()
+            for pid in (thread/"children").read_text().split()]
+def launched(p, tool, mode):
+    with (p/"cmdline").open("rb") as f:
+        parts=f.read(256).split(b"\0")[:5]
+    return b"/opt/tandem/tools/"+tool in parts and mode in parts
+def start(p):
+    return int((p/"stat").read_bytes().rsplit(b")",1)[1].split()[19])/os.sysconf("SC_CLK_TCK")
+desktop=Path("/proc")/sys.argv[1]
+stats=(desktop/"stat").read_bytes().rsplit(b")",1)[1].split()
+delta=int(stats[11])+int(stats[12])-int(sys.argv[2])
+print("Desktop CPU ms to pairing sample: %.0f" % (1000*delta/os.sysconf("SC_CLK_TCK")))
+direct=children(desktop)
+host,=[p for p in direct if launched(p,b"tandem_host.py",b"ask")]
+broker,=[p for p in direct if launched(p,b"tandem-agent",b"--desktop-broker")]
+client,=[p for p in children(host) if launched(p,b"tandem-agent",b"--current")]
+h,b,c=map(start,(host,broker,client))
+assert h<=b<=c
+print("Startup ms: host to broker %.0f, broker to MCP client %.0f, client to sample %.0f" %
+      (1000*(b-h),1000*(c-b),1000*(time.clock_gettime(time.CLOCK_BOOTTIME)-c)))
+PY
+            """, str(ticks))
+            print(timing,flush=True)
         verify_text("459,161 477x36", "临时相册", "chi_sim", 7)
         assert layout() == before
         allowed = time.monotonic()
