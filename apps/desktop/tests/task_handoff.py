@@ -156,6 +156,22 @@ def check_handoff(run, tap, find, wait, capture, start, stop, inbox):
         assert find("task-open-list") and find("task-open-note")
         assert not find("task-authorize") and not find("inbox-create")
 
+    def check_deliveries(expected):
+        tap("task-center-launch")
+        tap("task-deliveries")
+        for ident in expected:
+            assert find("delivery-status-"+ident)[1] == "尚未核对"
+        for ident, label in expected.items():
+            tap("delivery-check-"+ident)
+            wait(lambda: find("delivery-status-"+ident)[1] == label, 15)
+            assert not any(find(name) for name in ("inbox-create", "inbox-undo", "inbox-read-copy",
+                                                   "task-review-inbox", "task-undo"))
+        capture("delivery-status-"+str(len(expected)))
+        run("key", key=0x01000000)
+        wait(lambda: not find("task-delivery-list"))
+        assert run()["panel"] == "taskCenter"
+        tap("task-close")
+
     def read(existing=(), target=None):
         wait(lambda: find("task-authorize"))
         assert not find("task-item-0") and rows() == list(existing)
@@ -289,6 +305,15 @@ def check_handoff(run, tap, find, wait, capture, start, stop, inbox):
     request("inbox", "把当前清单的未完成项加入本机待办")
     wait(lambda: find("inbox-undo"))
     assert not find("inbox-create") and rows() == [row]
+    tap("inbox-close")
+    stop()
+    start()
+    check_deliveries({inbox_id:"副本存在 · 2 项", markdown_id:"已归档"})
+    assert archived_file.read_bytes() == original_bytes and rows() == [row]
+    print("PASS two verified destinations after restart, status only, no shared write session",flush=True)
+    resume()
+    tap("task-review-inbox")
+    wait(lambda: find("inbox-undo"))
     tap("inbox-undo")
     wait(lambda: find("待办已归档"))
     tap("inbox-close")
@@ -332,6 +357,7 @@ def check_handoff(run, tap, find, wait, capture, start, stop, inbox):
     assert not find("inbox-create") and not find("inbox-undo")
     capture("handoff-markdown-edited")
     tap("inbox-close")
+    check_deliveries({markdown_id:"副本已修改"})
     assert edited.read_bytes() == markdown_bytes(*preview)+addition
     print("PASS current checklist to Markdown and protection after manual edits", flush=True)
     direct_markdown([archived], edited)

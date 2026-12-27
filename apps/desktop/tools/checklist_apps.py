@@ -112,3 +112,79 @@ def resolve(sdk, key, binding):
         if app.key == key and (binding == app.binding or (binding is None and key == INBOX)):
             return app
     raise ValueError("Checklist package unavailable or changed")
+
+
+def _builtin_status(directory, provider, inbox, op_id):
+    """Read receipt metadata only. Never run serve(), initialize, or checkpoint."""
+    import fcntl
+    import os
+    from contextlib import ExitStack
+
+    markdown = provider.APP == MARKDOWN
+    base = directory / ".state" if markdown else directory
+    missing = inbox._status(None, op_id)
+    with ExitStack() as stack:
+        if markdown:
+            folder = stack.enter_context(provider._directory(directory))
+            if folder is None:
+                return missing
+            fcntl.flock(folder, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        try:
+            db = stack.enter_context(inbox._store(base))
+        except FileNotFoundError:
+            return missing
+        # SQLite projects the item count. Only Markdown's metadata lives
+        # in its content column, never the title or text of the .md file.
+        fields = "content" if markdown else "json_array_length(content,'$.items') AS count"
+        row = db.execute(f"SELECT status,receipt,version,{fields} FROM lists WHERE op_id=?", (op_id,)).fetchone()
+        if row is None:
+            return missing
+        state, version = row["status"], row["version"]
+        if markdown:
+            meta = json.loads(row["content"])
+            count = meta["count"]
+            if state == "created":
+                # Interrupted publication/archival requires the full provider.
+                require(meta["phase"] == "active")
+                try:
+                    info = os.stat(op_id + ".md", dir_fd=folder, follow_symlinks=False)
+                except FileNotFoundError:
+                    info = None
+                if (not info or not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                        or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1
+                        or (info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns) !=
+                           (meta["ino"], meta["size"], meta["mtime"], meta["ctime"])):
+                    state, version = "changed", 2
+        else:
+            count = row["count"]
+        return dict(op_id=op_id, status=state, receipt=row["receipt"], version=version, count=count)
+
+
+async def _serve_status(directory):
+    # The private runner and the three binding-checked files share one
+    # disposable directory. No import from the user's current directory.
+    import sys
+    sys.path.insert(0, str(Path(sys.executable).parent))
+    import inbox
+    import provider
+    from tandem_aci import Session
+
+    require(provider.APP in BUILTINS)
+    actions = [a for a in provider.MANIFEST["actions"] if a["id"] == "get_status" and a["effect"] == "read"]
+    require(len(actions) == 1)
+
+    async def handle(request):
+        op_id = request["args"]["op_id"]
+        require(request["action"] == "get_status" and inbox._UUID.fullmatch(op_id))
+        return _builtin_status(directory, provider, inbox, op_id)
+
+    async with Session() as session:
+        await session.register(dict(provider.MANIFEST, actions=actions), handle)
+        await session.closed.wait()
+
+
+if __name__ == "__main__":
+    import asyncio
+    import sys
+    require(len(sys.argv) == 3 and sys.argv[1] == "status")
+    asyncio.run(_serve_status(Path(sys.argv[2])))

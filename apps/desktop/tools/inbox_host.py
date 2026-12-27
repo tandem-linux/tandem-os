@@ -48,7 +48,6 @@ def contract(app, *, read_only=False):
         actions.append(dict(id="read_copy", name="核对清单副本", scope="global", version=1, effect="read",
                             input=methods["undo"]["input"], output=output))
     if read_only:
-        require(app.read_copy)
         actions = [item for item in actions if item["effect"] == "read"]
     return dict(MANIFEST, id=app.key, name=app.name, actions=actions)
 
@@ -91,7 +90,23 @@ def catalog():
     return rows
 
 
-async def drive(root, grant, source, app, selection):
+def identity(app):
+    return dict(id=app.key, name=app.name, binding=app.binding)
+
+
+def checked_status(row, op_id):
+    require(isinstance(row, dict) and row.keys() == set(OUTPUT["required"]))
+    require(row["op_id"] == op_id and type(row["count"]) is int and type(row["version"]) is int)
+    if row["status"] == "missing":
+        require(row["version"] == row["count"] == 0 and row["receipt"] == "")
+    else:
+        require(row["status"] in ("created", "changed", "undone") and 1 <= row["count"] <= 150 and
+                row["version"] > 0 and isinstance(row["receipt"], str) and
+                re.fullmatch(r"[a-f0-9]{32}", row["receipt"]))
+    return row
+
+
+async def drive(root, grant, source, app, selection, *, delivery_info=False):
     op_id = source["op_id"]
     count = len(source["items"])
 
@@ -99,6 +114,9 @@ async def drive(root, grant, source, app, selection):
         message = dict(op_id=op_id, status=state, count=total)
         if selection:
             message["target"] = app.key
+        if delivery_info and state in ("created", "changed", "undone"):
+            resolve(SDK, app.key, app.binding)
+            message["app"] = identity(app)
         print(json.dumps(message), flush=True)
 
     async with Session() as client:
@@ -107,11 +125,7 @@ async def drive(root, grant, source, app, selection):
 
         async def status():
             row = await client.call_action(actions["get_status"], {"op_id": op_id}, timeout_ms=3500)
-            require(row["op_id"] == op_id)
-            if row["status"] != "missing":
-                require(row["count"] > 0 and row["version"] > 0 and
-                        re.fullmatch(r"[a-f0-9]{32}", row["receipt"]))
-            return row
+            return checked_status(row, op_id)
 
         row = await status()
         while row["status"] in ("missing", "created"):
@@ -168,14 +182,14 @@ def validate_content(title, items):
 
 
 def require_open_pipe():
-    # A copy request is one line. The desktop keeps the pipe open until
+    # A read request is one line. The desktop keeps the pipe open until
     # delivery. EOF (or further input) ends this one foreground permission.
     if select.select([sys.stdin], [], [], 0)[0]:
         raise EOFError
 
 
 @asynccontextmanager
-async def copy_session():
+async def read_session():
     loop = asyncio.get_running_loop()
     task = asyncio.current_task()
     fd = sys.stdin.fileno()
@@ -195,10 +209,25 @@ async def copy_session():
         loop.remove_reader(fd)
 
 
+async def status_only(grant, app, op_id):
+    # ACI grants by effect. Even for v2, the host calls exactly one
+    # get_status and discards its private receipt, never opening read_copy.
+    async with read_session() as client:
+        await client.authenticate(grant)
+        access = await client.access()
+        require(access["can_read"] is True and access["can_write"] is False)
+        actions = await verified_actions(client, app, read_only=True)
+        resolve(SDK, app.key, app.binding)
+        require_open_pipe()
+        row = await client.call_action(actions["get_status"], {"op_id": op_id}, timeout_ms=3500)
+        checked_status(row, op_id)
+        return dict(op_id=op_id, app=identity(app), status=row["status"], count=row["count"])
+
+
 async def read_copy(grant, app, op_id):
     # A separate manager exposes only the two reads. No workflow, write
     # approval, receipt or content from a previous host process is reused.
-    async with copy_session() as client:
+    async with read_session() as client:
         await client.authenticate(grant)
         access = await client.access()
         require(access["can_read"] is True and access["can_write"] is False)
@@ -208,11 +237,8 @@ async def read_copy(grant, app, op_id):
         async def status():
             require_open_pipe()
             row = await client.call_action(actions["get_status"], {"op_id": op_id}, timeout_ms=3500)
-            require(isinstance(row, dict) and row.keys() == set(OUTPUT["required"]))
-            require(row["op_id"] == op_id and row["status"] in ("created", "changed"))
-            require(type(row["count"]) is int and 1 <= row["count"] <= 150
-                    and type(row["version"]) is int and row["version"] > 0
-                    and isinstance(row["receipt"], str) and re.fullmatch(r"[a-f0-9]{32}", row["receipt"]))
+            checked_status(row, op_id)
+            require(row["status"] in ("created", "changed"))
             return row
 
         before = await status()
@@ -252,23 +278,37 @@ def main():
         require(all(isinstance(s, str) and s for s in selection.values()))
     require(isinstance(source["op_id"], str) and re.fullmatch(
         r"[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}", source["op_id"]))
-    reading = "read_copy" in source
+    history = "status_only" in source
+    reading = "read_copy" in source or history
     if reading:
-        require(selection and source.keys() == {"op_id", "read_copy"} and source["read_copy"] is True)
+        if history:
+            require(selection and source.keys() == {"op_id", "name", "status_only"} and
+                    source["status_only"] is True)
+        else:
+            require(selection and source.keys() == {"op_id", "read_copy"} and source["read_copy"] is True)
         require_open_pipe()
     else:
+        delivery_info = "delivery_info" in source
+        if delivery_info:
+            require(source.pop("delivery_info") is True)
         require(source.keys() == {"op_id", "title", "items"})
         validate_content(source["title"], source["items"])
+    # Resolve just the pinned package, never probe other applications or
+    # dispatch to a replacement. Name is part of the public binding too.
     app = resolve(SDK, selection.get("target", INBOX), selection.get("binding"))
-    require(not reading or app.read_copy)
+    if history:
+        require(source["name"] == app.name)
+    elif reading:
+        require(app.read_copy)
     with tempfile.TemporaryDirectory(prefix="td-inbox-", dir="/tmp") as tmp, ExitStack() as stack:
         root = Path(tmp)
         grant = private_apps(stack, root, app.key, None, storage(app.key, read_only=reading),
-                             binding=app.binding, read_only=reading)
+                             binding=app.binding, read_only=reading, status_only=history)
         if not reading:
-            asyncio.run(drive(root, grant, source, app, selection))
+            asyncio.run(drive(root, grant, source, app, selection, delivery_info=delivery_info))
             return
-        result = asyncio.run(read_copy(grant, app, source["op_id"]))
+        query = status_only if history else read_copy
+        result = asyncio.run(query(grant, app, source["op_id"]))
     resolve(SDK, app.key, app.binding)
     require_open_pipe()
     sys.stdout.buffer.write(json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n")

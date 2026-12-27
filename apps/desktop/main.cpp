@@ -74,7 +74,7 @@ public:
         if(isolated) { transient.insert(k,v); return true; }
         data.setValue(k,v);
         // Confirm durable storage before allowing the editor to show “已保存”.
-        if (k == "tandem.files.v1" || k == "tandem.native.wishes.v1") data.sync();
+        if (k == "tandem.files.v1" || k == "tandem.native.wishes.v1" || k == "tandem.deliveries.v1") data.sync();
         return data.status() == QSettings::NoError;
     }
     // A reminder and its delivery/undo state share one atomic settings entry.

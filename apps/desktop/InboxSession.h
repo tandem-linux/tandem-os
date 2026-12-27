@@ -27,14 +27,27 @@ class InboxSession final : public QObject {
     QSet<QString> readable;
     QString copyOp, copyApp;
     int expectedCount = 0;
+    QVariantMap inspecting;
+    quint64 session = 0;
 
     static bool validOperation(const QString &op) {
         const QUuid uuid(op);
         return !uuid.isNull() && uuid.toString(QUuid::WithoutBraces) == op;
     }
+    static bool validApp(const QJsonObject &app) {
+        static const QRegularExpression appId("^[A-Za-z][A-Za-z0-9]*(?:\\.[A-Za-z][A-Za-z0-9]*){2,}\\z");
+        static const QRegularExpression digest("^[0-9a-f]{64}\\z");
+        const auto key = app.value("id").toString(), name = app.value("name").toString();
+        return app.size() == 3 && key.size() <= 80 && appId.match(key).hasMatch() &&
+            validLine(name, 24) && digest.match(app.value("binding").toString()).hasMatch();
+    }
     void failed() {
+        const bool history = waiting == "status";
+        const auto op = id;
+        const auto app = inspecting;
         stop();
-        emit result("error", 0);
+        if (history) emit statusReady(op, app, "error", 0);
+        else emit result("error", 0);
     }
     void send(QJsonObject message) {
         timer.start(18000);
@@ -49,20 +62,17 @@ class InboxSession final : public QObject {
         if (msg.size() != 1 || !msg.value("apps").isArray()) return failed();
         const auto rows = msg.value("apps").toArray();
         if (rows.size() > 8) return failed();
-        static const QRegularExpression appId("^[A-Za-z][A-Za-z0-9]*(?:\\.[A-Za-z][A-Za-z0-9]*){2,}$");
-        static const QRegularExpression digest("^[0-9a-f]{64}$");
         QMap<QString,QString> checked;
         QSet<QString> allowRead;
         QVariantList apps;
         for (const auto &row : rows) {
-            const auto app = row.toObject();
+            auto app = row.toObject();
             const auto key = app.value("id").toString();
             const auto name = app.value("name").toString();
             const auto pin = app.value("binding").toString();
             const bool canRead = app.value("read_copy") == QJsonValue(true);
-            if (app.size() != (canRead ? 4 : 3) || key.size() > 80 || !appId.match(key).hasMatch() ||
-                name.trimmed().isEmpty() || name.size() > 48 || checked.contains(key) ||
-                !digest.match(pin).hasMatch()) return failed();
+            if (canRead) app.remove("read_copy");
+            if (!validApp(app) || checked.contains(key)) return failed();
             checked.insert(key, pin);
             // This fingerprint is a public package identity, never a grant.
             // A resumed proposal must match a fresh catalog before a status call.
@@ -118,9 +128,23 @@ class InboxSession final : public QObject {
             if (waiting == "copy") return receiveCopy(msg);
             const auto state = msg.value("status").toString();
             const int count = msg.value("count").toInt(-1);
-            if (msg.size() != (target.isEmpty() ? 3 : 4) || msg.value("op_id") != id ||
-                msg.value("target").toString() != target || count < 0 || count > 150)
-                return failed();
+            const auto appInfo = msg.value("app").toObject();
+            const bool exists = state == "created" || state == "changed" || state == "undone";
+            if (msg.value("op_id") != id || count < 0 || count > 150) return failed();
+            if (waiting == "status") {
+                if (msg.size() != 4 || appInfo != QJsonObject::fromVariantMap(inspecting) ||
+                    !(exists ? count > 0 : state == "missing" && count == 0)) return failed();
+                const auto op = id;
+                const auto checked = inspecting;
+                stop();
+                emit statusReady(op, checked, state, count);
+                return;
+            }
+            if (msg.size() != (target.isEmpty() ? 3 : 4) + int(exists) ||
+                msg.value("target").toString() != target) return failed();
+            if (exists && (!validApp(appInfo) ||
+                appInfo.value("id") != (target.isEmpty() ? QStringLiteral("org.example.Inbox") : target) ||
+                (!target.isEmpty() && appInfo.value("binding") != bindings.value(target)))) return failed();
             if (state == "draft" && waiting == "check" && count > 0 && count == expectedCount)
                 permitted = "create";
             else if (state == "created" && count > 0 &&
@@ -141,6 +165,11 @@ class InboxSession final : public QObject {
             } else {
                 copyOp.clear();
                 copyApp.clear();
+            }
+            if (exists) {
+                const auto current = session;
+                emit verifiedDelivery(op, appInfo.toVariantMap(), state, count);
+                if (session != current) return; // QML may have closed or switched targets.
             }
             emit result(state, count);
         }
@@ -189,7 +218,9 @@ public:
                 QFileInfo(base+"/../../services/aci/sdk/python/inbox.py").isFile());
     }
     Q_INVOKABLE void stop() {
+        ++session;
         timer.stop();
+        inspecting.clear();
         id.clear(); waiting.clear(); permitted.clear(); target.clear();
         copyOp.clear(); copyApp.clear();
         if (!child) return;
@@ -232,7 +263,22 @@ public:
         id = op;
         waiting = "check";
         expectedCount = items.size();
-        startRequest({{"op_id",id},{"title",title},{"items",QJsonArray::fromStringList(items)}});
+        startRequest({{"op_id",id},{"title",title},{"items",QJsonArray::fromStringList(items)},
+                      {"delivery_info",true}});
+    }
+    // A history row is a public identity, never a catalog grant. Resolve
+    // exactly that package in a fresh one-shot host, even after a restart.
+    Q_INVOKABLE void statusOnly(const QString &op, const QVariantMap &app) {
+        stop();
+        bindings.clear();
+        readable.clear();
+        waiting = "status";
+        id = op;
+        inspecting = app;
+        const auto identity = QJsonObject::fromVariantMap(app);
+        if (!available() || !validOperation(op) || !validApp(identity)) return failed();
+        startRequest({{"status_only",true},{"op_id",op},{"target",identity.value("id")},
+                      {"name",identity.value("name")},{"binding",identity.value("binding")}});
     }
     Q_INVOKABLE void readCopy(const QString &op, const QString &targetId, const QString &binding) {
         if (!available() || !validOperation(op) || !waiting.isEmpty() ||
@@ -255,5 +301,7 @@ public:
 signals:
     void discovered(QVariantList apps);
     void copyReady(QString op, QString targetId, QString binding, QString title, QStringList items);
+    void verifiedDelivery(QString op, QVariantMap app, QString status, int count);
+    void statusReady(QString op, QVariantMap app, QString status, int count);
     void result(QString status, int count);
 };

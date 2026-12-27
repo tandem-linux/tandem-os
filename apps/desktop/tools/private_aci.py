@@ -36,7 +36,9 @@ def stop(proc):
             proc.wait()
 
 
-def private_apps(stack, root, provider, program, *args, pass_fds=(), binding=None, read_only=False):
+def private_apps(stack, root, provider, program, *args, pass_fds=(), binding=None, read_only=False,
+                 status_only=False):
+    require(not status_only or read_only)
     # Only the child process executing this specific local adapter ever has
     # the private manager's temporary client grant. No change to the login ACI.
     if provider == "org.tandem.Files":
@@ -44,7 +46,7 @@ def private_apps(stack, root, provider, program, *args, pass_fds=(), binding=Non
     else:
         require(program is None and not pass_fds and len(args) == 1)
         app = resolve(SDK, provider, binding)
-        require(not read_only or app.read_copy)
+        require(not read_only or status_only or app.read_copy)
         program = app.stage(root)
     runner = root / "app-python"
     shutil.copyfile(Path(sys.executable).resolve(), runner)
@@ -84,7 +86,11 @@ def private_apps(stack, root, provider, program, *args, pass_fds=(), binding=Non
     while not endpoint.is_socket() or endpoint.stat().st_mode & 0o777 != 0o600:
         require(manager.poll() is None and time.monotonic() < deadline)
         time.sleep(.02)
-    if provider == "org.tandem.Files" or provider in BUILTINS:
+    if status_only and provider in BUILTINS:
+        # The stock Inbox service initializes its database on startup and
+        # Markdown may checkpoint a takeover. This adapter does neither.
+        launch(runner, "-IB", APP / "tools/checklist_apps.py", "status", *args)
+    elif provider == "org.tandem.Files" or provider in BUILTINS:
         launch(runner, "-IB", program, "serve", *args, fds=pass_fds)
     else:
         # Missing runtime support disables only external providers. Never

@@ -27,7 +27,10 @@ Glass {
     readonly property var plannedApp: handoff?recent.checklistTarget:task.checklistTarget
     readonly property string appName: plannedApp?plannedApp.name:"本机待办"
     readonly property bool shortError: phase==="error" && desk.height<370
-    readonly property bool showReceipt: !historyOpen && !!recent && (phase==="saved" ||
+    readonly property bool deliveryOpen: !!desk.deliveries && desk.deliveries.open
+    readonly property var delivered: hasList && desk.deliveries ? desk.deliveries.targets(recent) : []
+    readonly property bool browsing: historyOpen || deliveryOpen
+    readonly property bool showReceipt: !browsing && !!recent && (phase==="saved" ||
         inputStage && !boundCount && (!shortError || partial))
     readonly property string output: task.output
     readonly property string outputName: output==="both"?"手记和清单":output==="list"?"清单":"手记"
@@ -44,6 +47,7 @@ Glass {
 
     width: Math.min(696,desk.width-24)
     readonly property int preferredHeight: {
+        if(deliveryOpen)return Math.min(565,176+delivered.length*90)
         if(historyOpen)return Math.min(565,165+task.history.length*68)
         if(inputStage)return (compact?308:334)+(showReceipt?receipt.height+14:0)+(task.error?42:0)-(boundCount?50:0)
         if(previewing)return 570
@@ -70,6 +74,7 @@ Glass {
 
     function initialFocus() {
         if(!visible)return
+        if(deliveryOpen){deliveryList.forceActiveFocus();return}
         if(historyOpen){historyList.forceActiveFocus();return}
         if(shortError && partial && showReceipt){resumeList.forceActiveFocus();return}
         if(inputStage){
@@ -93,6 +98,11 @@ Glass {
         var kind=item.id&&item.listId?"手记和清单":item.listId?"清单":"手记"
         if(item.inboxRequested && item.listId)return kind+" · 可核对"+(item.checklistTarget?item.checklistTarget.name:"本机待办")
         return item.modified?"已修改 · 保留"+kind:kind+" · 可撤销创建"
+    }
+    function hideDeliveries(){
+        desk.deliveries.close()
+        if(deliveryButton.visible)deliveryButton.forceActiveFocus()
+        else initialFocus()
     }
     function showHistory(){
         historyOpen=true
@@ -172,6 +182,7 @@ Glass {
         if(visible){opened=true;Qt.callLater(initialFocus)}
         else if(opened){
             opened=false
+            if(deliveryOpen)desk.deliveries.close()
             historyOpen=false
             task.cancel()
             request.clear()
@@ -186,10 +197,10 @@ Glass {
         var next=Window.activeFocusItem.nextItemInFocusChain(forward),p=next
         while(p && p!==sheet)p=p.parent
         if(!p){
-            next=historyButton.visible?historyButton:closeButton
+            next=deliveryButton.visible?deliveryButton:historyButton.visible?historyButton:closeButton
             if(!forward){
-                next=historyOpen?historyList:actions.nextItemInFocusChain(false)
-                if(!historyOpen){
+                next=deliveryOpen?deliveryList:historyOpen?historyList:actions.nextItemInFocusChain(false)
+                if(!browsing){
                     var buttons=actions.children
                     for(var i=buttons.length-1;i>=0;--i){
                         if(buttons[i].visible && buttons[i].enabled){next=buttons[i];break}
@@ -208,15 +219,32 @@ Glass {
         Mark {id:mark;anchors.verticalCenter:parent.verticalCenter;name:"brand";size:24}
         Caption {id:heading;x:34;height:parent.height;text:"任务中心";px:17;strong:true}
         Caption {
-            anchors.left:heading.right;anchors.leftMargin:13;anchors.right:historyButton.visible?historyButton.left:closeButton.left
+            anchors.left:heading.right;anchors.leftMargin:13;anchors.right:deliveryButton.visible?deliveryButton.left:historyButton.visible?historyButton.left:closeButton.left
+            visible:width>45
             height:parent.height;px:12;color:desk.muted
-            text:sheet.historyOpen?"保存记录":sheet.previewing?"查看原图 · "+(sheet.pictureIndex+1)+" / "+sheet.task.items.length:
+            text:sheet.deliveryOpen?"交付记录":sheet.historyOpen?"保存记录":sheet.previewing?"查看原图 · "+(sheet.pictureIndex+1)+" / "+sheet.task.items.length:
                  sheet.inputStage?(sheet.boundCount?"整理选图":"本机检索"):sheet.handoff?sheet.appName+" · 需单独核对":sheet.done?"已完成":sheet.phase==="grant"?"确认范围":
                  sheet.drafting?"确认"+sheet.outputName:sheet.picking?"复核原图":"处理中"
         }
         TaskButton {
+            id:deliveryButton;objectName:"task-deliveries"
+            anchors.right:historyButton.visible?historyButton.left:closeButton.left;anchors.rightMargin:4
+            visible:sheet.deliveryOpen || (sheet.showReceipt && desk.inboxEnabled && sheet.delivered.length>0)
+            text:sheet.deliveryOpen?"返回":sheet.compact?"交付":"交付记录 · "+sheet.delivered.length
+            subtle:true;foreground:sheet.blue
+            onClicked:{
+                if(sheet.deliveryOpen)return sheet.hideDeliveries()
+                desk.deliveries.show(sheet.recent)
+                if(sheet.deliveryOpen){
+                    deliveryList.currentIndex=0
+                    deliveryList.positionViewAtBeginning()
+                    deliveryList.forceActiveFocus()
+                }
+            }
+        }
+        TaskButton {
             id:historyButton;objectName:"task-history";anchors.right:closeButton.left;anchors.rightMargin:4
-            visible:!sheet.boundCount && (sheet.inputStage || sheet.phase==="saved") && sheet.task.history.length>1
+            visible:!sheet.deliveryOpen && !sheet.boundCount && (sheet.inputStage || sheet.phase==="saved") && sheet.task.history.length>1
             text:sheet.historyOpen?"返回":sheet.compact?"历史":"历史记录";subtle:true;foreground:sheet.blue
             onClicked:if(sheet.historyOpen){sheet.historyOpen=false;sheet.initialFocus()}else sheet.showHistory()
         }
@@ -230,7 +258,7 @@ Glass {
         id:steps
         x:sheet.inset;y:header.y+header.height+(sheet.compact?5:11)
         width:parent.width-2*x;height:3;spacing:5
-        property int count:sheet.historyOpen?1:sheet.task.inboxStep||sheet.handoff?4:sheet.task.searchOnly&&!sheet.inputStage&&!sheet.done?2:3
+        property int count:sheet.browsing?1:sheet.task.inboxStep||sheet.handoff?4:sheet.task.searchOnly&&!sheet.inputStage&&!sheet.done?2:3
         property int position:sheet.done?3:sheet.drafting||sheet.phase==="saving"?2:sheet.picking?1:0
         Repeater {
             model:steps.count
@@ -241,6 +269,56 @@ Glass {
         }
     }
 
+    Column {
+        id:deliveryTitle
+        anchors.left:header.left;anchors.right:header.right
+        anchors.top:steps.bottom;anchors.topMargin:15;spacing:6
+        visible:sheet.deliveryOpen
+        Caption {text:sheet.recent?sheet.recent.name:"";strong:true;px:17;width:parent.width}
+        Caption {text:"逐个核对已交付的副本。这里只查状态，不会打开或改动内容。"
+                 width:parent.width;px:13;wrapMode:Text.Wrap;elide:Text.ElideNone;color:desk.muted}
+    }
+    ListView {
+        id:deliveryList;objectName:"task-delivery-list"
+        visible:sheet.deliveryOpen;enabled:visible
+        anchors.left:header.left;anchors.right:header.right
+        anchors.top:deliveryTitle.bottom;anchors.topMargin:12
+        anchors.bottom:parent.bottom;anchors.bottomMargin:sheet.inset
+        clip:true;spacing:8;boundsBehavior:Flickable.StopAtBounds
+        model:visible?sheet.delivered:[]
+        ScrollBar.vertical:ScrollBar{}
+        activeFocusOnTab:true;keyNavigationEnabled:true
+        Keys.onReturnPressed:if(currentItem)desk.deliveries.lookup(currentItem.app)
+        Keys.onEnterPressed:if(currentItem)desk.deliveries.lookup(currentItem.app)
+        delegate:Rectangle {
+            id:deliveryRow
+            readonly property var app:modelData
+            width:deliveryList.width-6;height:Math.max(82,deliveryInfo.implicitHeight+18);radius:12;color:sheet.field
+            border.color:ListView.isCurrentItem && deliveryList.activeFocus?desk.accent:desk.line
+            Column {
+                id:deliveryInfo;x:14;anchors.verticalCenter:parent.verticalCenter;spacing:3
+                width:Math.max(1,checkStatus.x-x-8)
+                Caption {width:parent.width;strong:true;text:deliveryRow.app.name
+                         wrapMode:Text.WrapAnywhere;elide:Text.ElideNone}
+                Caption {width:parent.width;px:12;text:deliveryRow.app.id;color:desk.muted
+                         wrapMode:Text.WrapAnywhere;elide:Text.ElideNone}
+                Caption {width:parent.width;px:13;objectName:"delivery-status-"+deliveryRow.app.id
+                         text:desk.deliveries.label(deliveryRow.app);color:sheet.blue}
+            }
+            TaskButton {
+                id:checkStatus;objectName:"delivery-check-"+deliveryRow.app.id
+                anchors.right:parent.right;anchors.rightMargin:12;anchors.verticalCenter:parent.verticalCenter
+                text:sheet.compact?"核对":"核对状态";foreground:sheet.blue
+                Accessible.name:"核对 "+deliveryRow.app.name+" "+deliveryRow.app.id+" 的副本状态"
+                enabled:!desk.deliveries.pending
+                onClicked:{
+                    deliveryList.currentIndex=index
+                    deliveryList.forceActiveFocus()
+                    desk.deliveries.lookup(deliveryRow.app)
+                }
+            }
+        }
+    }
     ListView {
         id:historyList;objectName:"task-history-list"
         visible:sheet.historyOpen;enabled:visible
@@ -296,7 +374,7 @@ Glass {
 
     Item {
         id:content
-        visible:!sheet.historyOpen
+        visible:!sheet.browsing
         anchors.left:header.left;anchors.right:header.right
         anchors.top:outputs.visible?outputs.bottom:steps.bottom;anchors.topMargin:sheet.compact?8:15
         anchors.bottom:feedback.visible?feedback.top:receipt.visible?receipt.top:bottom.top
@@ -599,7 +677,7 @@ Glass {
     Caption {
         id:feedback;anchors.left:header.left;anchors.right:header.right
         anchors.bottom:receipt.visible?receipt.top:bottom.top;anchors.bottomMargin:9
-        visible:!!text && !sheet.historyOpen;px:13;color:desk.dark?"#ffc08f":"#a14617"
+        visible:!!text && !sheet.browsing;px:13;color:desk.dark?"#ffc08f":"#a14617"
         text:sheet.task.error;wrapMode:Text.Wrap;maximumLineCount:2
     }
     Rectangle {
@@ -647,7 +725,7 @@ Glass {
         }
     }
     Item {
-        id:bottom;anchors.left:header.left;anchors.right:header.right;visible:!sheet.previewing && !sheet.historyOpen
+        id:bottom;anchors.left:header.left;anchors.right:header.right;visible:!sheet.previewing && !sheet.browsing
         anchors.bottom:parent.bottom;anchors.bottomMargin:sheet.compact?12:20;height:36
         TaskButton {
             objectName:"task-continue";anchors.horizontalCenter:parent.horizontalCenter

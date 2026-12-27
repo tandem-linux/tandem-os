@@ -108,6 +108,8 @@ Item {
     Library {id:repository}
     TaskController {id:taskRunner}
     InboxController {id:inboxRunner}
+    DeliveryHistory {id:deliveryHistory}
+    readonly property alias deliveries: deliveryHistory
     readonly property alias inbox: inboxRunner
     readonly property bool inboxEnabled: taskCenterEnabled && inboxRunner.available
     function openInbox(id,target){
@@ -826,6 +828,7 @@ Item {
     Shortcut {sequence:"Esc";enabled:!!desk.panel||menu.visible;onActivated:{
         if(desk.panel==="launcher")finder.leaveFolder()
         else if(desk.panel==="controls" && controls.detail)controls.back()
+        else if(desk.panel==="taskCenter" && deliveryHistory.open)taskSheet.hideDeliveries()
         else if(desk.panel==="taskCenter" && taskSheet.previewing)taskSheet.closePicture()
         else desk.dismiss()
     }}

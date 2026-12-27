@@ -103,9 +103,9 @@ Item {
         if(!selected)return
         releaseRequest()
         selectedApp=selected.target || {id:selected.id,name:selected.name}
-        if(thirdParty && selected.read_copy===true && selected.target){
-            readTarget=Target.copy(selected.target)
+        if(selected.target){
             requestedApp=Target.copy(selected.target)
+            if(thirdParty && selected.read_copy===true)readTarget=Target.copy(selected.target)
         }
         checkDocument()
     }
@@ -196,6 +196,17 @@ Item {
     Connections {
         target:control.channel
         ignoreUnknownSignals:true
+        function onVerifiedDelivery(op,app,status,total){
+            if(!control.foreground || !desk.deliveries || control.operation!==op || !app ||
+               ["checking","creating","undoing"].indexOf(control.phase)<0 ||
+               ["created","changed","undone"].indexOf(status)<0 ||
+               app.id!==control.checkedTarget || app.id!==control.targetId ||
+               app.name!==control.targetName ||
+               (control.requestedApp && !Target.equal(control.requestedApp,app)) ||
+               JSON.stringify(control.snapshot())!==control.version)return
+            if(!desk.deliveries.remember(op,control.listId,app))
+                desk.toast("未能保存交付记录，请从原清单核对应用。")
+        }
         function onDiscovered(rows){
             if(!control.foreground || control.phase!=="discovering")return
             if(control.requestedApp){

@@ -47,14 +47,19 @@ if audit:
             grant = await self.access()
             assert grant["can_read"] and not grant["can_write"]
             rows = await super().list_actions(app_id)
-            assert sorted((row["id"], row["effect"]) for row in rows) == [
-                ("get_status", "read"), ("read_copy", "read")]
+            expected = [("get_status", "read")]
+            if audit != "history-v1":
+                expected.append(("read_copy", "read"))
+            assert sorted((row["id"], row["effect"]) for row in rows) == expected
             return rows
 
         async def call_action(self, detail, args, **options):
             name = detail["action_id"]
             self.calls.append(name)
-            assert self.calls == ["get_status", "read_copy", "get_status"][:len(self.calls)]
+            if audit.startswith("history-"):
+                assert self.calls == ["get_status"]
+            else:
+                assert self.calls == ["get_status", "read_copy", "get_status"][:len(self.calls)]
             assert detail["effect"] == "read"
             if name == "read_copy":
                 assert args == dict(op_id=self.before["op_id"], receipt=self.before["receipt"],
@@ -71,6 +76,10 @@ if audit:
                     # Simulate EOF and a reply ready together, before the
                     # event loop can deliver a pipe-readability callback.
                     assert select.select([sys.stdin], [], [], 4)[0]
+            if audit == "history-updated":
+                (root / detail["app_id"] / "provider.py").write_text("# upgraded")
+            if audit == "history-extra":
+                row["items"] = ["unexpected"]
             if len(self.calls) == 1:
                 self.before = row.copy()
             elif len(self.calls) == 2:
@@ -95,6 +104,8 @@ try:
     inbox_host.main()
     if audit == "valid":
         assert len(Inspect.calls) == 3
+    if audit.startswith("history-"):
+        assert Inspect.calls == ["get_status"]
 except AssertionError:
     sys.exit(2)
 except EOFError:
@@ -166,6 +177,8 @@ def host(home, packages, *, audit="", no_bwrap=False):
                 return
             assert line, "checklist host closed without a response"
             reply = json.loads(line)
+            if isinstance(message, dict) and message.get("status_only"):
+                assert proc.wait(timeout=4) == 0
             if reply.get("status") == "copy":
                 assert line == json.dumps(reply, ensure_ascii=False, separators=(",", ":"))+"\n"
                 assert proc.wait(timeout=4) == 0
@@ -183,6 +196,51 @@ def host(home, packages, *, audit="", no_bwrap=False):
             if audit.startswith("close-"):
                 assert proc.returncode == 0
             assert not proc.stdout.read() and not proc.stderr.read()
+
+
+def history(home, packages, pin, op, state, count, *, v2=False):
+    name = registry.BUILTINS[pin["target"]][0] if pin["target"] in registry.BUILTINS else "出行备忘"
+    app = dict(id=pin["target"], name=name, binding=pin["binding"])
+    query = dict(pin, name=name, op_id=op, status_only=True)
+    with host(home, packages, audit="history-v2" if v2 else "history-v1") as request:
+        assert request(query) == dict(op_id=op, app=app, status=state, count=count)
+    return query
+
+
+def test_history(home, packages, pins):
+    home.mkdir()
+    op = str(uuid.uuid4())
+    for pin in pins.values():
+        history(home, packages, pin, op, "missing", 0)
+    assert not list(home.iterdir())
+    for pin in pins.values():
+        key = pin["target"]
+        identity = dict(id=key, name=registry.BUILTINS[key][0], binding=pin["binding"])
+        # The default Inbox starts without a preceding discovery.
+        selection = {} if key == registry.INBOX else pin
+        with host(home, packages) as request:
+            assert request(dict(selection, op_id=op, title="出行", items=["车票"],
+                                delivery_info=True))["status"] == "draft"
+            row = request(dict(selection, op_id=op, confirm="create"))
+            assert row["app"] == identity and row["status"] == "created"
+        query = history(home, packages, pin, op, "created", 1)
+        for change in (dict(binding="a"*64), dict(name="另一个应用"), dict(target="net.example.Absent"),
+                       dict(confirm="undo"), dict(items=[]), dict(title="extra"), dict(read_copy=True),
+                       dict(delivery_info=True), dict(status_only=1)):
+            with host(home, packages) as request:
+                request(dict(query, **change), rejected=True)
+    # A hand-edited Markdown file and an archived Inbox are independent.
+    folder = home / "Documents/Tandem"
+    (folder / (op + ".md")).write_text("# 已编辑")
+    before = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in folder.rglob("*") if p.is_file()}
+    history(home, packages, pins[registry.MARKDOWN], op, "changed", 1)
+    assert before == {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in folder.rglob("*") if p.is_file()}
+    with host(home, packages) as request:
+        row = request(dict(op_id=op, title="新版", items=[], delivery_info=True))
+        assert row["status"] == "created" and row["app"]["binding"] == pins[registry.INBOX]["binding"]
+        assert request(dict(op_id=op, confirm="undo"))["status"] == "undone"
+    history(home, packages, pins[registry.INBOX], op, "undone", 1)
+    print("PASS two bound targets, delivery identities, one-shot status, no initialization or Markdown writes")
 
 
 def test(root):
@@ -240,6 +298,7 @@ def test(root):
     install(V1_EXAMPLE)
     builtins = catalog(no_bwrap=True)
     assert list(builtins) == [registry.INBOX, registry.MARKDOWN]
+    test_history(root/"history", packages, builtins)
     fallback = root/"builtins"
     fallback.mkdir()
     for selection in builtins.values():
@@ -296,12 +355,17 @@ def test(root):
         content, state = db.execute("SELECT content, status FROM lists").fetchone()
         assert state == "undone" and json.loads(content) == dict(title=doc["title"], items=doc["items"])
     assert not (home/"Documents").exists() and not (home/".local/share/tandem-inbox").exists()
+    # A provider requiring writable storage may not run in a history session.
+    with host(home, packages) as request:
+        request(dict(updated, name="出行备忘", op_id=op, status_only=True), rejected=True)
     # The real directory now contains an archived row. A fresh discovery
     # still sees an empty disposable /data before the SDK starts serving.
     existing = data.read_bytes()
     install('from pathlib import Path\nassert not any(Path("/data").iterdir())\n' + SOURCE)
     assert EXTERNAL in catalog() and data.read_bytes() == existing
     print("PASS isolated v1 registration, empty discovery, create, status across restart and independent undo")
+    install(SANDBOX + V1_EXAMPLE)
+    history(home, packages, catalog()[EXTERNAL], op, "undone", 2)
 
     example = SDK/"reviewable_inbox.py"
     install(example.read_text())  # V1 must not expose an unapproved fourth action.
@@ -351,6 +415,16 @@ def test(root):
         return (data.read_bytes(), data.stat().st_mtime_ns)
 
     initial = snapshot()
+    query = history(home, packages, target, new_op, "created", 2, v2=True)
+    with host(home, packages, audit="history-extra") as request:
+        request(query, rejected=True)
+    with host(home, packages, audit="history-updated") as request:
+        request(query, rejected=True)
+    with host(home, packages) as request:
+        request(query, rejected=True)
+    install(provider, profile=registry.V2)
+    assert snapshot() == initial
+    print("PASS status-only v2 checks, no body or stale binding after package change")
     for pause in ("close-status", "close-pending", "close-copy"):
         with host(home, packages, audit=pause) as request:
             assert request(read) == {"paused": True}
