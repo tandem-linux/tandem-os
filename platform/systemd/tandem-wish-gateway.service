@@ -1,0 +1,23 @@
+[Unit]
+Description=tandem OS streaming A2UI gateway
+Requires=tandem-wish-gateway.socket
+After=tandem-wish-gateway.socket
+StartLimitIntervalSec=60s
+StartLimitBurst=3
+
+[Service]
+Type=exec
+ExecStart=/opt/tandem/tandem-wish-gateway
+EnvironmentFile=-%E/tandem/wish.env
+Restart=on-failure
+RestartSec=4s
+TimeoutStopSec=8s
+UMask=0077
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LimitNOFILE=256
+TasksMax=96
+StandardOutput=null
+StandardError=journal
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=5

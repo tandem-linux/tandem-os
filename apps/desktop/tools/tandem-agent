@@ -1,0 +1,648 @@
+#!/usr/bin/python3 -I
+"""Start a private desktop, or connect once to a user-enabled live Wayland desktop."""
+from contextlib import ExitStack, contextmanager
+import argparse
+import ctypes
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import resource
+import secrets
+import select
+import signal
+import socket
+import stat
+import struct
+import subprocess as sp
+import sys
+import tempfile
+import termios
+import time
+
+APP = Path(__file__).resolve().parent.parent
+PROVIDER = "org.tandem.Windows"
+stopping = False
+
+
+def shutdown(_sig, _frame):
+    global stopping
+    stopping = True
+
+
+def stop(proc):
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=2)
+        except sp.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+
+def parent_guard():
+    # Linux only. This launcher is single-threaded. Resolve libc and capture
+    # the owner before fork, then bind the child before its first exec.
+    parent = os.getpid()
+    prctl = ctypes.CDLL(None).prctl
+
+    def bind():
+        # PR_SET_PDEATHSIG. ExitStack cannot run after a broker SIGKILL.
+        if prctl(1, signal.SIGKILL, 0, 0, 0) != 0:
+            raise OSError("Cannot bind private client lifetime")
+        # Close the race if the parent died between fork and prctl.
+        if os.getppid() != parent:
+            os._exit(125)
+
+    return bind
+
+
+def display():
+    runtime = Path(os.environ.get("XDG_RUNTIME_DIR", ""))
+    name = os.environ.get("WAYLAND_DISPLAY")
+    if not runtime.is_absolute() or not name:
+        raise RuntimeError("Start inside a Wayland login with XDG_RUNTIME_DIR and WAYLAND_DISPLAY.")
+    meta = runtime.stat()
+    if meta.st_uid != os.getuid() or meta.st_mode & 0o077:
+        raise RuntimeError("Expected a private XDG_RUNTIME_DIR owned by this user.")
+    socket = runtime / name
+    if not socket.is_socket() or socket.stat().st_uid != os.getuid():
+        raise RuntimeError("Expected the current user's Wayland compositor.")
+    return runtime, str(socket)
+
+
+def environment(root, runtime):
+    env = dict(PATH="/usr/bin:/bin", LANG="C.UTF-8", ACI_TRANSPORT="uds",
+               XDG_RUNTIME_DIR=str(runtime))
+    for key in ("HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME",
+                "XDG_STATE_HOME", "TMPDIR"):
+        folder = root / key
+        folder.mkdir(mode=0o700, parents=True)
+        env[key] = str(folder)
+    return env
+
+
+def policy_stamp(path):
+    meta = path.lstat()
+    return meta.st_dev, meta.st_ino, meta.st_ctime_ns
+
+
+def start_manager(env, allow_layout, stack):
+    """Keep the Qt revocation marker separate from ACI's secret configuration."""
+    base = Path(env["XDG_CONFIG_HOME"])
+    marker = base / "aci/config.toml"
+    marker.parent.mkdir(mode=0o700)
+    # Qt requires this exact path to be a private regular file. It watches
+    # changes to its identity or ctime and rejects in-flight proposals.
+    with marker.open("x", encoding="utf-8") as out:
+        os.fchmod(out.fileno(), 0o600)
+        out.write('[policy]\nallow_all = false\ndefault_access = "discover"\n')
+    config = base.parent / "manager-config" / "aci/config.toml"
+    config.parent.mkdir(mode=0o700, parents=True)
+    provider = (APP / "tandem-windows").resolve(strict=True)
+    with provider.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    permissions = ["read", "write"] if allow_layout else ["read"]
+    token = secrets.token_urlsafe(32)
+    fd = os.memfd_create("tandem-aci-policy", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
+    with os.fdopen(fd, "w", encoding="utf-8") as out:
+        os.fchmod(fd, 0o400)
+        print('[policy]\nallow_all = false\ndefault_access = "discover"', file=out)
+        print(f'[[providers]]\nid = "{PROVIDER}"', file=out)
+        print('executable =', json.dumps(str(provider), ensure_ascii=False), file=out)
+        print(f'sha256 = "{digest}"', file=out)
+        print('[[clients]]\nname = "session-mcp"', file=out)
+        print(f'token = "{token}"\naccess = {json.dumps(permissions)}', file=out)
+        out.flush()
+        # Linux UAPI (linux/fcntl.h). Some Python builds omit these names.
+        # F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE
+        fcntl.fcntl(fd, getattr(fcntl, "F_ADD_SEALS", 1033), 0x0f)
+        # The pinned manager opens config.toml on startup and on reload.
+        # Only it inherits this descriptor, never Qt, the provider or MCP.
+        config.symlink_to(f"/proc/self/fd/{fd}")
+        initial = policy_stamp(marker), policy_stamp(config)
+        manager = sp.Popen([APP / "aci-manager", "--uds-only"], pass_fds=(fd,),
+                           env=dict(env, XDG_CONFIG_HOME=str(config.parent.parent)),
+                           cwd=env["HOME"], stdin=sp.DEVNULL, stdout=sp.DEVNULL,
+                           preexec_fn=parent_guard())
+        stack.callback(stop, manager)
+
+    def valid():
+        if manager.poll() is not None:
+            return False
+        try:
+            if initial == (policy_stamp(marker), policy_stamp(config)):
+                return True
+        except OSError:
+            pass
+        # A change revokes this entire private session, never grants more
+        # permissions. Also enforce this independently of Qt's file watcher.
+        manager.kill()
+        return False
+
+    return manager, token, valid
+
+
+@contextmanager
+def grant_pipe(token):
+    reader, writer = os.pipe()
+    try:
+        with os.fdopen(writer, "wb") as out:
+            out.write(token.encode("ascii"))
+        yield reader
+    finally:
+        os.close(reader)
+
+
+def direct_mcp(env, token, link=None):
+    with grant_pipe(token) as reader:
+        return sp.Popen([APP / "aci-mcp", "--token-file", f"/proc/self/fd/{reader}"],
+                        cwd=env["HOME"], env=env, pass_fds=(reader,),
+                        stdin=link, stdout=link, preexec_fn=parent_guard())
+
+
+def ready(env, base, isolated=False):
+    if not (base / "aci/manager.sock").is_socket():
+        return False
+    try:
+        if isolated:
+            with client_sandbox(base, "aci-cli") as (command, fds):
+                result = sp.run([*command, "list"], cwd="/", env={"LANG":"C"}, pass_fds=fds,
+                                stdin=sp.DEVNULL, capture_output=True, timeout=2, preexec_fn=parent_guard())
+        else:
+            result = sp.run([APP / "aci-cli", "list"], cwd=base, env=env,
+                            stdin=sp.DEVNULL, capture_output=True, timeout=1, preexec_fn=parent_guard())
+    except sp.TimeoutExpired:
+        return False
+    if result.returncode:
+        return False
+    allowed = [r for r in json.loads(result.stdout) if r["allowed"] and r["available"]]
+    return len(allowed) == 1 and allowed[0]["manifest"]["id"] == PROVIDER
+
+
+def endpoint(wayland):
+    # Linux abstract socket. No stale pathname survives a crash. The name is
+    # public, NOT an authorization secret. Both sides check peer credentials.
+    st = Path(wayland).stat()
+    return f"\0tandem-window-{os.getuid()}-{st.st_dev}-{st.st_ino}"
+
+
+def check_peer(sock):
+    credentials = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+    pid, uid, _ = struct.unpack("3i", credentials)
+    if uid != os.getuid() or pid <= 0:
+        raise RuntimeError("The local MCP peer belongs to another account.")
+    return pid
+
+
+def relay(link, pipes):
+    # At most one chunk in either direction. A stalled reader must not hide
+    # loss of the SDK host, or leave a grant waiting for a dead consumer.
+    gone = select.POLLHUP | select.POLLERR | select.POLLNVAL | select.POLLRDHUP
+    fd = link.fileno()
+    link.setblocking(False)
+    pipes.register(fd, 0)
+    outgoing = incoming = b""
+    drain_until = None
+    while True:
+        wait_ms = None
+        if drain_until is not None:
+            # The broker closed. Give already received data a bounded chance
+            # to reach the host without accepting any new client request.
+            wait_ms = int(1000 * (drain_until - time.monotonic()))
+            if wait_ms <= 0:
+                # Never report a clean transport exit after dropping a reply.
+                return 1
+            if not incoming:
+                try:
+                    incoming = link.recv(65536)
+                except BlockingIOError:
+                    return 0
+                if not incoming:
+                    return 0
+        else:
+            pipes.modify(fd, select.POLLRDHUP | (0 if incoming else select.POLLIN)
+                         | (select.POLLOUT if outgoing else 0))
+        pipes.modify(0, select.POLLRDHUP | (0 if outgoing or drain_until else select.POLLIN))
+        pipes.modify(1, select.POLLRDHUP | (select.POLLOUT if incoming else 0))
+        events = dict(pipes.poll(wait_ms))
+        if (events.get(0, 0) | events.get(1, 0)) & gone:
+            return 0
+        peer = events.get(fd, 0)
+        if incoming and events.get(1, 0) & select.POLLOUT:
+            # Keep the caller's inherited blocking flags. POLLOUT guarantees
+            # a pipe write of at most PIPE_BUF without a competing writer.
+            n = os.write(1, incoming[:select.PIPE_BUF])
+            incoming = incoming[n:]
+        if peer & gone:
+            pipes.unregister(fd)
+            drain_until = time.monotonic() + 1
+            continue
+        try:
+            if peer & select.POLLIN:
+                incoming = link.recv(65536)
+                if not incoming:
+                    return 0
+            if events.get(0, 0) & select.POLLIN:
+                outgoing = os.read(0, 65536)
+                if not outgoing:
+                    return 0
+            if outgoing and peer & select.POLLOUT:
+                outgoing = outgoing[link.send(outgoing):]
+        except BlockingIOError:
+            continue
+
+
+def connect_current(wayland, wait):
+    # Transport only. The MCP process and its one-use policy are owned by the
+    # desktop broker. No caller-supplied environment or grants reach either.
+    address = endpoint(wayland)
+    deadline = time.monotonic() + (60 if wait else 0)
+    # POLLHUP/POLLERR remain visible even when a dead SDK left a complete
+    # initialize request in the pipe. Never consume a future pairing for it.
+    pipes = select.poll()
+    for fd in (0, 1):
+        pipes.register(fd, select.POLLRDHUP)
+    if wait:
+        print(f"tandem-agent PID {os.getpid()} · 60 秒内在桌面开启访问并核对进程号", file=sys.stderr, flush=True)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as link:
+        while True:
+            if pipes.poll(0):
+                return 0
+            try:
+                link.connect(address)
+                break
+            except ConnectionRefusedError as exc:
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("Enable a connection in tandem OS settings first.") from exc
+                if pipes.poll(150):
+                    return 0
+        check_peer(link)
+        if not wait:
+            print(f"tandem-agent PID {os.getpid()} · 请在桌面核对进程号", file=sys.stderr, flush=True)
+        return relay(link, pipes)
+
+
+PROFILES = ("standard", "live-layout", "photo-card", "local-status", "local-split",
+            "local-album", "local-split-album")
+
+
+@contextmanager
+def client_sandbox(root, role, token=None, *, grant_fd=None):
+    """One role per namespace. Only the MCP bridge gets the one-time grant."""
+    if (role not in ("aci-cli", "aci-mcp", "tandem-windows")
+            or (role == "aci-mcp") != (token is not None or grant_fd is not None)
+            or (token is not None and grant_fd is not None)):
+        raise RuntimeError("Invalid ACI client profile.")
+    # Preserve the provider's real path: the manager checks /proc/<peer>/exe,
+    # matching the inode and fingerprint against the preapproved executable.
+    destination = str(APP / role) if role == "tandem-windows" else "/" + role
+    # Keep any stricter caller limits. Avoid RLIMIT_NPROC, which counts all
+    # threads for the user and could fail on a busy interactive desktop.
+    command = ["/usr/bin/prlimit"]
+    for name, limit, maximum in (("as", resource.RLIMIT_AS, 512 << 20),
+                                 ("cpu", resource.RLIMIT_CPU, 120),
+                                 ("nofile", resource.RLIMIT_NOFILE, 64),
+                                 ("core", resource.RLIMIT_CORE, 0),
+                                 ("fsize", resource.RLIMIT_FSIZE, 65536)):
+        current = resource.getrlimit(limit)
+        cap = min([maximum] + [n for n in current if n != resource.RLIM_INFINITY])
+        command.append(f"--{name}={cap}")
+    command += ["--", "/usr/bin/bwrap", "--unshare-all", "--unshare-user",
+                "--disable-userns", "--new-session", "--die-with-parent",
+                "--cap-drop", "ALL", "--clearenv",
+                "--setenv", "ACI_TRANSPORT", "uds", "--setenv", "XDG_RUNTIME_DIR", "/r",
+                "--perms", "0700", "--dir", "/r", "--perms", "0700", "--dir", "/r/aci"]
+    # Only the ELF interpreter and the libraries linked by the packaged clients.
+    # A changed dependency requires review, never a blanket /usr or /lib bind.
+    for lib in ("/lib64/ld-linux-x86-64.so.2", "/lib/x86_64-linux-gnu/libgcc_s.so.1",
+                "/lib/x86_64-linux-gnu/libm.so.6", "/lib/x86_64-linux-gnu/libc.so.6"):
+        command += ["--ro-bind", lib, lib]
+    with ExitStack() as handles:
+        # Pin the actual inodes, not their replaceable host pathnames. The SDK
+        # also checks the manager's peer UID and runtime/socket permissions.
+        binary = os.open(APP / role, os.O_PATH | os.O_NOFOLLOW)
+        handles.callback(os.close, binary)
+        manager = os.open(root / "aci/manager.sock", os.O_PATH | os.O_NOFOLLOW)
+        handles.callback(os.close, manager)
+        exe = os.fstat(binary)
+        if (not stat.S_ISREG(exe.st_mode) or exe.st_uid not in (0, os.getuid())
+                or exe.st_mode & 0o6022 or not exe.st_mode & 0o111):
+            raise RuntimeError("Invalid ACI client executable.")
+        meta = os.fstat(manager)
+        if (not stat.S_ISSOCK(meta.st_mode) or meta.st_uid != os.getuid()
+                or stat.S_IMODE(meta.st_mode) != 0o600):
+            raise RuntimeError("Invalid private ACI socket.")
+        command += ["--ro-bind-fd", str(binary), destination,
+                    "--ro-bind-fd", str(manager), "/r/aci/manager.sock"]
+        fds = (binary, manager)
+        if role == "aci-mcp":
+            # Anonymous credential. Neither provider nor readiness client
+            # receives a token file, a token FD, or a token environment value.
+            read_fd = grant_fd if grant_fd is not None else handles.enter_context(grant_pipe(token))
+            command += ["--perms", "0400", "--ro-bind-data", str(read_fd), "/grant"]
+            fds += (read_fd,)
+        command += ["--remount-ro", "/", "--chdir", "/", "--", destination]
+        yield command, fds
+
+
+def isolated_mcp(root, token, link):
+    with client_sandbox(root, "aci-mcp", token) as (command, fds):
+        return sp.Popen([*command, "--token-file", "/grant"], cwd="/", env={"LANG": "C"},
+                        close_fds=True, pass_fds=fds, stdin=link, stdout=link, stderr=sp.DEVNULL,
+                        preexec_fn=parent_guard())
+
+
+def private_endpoint(root, manager, stack):
+    """Pin the broker's own directory and endpoint before offering pairing."""
+    flags = os.O_PATH | os.O_NOFOLLOW | os.O_DIRECTORY
+    parent = os.open(root, flags)
+    stack.callback(os.close, parent)
+    folder = os.open("aci", flags, dir_fd=parent)
+    stack.callback(os.close, folder)
+    pin = os.open("manager.sock", os.O_PATH | os.O_NOFOLLOW, dir_fd=folder)
+    stack.callback(os.close, pin)
+
+    def verify(bound):
+        for fd, current in ((parent, root.lstat()),
+                            (folder, os.stat("aci", dir_fd=parent, follow_symlinks=False))):
+            if (not os.path.samestat(os.fstat(fd), current) or not stat.S_ISDIR(current.st_mode)
+                    or current.st_uid != os.getuid() or stat.S_IMODE(current.st_mode) != 0o700):
+                raise RuntimeError("Private ACI directory changed.")
+        current = os.stat("manager.sock", dir_fd=folder, follow_symlinks=False)
+        if (not stat.S_ISSOCK(current.st_mode) or current.st_nlink != 1
+                or current.st_uid != os.getuid() or stat.S_IMODE(current.st_mode) != 0o600
+                or not os.path.samestat(current, os.fstat(pin))
+                or not os.path.samestat(current, os.fstat(bound)) or manager.poll() is not None):
+            raise RuntimeError("Private ACI socket changed.")
+
+    def authenticate():
+        with socket.socket(socket.AF_UNIX) as probe:
+            probe.settimeout(.5)
+            probe.connect(f"/proc/self/fd/{folder}/manager.sock")
+            if check_peer(probe) != manager.pid:
+                raise RuntimeError("Unexpected private ACI manager.")
+
+    verify(pin)
+    authenticate()
+
+    def withdraw(bound):
+        verify(bound)
+        authenticate()
+        verify(bound)
+        os.unlink("manager.sock", dir_fd=folder)
+        if os.fstat(pin).st_nlink != 0:
+            raise RuntimeError("Private ACI socket still linked.")
+        try:
+            os.stat("manager.sock", dir_fd=folder, follow_symlinks=False)
+        except FileNotFoundError:
+            return
+        raise RuntimeError("Private ACI socket was replaced.")
+
+    return withdraw
+
+
+def paired_mcp(root, token, link, withdraw, active):
+    # bwrap installs the socket bind before reading --ro-bind-data. Hand over
+    # one byte, withhold EOF and the rest of the grant until the host pathname
+    # has been retired. The already mounted socket supports repeated SDK calls.
+    reader, writer = os.pipe()
+    with os.fdopen(writer, "wb", buffering=0) as gate, os.fdopen(reader, "rb") as source:
+        secret = token.encode("ascii")
+        if len(secret) < 2 or gate.write(secret[:1]) != 1:
+            raise RuntimeError("Cannot start isolated ACI grant.")
+        with client_sandbox(root, "aci-mcp", grant_fd=reader) as (command, fds):
+            proc = sp.Popen([*command, "--token-file", "/grant"], cwd="/", env={"LANG": "C"},
+                            close_fds=True, pass_fds=fds, stdin=link, stdout=link, stderr=sp.DEVNULL,
+                            preexec_fn=parent_guard())
+            try:
+                source.close()
+                deadline = time.monotonic() + 3
+                failure = select.poll()
+                failure.register(writer, select.POLLERR | select.POLLHUP)
+
+                def check():
+                    if not active() or proc.poll() is not None or time.monotonic() >= deadline:
+                        raise RuntimeError("Isolated ACI grant interrupted.")
+
+                while fcntl.ioctl(writer, termios.FIONREAD, bytes(4)) != bytes(4):
+                    check()
+                    time.sleep(.005)
+                check()
+                if failure.poll(0):
+                    raise RuntimeError("Isolated ACI grant reader exited.")
+                withdraw(fds[1])
+                check()
+                if gate.write(secret[1:]) != len(secret) - 1:
+                    raise RuntimeError("Incomplete isolated ACI grant.")
+                gate.close()
+                check()
+                return proc
+            except BaseException:
+                stop(proc)
+                raise
+
+
+def isolated_provider(profile):
+    # This process is owned by Qt, not by the model or by the MCP peer.
+    # exec keeps the Qt pipes, the lifetime binding and the same process handle.
+    root = Path(os.environ.get("XDG_RUNTIME_DIR", ""))
+    if not root.is_absolute() or profile not in PROFILES:
+        raise RuntimeError("Invalid provider environment.")
+    for path in (root, root / "aci"):
+        metadata = path.lstat()
+        if (not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != os.getuid()
+                or stat.S_IMODE(metadata.st_mode) != 0o700):
+            raise RuntimeError("Expected private provider runtime.")
+    with client_sandbox(root, "tandem-windows") as (command, fds):
+        command.append("--desktop-pipe")
+        if profile != "standard":
+            command.append("--" + profile)
+        for fd in fds:
+            os.set_inheritable(fd, True)
+        os.execve(command[0], command, {"LANG":"C"})
+
+
+def broker(root, wayland, allow_layout, stack, sandbox_mcp):
+    # Only the local desktop launches this path. Its private stdout goes to
+    # WindowActions, never to MCP; loss of its stdin ends the grant.
+    manager_env = environment(root / "manager", root)
+    client_env = environment(root / "client", root)
+    manager, token, valid = start_manager(manager_env, allow_layout, stack)
+
+    def alive():
+        return not stopping and not select.select([0], [], [], .05)[0] and valid()
+
+    deadline = time.monotonic() + 12
+    announced = False
+    while alive():
+        if time.monotonic() >= deadline:
+            raise RuntimeError("Window provider registration timed out.")
+        if not announced and (root / "aci/manager.sock").is_socket():
+            print(json.dumps({"root": str(root)}), flush=True)
+            announced = True
+        if announced and ready(client_env, root, sandbox_mcp):
+            break
+    else:
+        return 1
+    if sandbox_mcp:
+        withdraw = private_endpoint(root, manager, stack)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+        listener.bind(endpoint(wayland))
+        listener.listen(1)
+        print('{"phase":"waiting"}', flush=True)
+        deadline = time.monotonic() + 60
+        while alive():
+            if time.monotonic() >= deadline:
+                return 0
+            if select.select([listener], [], [], 0)[0]:
+                link, _ = listener.accept()
+                stack.enter_context(link)
+                peer_pid = check_peer(link)
+                break
+        else:
+            return 1
+    # The connecting process may already have pipelined its initialize request.
+    # No MCP process or reply before a separate approval on the desktop pipe.
+    # Never parse caller-provided names, PIDs or executable paths.
+    # Linux >= 6.5, Debian 13 amd64. SO_PEERPIDFD returns a reference to
+    # this connection's original peer, even if a PID is subsequently reused.
+    # CPython 3.11 lacks the constant. Fail closed on unsupported kernels.
+    pidfd = link.getsockopt(socket.SOL_SOCKET, getattr(socket, "SO_PEERPIDFD", 77))
+    stack.callback(os.close, pidfd)
+    peer = select.poll()
+    peer.register(link, select.POLLRDHUP | select.POLLHUP | select.POLLERR)
+    peer.register(pidfd, select.POLLIN | select.POLLHUP | select.POLLERR)
+    print(json.dumps({"phase":"pair", "pid":peer_pid}), flush=True)
+    deadline = time.monotonic() + 25
+    while not stopping and valid() and not peer.poll(0):
+        if time.monotonic() >= deadline:
+            return 0
+        if select.select([0], [], [], .05)[0]:
+            if os.read(0, 64) != f"allow {peer_pid}\n".encode("ascii"):
+                return 0
+            if not alive() or peer.poll(0) or time.monotonic() >= deadline:
+                return 0
+            break
+    else:
+        return 0
+    if sandbox_mcp:
+        # There is no fallback if bwrap, namespaces or required mounts fail.
+        def active():
+            return not stopping and valid() and not peer.poll(0) and not select.select([0], [], [], 0)[0]
+        mcp = paired_mcp(root, token, link, withdraw, active)
+    else:
+        mcp = direct_mcp(client_env, token, link)
+    stack.callback(stop, mcp)
+    print('{"phase":"connected"}', flush=True)
+    while alive():
+        code = mcp.poll()
+        if code is not None or peer.poll(0):
+            print('{"phase":"closed"}', flush=True)
+            return code or 0
+    return 0
+
+
+def serve(root, wayland, allow_layout, stack):
+    # No client inherits host credentials or an existing user's configuration.
+    manager_env = environment(root / "manager", root)
+    if os.environ.get("TANDEM_DEMO_QUIET") == "1":
+        manager_env["ACI_LOG"] = "error"
+    client_env = environment(root / "client", root)
+    desktop_env = environment(root / "desktop", root)
+    # Only the revocation marker is shared with the desktop.
+    desktop_env["XDG_CONFIG_HOME"] = manager_env["XDG_CONFIG_HOME"]
+    for name in ("DBUS_SESSION_BUS_ADDRESS", "DBUS_SYSTEM_BUS_ADDRESS", "XDG_SESSION_ID",
+                 "XDG_SEAT", "XDG_VTNR", "XDG_CURRENT_DESKTOP", "TANDEM_QT_RUNTIME",
+                 "TANDEM_LOCKER", "XKB_CONFIG_ROOT", "QT_SCALE_FACTOR", "QT_QUICK_BACKEND",
+                 "QT_AUTO_SCREEN_SCALE_FACTOR", "LIBGL_ALWAYS_SOFTWARE"):
+        if name in os.environ:
+            desktop_env[name] = os.environ[name]
+    desktop_env.update(QT_QPA_PLATFORM="wayland", WAYLAND_DISPLAY=wayland,
+                       XDG_SESSION_TYPE="wayland", GIO_USE_VFS="local")
+    if "DBUS_SESSION_BUS_ADDRESS" not in desktop_env:
+        bus = root.parent / "bus"
+        if bus.is_socket():
+            desktop_env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=" + str(bus)
+    home = Path(desktop_env["HOME"])
+    (home / "项目").mkdir()
+    (home / "行程.txt").write_text("周六上午参观展览。\n", encoding="utf-8")
+
+    _, token, valid = start_manager(manager_env, allow_layout, stack)
+    args = [APP / "run.sh", "--fresh", "--offline", "--windowed", "--aci-windows", "--agent-workspace"]
+    if allow_layout:
+        args.append("--workspace-layout")
+    desktop = sp.Popen(args, stdin=sp.DEVNULL, stdout=sp.DEVNULL,
+                       cwd=desktop_env["HOME"], env=desktop_env, preexec_fn=parent_guard())
+    stack.callback(stop, desktop)
+    deadline = time.monotonic() + 12
+    while not stopping:
+        if not valid() or desktop.poll() is not None:
+            raise RuntimeError("Window session ended during startup.")
+        if ready(client_env, root):
+            break
+        if time.monotonic() >= deadline:
+            raise RuntimeError("Window session not ready. Keep tandem focused and check the local unlocked Wayland login (logind).")
+        time.sleep(.08)
+    if stopping:
+        return 0
+    if not valid():
+        raise RuntimeError("Window session revoked during startup.")
+    mcp = direct_mcp(client_env, token)
+    stack.callback(stop, mcp)
+    while not stopping:
+        code = mcp.poll()
+        if code is not None:
+            return code
+        if not valid():
+            raise RuntimeError("The private ACI manager stopped.")
+        if desktop.poll() is not None:
+            return desktop.returncode
+        time.sleep(.15)
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--current", action="store_true",
+                      help="Connect once to a desktop enabled locally in settings.")
+    parser.add_argument("--wait", action="store_true",
+                        help="Wait up to 60 seconds for local opt-in before connecting once with --current.")
+    mode.add_argument("--desktop-broker", action="store_true", help=argparse.SUPPRESS)
+    mode.add_argument("--sandbox-provider", choices=PROFILES, help=argparse.SUPPRESS)
+    parser.add_argument("--sandbox-mcp", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--allow-layout", action="store_true",
+                        help="Allow layout proposals and undo requests with local approval.")
+    opts = parser.parse_args()
+    if opts.current and opts.allow_layout:
+        parser.error("Only the local desktop can enable layout requests for --current.")
+    if opts.wait and not opts.current:
+        parser.error("--wait requires --current.")
+    if opts.sandbox_mcp and not opts.desktop_broker:
+        parser.error("Only the local desktop broker can set the MCP sandbox policy.")
+    if opts.sandbox_provider:
+        if opts.allow_layout:
+            parser.error("The provider cannot grant layout access.")
+        return isolated_provider(opts.sandbox_provider)
+    runtime, wayland = display()
+    if opts.current:
+        return connect_current(wayland, opts.wait)
+    for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(sig, shutdown)
+    os.umask(0o077)
+    for name in ("aci-manager", "aci-mcp", "aci-cli", "tandem-windows", "tandem-os", "run.sh"):
+        if not (APP / name).is_file() or not os.access(APP / name, os.X_OK):
+            raise RuntimeError(f"Missing executable in the desktop package: {name}")
+    with tempfile.TemporaryDirectory(dir=runtime, prefix="ta-") as folder, ExitStack() as stack:
+        if opts.desktop_broker:
+            return broker(Path(folder), wayland, opts.allow_layout, stack, opts.sandbox_mcp)
+        return serve(Path(folder), wayland, opts.allow_layout, stack)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, RuntimeError, ValueError, sp.SubprocessError) as error:
+        sys.exit(f"tandem-agent: {error}")

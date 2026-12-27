@@ -1,0 +1,78 @@
+import QtQuick 2.15
+Item{
+    id:bar
+    property var host
+    readonly property var rows:{
+        var out=[{title:"常用"},
+            {label:"最近使用",id:"used",icon:"clock",path:"@used"},
+            {label:"星标文件",id:"star",icon:"star",path:"@star"},
+            {label:"下载",id:"dl",icon:"download",path:fileOps.special("dl")},
+            {label:"桌面",id:"desktop",icon:"desktop",path:fileOps.special("desk")},
+            {title:"位置"},
+            {label:"个人文件",id:"home",icon:"home",path:fileOps.home()},
+            {label:"最近修改",id:"recent",icon:"sort",path:"@recent"},
+            {label:"废纸篓",id:"trash",icon:"trash"},
+            {title:"标签"},
+            {label:"设计",id:"design",dot:"#ec9450",path:"@design"},
+            {label:"旅行",id:"travel",dot:"#4b8fea",path:"@travel"}]
+        if(fileOps.favorites.length){
+            out.push({title:"收藏"})
+            fileOps.favorites.forEach(function(p,i){out.push({label:host.name(p),id:"bookmark"+i,icon:"star",path:p,bookmark:true})})
+        }
+        out.push({title:"更多"},{label:"文稿",id:"documents",icon:"doc",path:fileOps.special("documents")},
+                 {label:"图片",id:"pictures",icon:"photo",path:fileOps.special("pictures")},
+                 {label:"文件系统",id:"root",icon:"drive",path:"/"})
+        if(fileIndex.root&&!out.some(function(r){return r.path===fileIndex.root}))out.push({label:host.name(fileIndex.root),id:"root-index",icon:"scan",path:fileIndex.root})
+        fileOps.devices.forEach(function(d,i){
+            if(d.path!=="/"&&d.name)out.push({id:"drive"+i,label:d.name,icon:"drive",path:d.mounted?d.path:"",device:d})
+        })
+        out.push({label:"连接服务器",id:"network",icon:"server"},{label:"手记资料库",id:"library",icon:"folder"})
+        return out
+    }
+    function target(p){
+        var pt=locations.mapFromItem(host,p.x,p.y)
+        if(pt.y<0||pt.y>=locations.height)return ""
+        var idx=locations.indexAt(pt.x,pt.y+locations.contentY)
+        if(idx<0)return ""
+        var item=rows[idx]
+        return (item.path||"").startsWith("/")?item.path:""
+    }
+    function launch(m){
+        if(m.id==="network")host.dialog("connect")
+        else if(m.id==="trash")desk.showApp("trash")
+        else if(m.id==="library")host.command("library")
+        else if(m.device&&!m.device.mounted){host.mountAction=m.device.device;host.mountLabel=m.label;host.dialog("mount")}
+        else if(m.path)host.view.go(m.path)
+        else desk.toast("此位置未配置")
+    }
+    ListView{
+        id:locations;anchors.fill:parent;anchors.bottomMargin:57;anchors.topMargin:5;clip:true;boundsBehavior:Flickable.StopAtBounds;model:bar.rows
+        delegate:Item{
+            id:place;width:bar.width;height:modelData.title?(index?43:30):36
+            readonly property bool needsAction:!!modelData.bookmark||!!modelData.device&&modelData.device.mounted&&(!!modelData.device.removable||!!modelData.device.uri)
+            Caption{visible:!!modelData.title;text:modelData.title||"";x:24;y:index?20:7;px:11;color:desk.muted}
+            FileButton{
+                objectName:"fm-side-"+modelData.id
+                visible:!modelData.title;text:modelData.label||"";tip:modelData.path&&modelData.path.startsWith("/")?modelData.path:text;iconName:modelData.icon||"";leading:true
+                leftPadding:modelData.dot?34:0
+                Rectangle{visible:!!modelData.dot;color:modelData.dot||"transparent";width:9;height:9;radius:5;x:16;anchors.verticalCenter:parent.verticalCenter}
+                on:!!modelData.path&&modelData.path===host.view.place;solid:!!modelData.path&&modelData.path===host.dropPath
+                x:12;width:parent.width-(parent.needsAction?50:24);height:34;pixels:14
+                onClicked:bar.launch(modelData)
+            }
+            FileButton{
+                visible:place.needsAction;text:modelData.bookmark?"×":"⏏";tip:modelData.bookmark?"取消收藏":"卸载卷";anchors.right:parent.right;anchors.rightMargin:10;width:26
+                onClicked:{
+                    if(modelData.bookmark)fileOps.favorite(modelData.path,false)
+                    else{host.mountAction=modelData.path;host.mountLabel=modelData.label;host.dialog("unmount")}
+                }
+            }
+        }
+    }
+    Rectangle{width:parent.width-30;x:15;y:parent.height-55;height:1;color:desk.line}
+    FileButton{
+        objectName:"fm-index";x:11;anchors.bottom:parent.bottom;anchors.bottomMargin:11;width:bar.width-22;leading:true
+        iconName:"scan";text:!fileIndex.root?"设置搜索索引":!fileIndex.online?"索引服务离线":!fileIndex.grantId?"重新授权目录":fileIndex.paused?"索引已暂停":fileIndex.busy?"正在建立索引":"已索引 "+fileIndex.count+" 项";tip:fileIndex.status
+        onClicked:host.dialog("index")
+    }
+}

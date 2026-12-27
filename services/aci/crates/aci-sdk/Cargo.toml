@@ -1,0 +1,14 @@
+[package]
+name = "aci-sdk"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+aci-protocol.workspace = true
+aci-uds.workspace = true
+anyhow.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+zbus.workspace = true
+futures-util.workspace = true
+uuid.workspace = true

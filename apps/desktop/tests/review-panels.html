@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>tandem OS · 控制中心与本机助手</title>
+<style>
+*{box-sizing:border-box}body{margin:0;--bg:#f6f7fa;--text:#182334;--quiet:#56677c;--raised:#fff;--blue:#175fc1;--line:#7387a535;--track:#e6ebf2;background:var(--bg);color:var(--text);font:15px/1.6 -apple-system,BlinkMacSystemFont,system-ui,"PingFang SC",sans-serif}
+body.night{color-scheme:dark;--bg:#12161d;--text:#edf3ff;--quiet:#a9b8cb;--raised:#323e50;--blue:#a5cbff;--track:#222b38}
+main{max-width:1080px;margin:auto;padding:23px clamp(15px,3vw,40px) 32px}
+header,nav,.tools,.playbar,footer{display:flex;align-items:center;gap:6px}
+header,.tools,footer{justify-content:space-between}
+header strong{font-size:18px;letter-spacing:-.6px;font-weight:650}
+header strong:before{content:"";display:inline-block;vertical-align:-1px;width:18px;height:15px;background:repeating-linear-gradient(90deg,currentColor 0 3px,transparent 3px 6px);transform:skew(-30deg);margin:0 8px 0 5px}
+nav{padding:3px;background:var(--track);border-radius:14px;gap:0}
+button,a{font:inherit;color:inherit;font-size:14px;font-weight:550;cursor:pointer;text-decoration:none}
+button{padding:8px 14px;background:none;border:none;border-radius:11px}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid var(--blue);outline-offset:3px}
+nav button[aria-pressed=true]{background:var(--raised);box-shadow:0 2px 4px #21324119}
+button:hover,a:hover{color:var(--blue)}
+h1{font-size:clamp(24px,3.3vw,34px);letter-spacing:-.6px;line-height:1.3;margin:27px 0 7px}
+p,footer{color:var(--quiet);margin:0}p{min-height:3.2em;max-width:770px}
+.tools{margin:15px 0 13px;flex-wrap:wrap}.tools nav{background:none;padding:0}.tools nav button[aria-pressed=true]{color:var(--blue)}
+#zoom{display:flex;align-items:center;gap:6px;color:var(--blue);padding-right:3px}
+.stage{margin:auto;position:relative;width:100%;aspect-ratio:16/9;overflow:hidden;border-radius:18px;box-shadow:0 1px 2px #19264420,0 14px 35px -20px #132b4e88;background:#192438}
+.stage>*{position:absolute;top:0;left:0;width:100%;height:auto}
+.stage.focus.center{aspect-ratio:480/450;max-width:530px}
+.stage.focus.center video{width:300%;left:-200%}
+.stage.focus.menu{aspect-ratio:290/540;max-width:300px}
+.stage.focus.menu img{width:353.1035%}
+.stage.focus.assistant{aspect-ratio:620/282;max-width:740px}
+.stage.focus.assistant img{width:165.1613%;left:-32.58%;top:-14.18%}
+.stage:not(.center):not(.focus){aspect-ratio:1024/540}
+.playbar{margin-top:13px;gap:13px;min-height:43px}
+#play{padding:0;width:66px;height:40px;color:var(--bg);background:var(--blue);border-radius:20px}
+time{font-size:13px;color:var(--quiet);font-variant-numeric:tabular-nums}
+input{flex:1;min-width:0;accent-color:var(--blue);cursor:pointer}
+footer{font-size:13px;flex-wrap:wrap;border-top:1px solid var(--line);margin-top:20px;padding-top:15px}a{color:var(--blue)}
+[hidden]{display:none!important}
+@media(max-width:640px){main{padding-top:14px}h1{margin-top:18px}p{font-size:14px}button{font-size:13px;padding:9px 11px}.tools{margin:11px 0}.stage{border-radius:15px}.playbar{margin-top:10px}footer{font-size:12px;margin-top:12px}footer a{font-size:13px}.tools nav button{padding:9px 8px}}
+</style></head>
+<body><main>
+<header><strong>tandem OS</strong><nav aria-label="外观" id="themes"><button data-value="light">浅色</button><button data-value="dark">深色</button></nav></header>
+<h1></h1><p id="description"></p>
+<div class="tools"><nav aria-label="查看内容" id="scenes"><button data-value="center">控制中心</button><button data-value="menu">小屏菜单</button><button data-value="assistant">本机助手</button></nav>
+<button id="zoom"></button></div>
+<div class="stage"><video muted playsinline preload="metadata" aria-label="私有 Wayland 控制中心实录"></video><img hidden alt=""></div>
+<div class="playbar"><button id="play">播放</button><input type="range" min="0" max="100" value="0" step="0.1" aria-label="播放位置"><time>0:00</time></div>
+<footer><span id="note"></span><a download>下载原件 ↓</a></footer>
+</main>
+<script>
+const media=__CAPTURES__
+const $=q=>document.querySelector(q),video=$('video'),still=$('img'),bar=$('input'),play=$('#play')
+const text={
+ center:['打开详情，再决定是否扫描','点图标切换开关，点名称查看详情。视频依次展示无线网络临时连接和蓝牙配对。网络和耳机由隔离测试服务提供。'],
+ menu:['窄屏也能找到助手','在左上角 tandem OS 菜单打开「本机助手」。菜单可滚动，用 Home 和 End 可以直接跳到首尾。'],
+ assistant:['一句话，从本机开始','按 Ctrl + Shift + K 打开助手。点例句只会填入提示框。要调整布局或生成相册，还需在桌面确认。']
+}
+let scene='center',tone='',focus=matchMedia('(max-width:640px)').matches
+function clock(t){return Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0')}
+function frame(){
+ const isMovie=scene==='center'
+ $('.stage').className='stage '+scene+(focus?' focus':'')
+ $('#zoom').textContent=focus?'看全屏幕':'放大面板'
+ $('#zoom').setAttribute('aria-pressed',String(focus))
+ video.hidden=$('.playbar').hidden=!isMovie
+ still.hidden=isMovie
+ if(!isMovie){video.pause();still.src=media[tone][scene];still.alt=text[scene][0]}
+ $('h1').textContent=text[scene][0]
+ $('#description').textContent=text[scene][1]
+ $('#note').textContent=isMovie?'R3 · 1440 × 810 · 软件渲染实录 · 静音':'R3 · 1024 × 540 · Qt 实际截图'
+ $('a').href=media[tone][scene]
+ $('a').download=scene+'-'+tone+(isMovie?'.mp4':'.jpg')
+ for(const [selector,value,fn] of [['#themes',tone,theme],['#scenes',scene,s=>{scene=s;frame()}]]){
+  for(const b of document.querySelectorAll(selector+' button')){
+   b.setAttribute('aria-pressed',String(value===b.dataset.value))
+   b.onclick=()=>fn(b.dataset.value)
+  }
+ }
+}
+function theme(name){
+ if(tone===name)return
+ const t=video.currentTime||0,run=!video.paused&&!video.ended
+ video.pause()
+ tone=name
+ document.body.classList.toggle('night',tone==='dark')
+ video.poster=media[tone].controls
+ video.src=media[tone].center
+ video.onloadedmetadata=()=>{
+  if(tone!==name)return
+  if(t)video.currentTime=Math.min(t,video.duration-.1)
+  if(run&&scene==='center')video.play().catch(()=>{})
+  update()
+ }
+ video.load()
+ frame()
+}
+function update(){
+ const duration=video.duration||0
+ play.textContent=video.ended?'重播':video.paused?'播放':'暂停'
+ $('time').textContent=clock(video.currentTime||0)+' / '+clock(duration)
+ bar.value=duration?100*video.currentTime/duration:0
+}
+play.onclick=()=>video.paused?video.play().catch(()=>{}):video.pause()
+video.onclick=play.onclick
+bar.oninput=()=>{if(video.duration)video.currentTime=video.duration*bar.value/100}
+video.ontimeupdate=video.onplay=video.onpause=video.onended=update
+$('#zoom').onclick=()=>{focus=!focus;frame()}
+theme(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light')
+</script></body></html>

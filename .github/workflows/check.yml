@@ -1,0 +1,28 @@
+name: Native and user services
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install desktop and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config qtbase5-dev qtdeclarative5-dev \
+            libsqlite3-dev libqt5svg5 qml-module-qtquick2 qml-module-qtquick-window2 \
+            qml-module-qtquick-layouts qml-module-qtquick-controls2 qml-module-qtquick-templates2 \
+            qml-module-qtgraphicaleffects libglib2.0-bin fonts-noto-cjk python3-jsonschema \
+            systemd dbus-daemon dbus-bin nodejs golang-go poppler-utils tesseract-ocr-eng tesseract-ocr-chi-sim
+      - name: Build shell, index and gateway
+        run: ./build.sh
+      - name: Exercise private sockets and test stores
+        env:
+          TANDEM_TEST_CHINESE: '1'
+        run: PATH="/usr/bin:$PATH" ./scripts/check.sh
+      - name: Check repository cleanliness
+        run: test -z "$(git status --porcelain)"

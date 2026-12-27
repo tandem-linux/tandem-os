@@ -1,0 +1,12 @@
+[package]
+name = "aci-mcp"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+aci-sdk.workspace = true
+anyhow.workspace = true
+rmcp = { version = "3", default-features = false, features = ["server", "transport-io"] }
+serde_json.workspace = true
+serde.workspace = true
+tokio.workspace = true

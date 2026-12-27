@@ -1,0 +1,360 @@
+{
+  "dataset": "lunyu-zh-v1",
+  "source_sha256": "bc336a3839706377892719db44c48a09794a493190535a42bf1c7d4c4233e96c",
+  "model_sha256": {
+    "text/model.onnx": "15b717c382bcb518ba457b93ea6850ede7f4f1cd8937454aa06972366cd19bcc",
+    "text/vocab.txt": "45bbac6b341c319adc98a532532882e91a9cefc0329aa57bac9ae761c27b291c"
+  },
+  "positive": 60,
+  "near": 15,
+  "far": 15,
+  "query_sha256": "d12705116b30ff5a5ae687b789df2d91477b6213e957b4e7f47349d3928d6591",
+  "preview": {
+    "index_ms": 5559.329,
+    "model": "本机文本模型",
+    "vectors": {
+      "doc": 20
+    },
+    "vector_dimensions": {
+      "doc": 512
+    },
+    "document_chunks": {
+      "1": 1,
+      "3": 9,
+      "4": 7,
+      "5": 1,
+      "2": 2
+    },
+    "latency": {
+      "requests": 90,
+      "p50_ms": 7.117,
+      "p95_ms": 9.141
+    },
+    "index_hwm_kib": 14044,
+    "worker_hwm_kib": 97688,
+    "idle": {
+      "seconds": 1.001,
+      "write_bytes": 0,
+      "cpu_ms": 0.0
+    },
+    "rankings": {
+      "start": {
+        "queries": 20,
+        "ranks": [
+          1,
+          1,
+          null,
+          1,
+          4,
+          1,
+          6,
+          1,
+          1,
+          6,
+          5,
+          1,
+          1,
+          1,
+          1,
+          1,
+          null,
+          6,
+          1,
+          1
+        ],
+        "latency": {
+          "requests": 20,
+          "p50_ms": 7.271,
+          "p95_ms": 8.869
+        },
+        "recall_at_1": 0.65,
+        "recall_at_3": 0.65,
+        "mrr": 0.6975
+      },
+      "middle": {
+        "queries": 20,
+        "ranks": [
+          5,
+          null,
+          4,
+          1,
+          10,
+          null,
+          7,
+          5,
+          12,
+          null,
+          1,
+          5,
+          2,
+          1,
+          2,
+          6,
+          null,
+          null,
+          1,
+          2
+        ],
+        "latency": {
+          "requests": 20,
+          "p50_ms": 7.639,
+          "p95_ms": 9.564
+        },
+        "recall_at_1": 0.2,
+        "recall_at_3": 0.35,
+        "mrr": 0.3421
+      },
+      "end": {
+        "queries": 20,
+        "ranks": [
+          10,
+          4,
+          1,
+          3,
+          4,
+          null,
+          13,
+          null,
+          null,
+          null,
+          2,
+          4,
+          null,
+          null,
+          null,
+          5,
+          1,
+          2,
+          1,
+          19
+        ],
+        "latency": {
+          "requests": 20,
+          "p50_ms": 7.401,
+          "p95_ms": 7.976
+        },
+        "recall_at_1": 0.15,
+        "recall_at_3": 0.3,
+        "mrr": 0.2756
+      }
+    },
+    "target_reasons": {
+      "文稿语义": 46,
+      "未命中": 14
+    },
+    "negative_controls": {
+      "queries": 30,
+      "result_counts": [
+        13,
+        1,
+        20,
+        0,
+        0,
+        0,
+        20,
+        0,
+        0,
+        0,
+        0,
+        0,
+        4,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "any_hit": 5,
+      "near_hits": 5,
+      "far_hits": 0
+    },
+    "indexd_sha256": "ac65868205e80343c83d5b038bdd17174168c6f781afe6adc932813eef18cb15",
+    "worker_sha256": "5ed38bf0b0638d68dce14b3cc5bc980b6395b2196b075b6ff449715307d57066"
+  },
+  "current": {
+    "index_ms": 5494.585,
+    "model": "本机文本模型",
+    "vectors": {
+      "doc": 20
+    },
+    "vector_dimensions": {
+      "doc": 512
+    },
+    "document_chunks": {
+      "1": 1,
+      "3": 9,
+      "4": 7,
+      "5": 1,
+      "2": 2
+    },
+    "latency": {
+      "requests": 90,
+      "p50_ms": 8.123,
+      "p95_ms": 14.057
+    },
+    "index_hwm_kib": 14088,
+    "worker_hwm_kib": 100284,
+    "idle": {
+      "seconds": 1.006,
+      "write_bytes": 0,
+      "cpu_ms": 0.0
+    },
+    "rankings": {
+      "start": {
+        "queries": 20,
+        "ranks": [
+          1,
+          null,
+          null,
+          1,
+          7,
+          1,
+          8,
+          1,
+          5,
+          6,
+          8,
+          1,
+          1,
+          1,
+          6,
+          1,
+          null,
+          4,
+          3,
+          1
+        ],
+        "latency": {
+          "requests": 20,
+          "p50_ms": 8.185,
+          "p95_ms": 13.962
+        },
+        "recall_at_1": 0.45,
+        "recall_at_3": 0.5,
+        "mrr": 0.5255
+      },
+      "middle": {
+        "queries": 20,
+        "ranks": [
+          4,
+          null,
+          1,
+          1,
+          7,
+          null,
+          null,
+          2,
+          10,
+          null,
+          1,
+          5,
+          1,
+          1,
+          4,
+          5,
+          null,
+          null,
+          2,
+          1
+        ],
+        "latency": {
+          "requests": 20,
+          "p50_ms": 8.178,
+          "p95_ms": 14.057
+        },
+        "recall_at_1": 0.3,
+        "recall_at_3": 0.4,
+        "mrr": 0.4071
+      },
+      "end": {
+        "queries": 20,
+        "ranks": [
+          4,
+          7,
+          1,
+          2,
+          null,
+          null,
+          12,
+          null,
+          null,
+          null,
+          9,
+          4,
+          null,
+          null,
+          null,
+          2,
+          null,
+          2,
+          1,
+          18
+        ],
+        "latency": {
+          "requests": 20,
+          "p50_ms": 8.258,
+          "p95_ms": 10.726
+        },
+        "recall_at_1": 0.1,
+        "recall_at_3": 0.25,
+        "mrr": 0.2196
+      }
+    },
+    "target_reasons": {
+      "文稿语义": 42,
+      "未命中": 18
+    },
+    "negative_controls": {
+      "queries": 30,
+      "result_counts": [
+        5,
+        0,
+        20,
+        0,
+        0,
+        0,
+        19,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "any_hit": 3,
+      "near_hits": 3,
+      "far_hits": 0
+    },
+    "indexd_sha256": "c32cd50870dcb3d4c3bd969722758b250754d95b22aa4472482b7b83c9eb3979",
+    "worker_sha256": "5ed38bf0b0638d68dce14b3cc5bc980b6395b2196b075b6ff449715307d57066"
+  }
+}

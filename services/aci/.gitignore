@@ -1,0 +1,9 @@
+/target/
+/.run/
+/config/private.toml
+/config/config.toml
+*.env
+__pycache__/
+*.py[cod]
+*.jsonl
+*.token

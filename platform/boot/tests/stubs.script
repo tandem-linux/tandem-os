@@ -1,0 +1,43 @@
+# A tiny, non-graphical model of the backend for the upstream interpreter.
+failures = 0;
+fun expect(valid) { if (!valid) global.failures++; }
+fun idle() {}
+Window.SetBackgroundTopColor = idle;
+Window.SetBackgroundBottomColor = idle;
+Window.GetWidth = fun(index) {
+    if (index == NULL || index == 0) return 1920;
+    if (index == 1 && global.small) return 320;
+    return NULL;
+};
+Window.GetHeight = fun(index) {
+    if (index == NULL || index == 0) return 1080;
+    if (index == 1 && global.small) return 200;
+    return NULL;
+};
+fun create_image(w, h) {
+    expect(w >= 1 && h >= 1);
+    local.surface = [];
+    surface.w = w;
+    surface.h = h;
+    surface.GetWidth = fun() { return this.w; };
+    surface.GetHeight = fun() { return this.h; };
+    surface.Scale = create_image;
+    return surface;
+}
+Image.Text = fun(text) { return create_image(480, 26); };
+Image |= fun(path) { return create_image(20, 20); };
+Sprite.SetImage = fun(image) { this.image = image; };
+Sprite.SetOpacity = fun(value) { this.opacity = value; };
+Sprite.SetPosition = fun(x, y, z) { this.x = x; this.y = y; };
+Sprite |= fun() { return [] | Sprite; };
+Math.Int = fun(number) { return number - (number % 1); };
+Plymouth.SetRefreshRate = idle;
+Plymouth.SetRefreshFunction = idle;
+Plymouth.SetBootProgressFunction = idle;
+Plymouth.SetSystemUpdateFunction = idle;
+Plymouth.SetDisplayHotplugFunction = idle;
+Plymouth.SetDisplayPasswordFunction = idle;
+Plymouth.SetDisplayQuestionFunction = idle;
+Plymouth.SetDisplayNormalFunction = idle;
+Plymouth.SetDisplayMessageFunction = idle;
+Plymouth.SetHideMessageFunction = idle;

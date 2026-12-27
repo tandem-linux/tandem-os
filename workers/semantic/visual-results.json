@@ -1,0 +1,203 @@
+{
+  "dataset": "generated-color-layout-v1",
+  "trained_model": false,
+  "images": 8,
+  "documents": 1,
+  "positive_queries": 8,
+  "before": {
+    "exact_result_sets": 0,
+    "queries": [
+      {
+        "query": "左边红色右边蓝色的图片",
+        "expected": "f0.png",
+        "hits": [],
+        "correct": false
+      },
+      {
+        "query": "帮我找出左蓝色、右红色的照片",
+        "expected": "f1.png",
+        "hits": [],
+        "correct": false
+      },
+      {
+        "query": "上半部分绿色，下半部分黄色",
+        "expected": "f2.png",
+        "hits": [],
+        "correct": false
+      },
+      {
+        "query": "上黄下绿的壁纸",
+        "expected": "f3.png",
+        "hits": [],
+        "correct": false
+      },
+      {
+        "query": "深色背景中心白色的图片",
+        "expected": "f4.png",
+        "hits": [],
+        "correct": false
+      },
+      {
+        "query": "白底黑色居中",
+        "expected": "f5.png",
+        "hits": [],
+        "correct": false
+      },
+      {
+        "query": "暖色调图片",
+        "expected": "f6.png",
+        "hits": [],
+        "correct": false
+      },
+      {
+        "query": "冷色调照片",
+        "expected": "f7.png",
+        "hits": [],
+        "correct": false
+      }
+    ],
+    "controls": {
+      "opposite_colors": true,
+      "unknown_subject": true,
+      "download_scope": true,
+      "existing_color": true,
+      "existing_content": true,
+      "two_colors": false,
+      "monochrome": false,
+      "reference_and_filter": false
+    },
+    "wallpapers": {
+      "明亮的壁纸": [],
+      "暗色调照片": [],
+      "上方深色的图片": [],
+      "冷色调照片": [],
+      "暖色调照片": [],
+      "上浅下深的图片": [],
+      "白色照片": [],
+      "海岸边的悬崖": [],
+      "夜晚的雪山": []
+    }
+  },
+  "after": {
+    "exact_result_sets": 8,
+    "queries": [
+      {
+        "query": "左边红色右边蓝色的图片",
+        "expected": "f0.png",
+        "hits": [
+          [
+            "f0.png",
+            "颜色与构图"
+          ]
+        ],
+        "correct": true
+      },
+      {
+        "query": "帮我找出左蓝色、右红色的照片",
+        "expected": "f1.png",
+        "hits": [
+          [
+            "f1.png",
+            "颜色与构图"
+          ]
+        ],
+        "correct": true
+      },
+      {
+        "query": "上半部分绿色，下半部分黄色",
+        "expected": "f2.png",
+        "hits": [
+          [
+            "f2.png",
+            "颜色与构图"
+          ]
+        ],
+        "correct": true
+      },
+      {
+        "query": "上黄下绿的壁纸",
+        "expected": "f3.png",
+        "hits": [
+          [
+            "f3.png",
+            "颜色与构图"
+          ]
+        ],
+        "correct": true
+      },
+      {
+        "query": "深色背景中心白色的图片",
+        "expected": "f4.png",
+        "hits": [
+          [
+            "f4.png",
+            "颜色与构图"
+          ]
+        ],
+        "correct": true
+      },
+      {
+        "query": "白底黑色居中",
+        "expected": "f5.png",
+        "hits": [
+          [
+            "f5.png",
+            "颜色与构图"
+          ]
+        ],
+        "correct": true
+      },
+      {
+        "query": "暖色调图片",
+        "expected": "f6.png",
+        "hits": [
+          [
+            "f6.png",
+            "颜色与构图"
+          ]
+        ],
+        "correct": true
+      },
+      {
+        "query": "冷色调照片",
+        "expected": "f7.png",
+        "hits": [
+          [
+            "f7.png",
+            "颜色与构图"
+          ]
+        ],
+        "correct": true
+      }
+    ],
+    "controls": {
+      "opposite_colors": true,
+      "unknown_subject": true,
+      "download_scope": true,
+      "existing_color": true,
+      "existing_content": true,
+      "two_colors": true,
+      "monochrome": true,
+      "reference_and_filter": true
+    },
+    "wallpapers": {
+      "明亮的壁纸": [
+        "i0.jpg"
+      ],
+      "暗色调照片": [
+        "i1.jpg"
+      ],
+      "上方深色的图片": [
+        "i1.jpg"
+      ],
+      "冷色调照片": [
+        "i1.jpg"
+      ],
+      "暖色调照片": [],
+      "上浅下深的图片": [],
+      "白色照片": [],
+      "海岸边的悬崖": [],
+      "夜晚的雪山": []
+    }
+  }
+}

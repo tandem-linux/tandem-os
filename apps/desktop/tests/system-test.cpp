@@ -1,0 +1,485 @@
+// Run via system.sh, in a private bus and a throwaway filesystem.
+#ifndef TANDEM_SYSTEM_TEST
+#error This test requires TANDEM_SYSTEM_TEST
+#endif
+#include "SystemServices.h"
+#include "moc_system.cpp"
+#include <QtCore/QElapsedTimer>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
+#include <QtCore/QTemporaryDir>
+#include <QtCore/QDebug>
+#include <QtCore/QThread>
+#include <QtDBus/QDBusVirtualObject>
+#include <sys/stat.h>
+#include <unistd.h>
+#define VERIFY(x) do {if (!(x)) qFatal("Failed at line %d: %s",__LINE__,#x);} while(false)
+#define WAIT(x) do {QElapsedTimer elapsed; elapsed.start(); while (!(x) && elapsed.elapsed()<4500) {QCoreApplication::processEvents(); QThread::msleep(5);} VERIFY(x);} while(false)
+
+struct Fixture : QDBusVirtualObject {
+    bool playing=true,wifi=true,bluetooth=true,locked=false;
+    int next=0,saver=0,power=0;
+    int sessionReads=0;
+    bool holdManager=false;
+    QList<QDBusMessage> held;
+    QVariantMap idle{{"PreparingForSleep",false},{"PreparingForShutdown",false}};
+    QDBusError::ErrorType powerReply=QDBusError::NoError;
+    int scans=0,activations=0,btStarts=0,btStops=0;
+    int wifiSets=0,btSets=0,denied=0;
+    bool deviceServer=false;
+    bool paired=false,connected=false,deny=false;
+    QByteArray ssid="Tandem guest";
+    QDBusObjectPath activeAccessPoint() const {
+        return QDBusObjectPath(deviceServer && activations ? "/guest" : "/ap");
+    }
+    QVariantMap headset() const {
+        return {{"Alias","Test headset"},{"Address","01:02:03:04:05:06"},{"RSSI",short(-40)},
+                {"Paired",paired},{"Connected",connected}};
+    }
+    QString introspect(const QString &) const override {return {};}
+    bool handleMessage(const QDBusMessage &m,const QDBusConnection &bus) override {
+        QString method=m.member(),iface=m.arguments().value(0).toString();
+        auto send=[&](QVariant v){return bus.send(m.createReply(v));};
+        auto prop=[&](QVariant v){return send(QVariant::fromValue(QDBusVariant(v)));};
+        auto done=[&](){return bus.send(m.createReply());};
+        if (deviceServer && m.path()=="/test" && m.interface()=="org.tandem.Test.Devices") {
+            if (method=="State" && m.signature().isEmpty()) {
+                QJsonObject state{{"wifi",wifi},{"bluetooth",bluetooth},{"scans",scans},
+                    {"btStarts",btStarts},{"btStops",btStops},{"wifiSets",wifiSets},{"btSets",btSets},
+                    {"deny",deny},{"denied",denied},{"activations",activations},{"paired",paired},
+                    {"connected",connected},{"locked",locked}};
+                return send(QString::fromUtf8(QJsonDocument(state).toJson(QJsonDocument::Compact)));
+            }
+            if (method=="Deny" && m.signature()=="b") {
+                deny=m.arguments().first().toBool();
+                return done();
+            }
+            if (method=="Lock" && m.signature()=="b") {
+                locked=m.arguments().first().toBool();
+                auto signal=QDBusMessage::createSignal("/org/freedesktop/ScreenSaver",
+                                                     "org.freedesktop.ScreenSaver","ActiveChanged");
+                signal<<locked;
+                bus.send(signal);
+                return done();
+            }
+            return bus.send(m.createErrorReply(QDBusError::InvalidArgs,"Invalid device test command"));
+        }
+        // Refuse new device operations, but allow ongoing discovery to stop.
+        if (deny && (method=="RequestScan" || method=="StartDiscovery" || method=="Set" ||
+                     method=="Pair" || method=="Connect" || method=="AddAndActivateConnection2")) {
+            ++denied;
+            return bus.send(m.createErrorReply(QDBusError::AccessDenied,"test"));
+        }
+        if (method=="GetAll") {
+            if (iface=="org.mpris.MediaPlayer2.Player") {
+                QVariantMap meta{{"xesam:title","Tandem test"},{"xesam:artist",QStringList{"One","Two"}},
+                    {"xesam:album","Album"},{"mpris:artUrl","https://invalid.example/private.jpg"}};
+                return send(QVariantMap{{"Metadata",meta},{"PlaybackStatus",playing?"Playing":"Paused"},
+                    {"CanControl",true},{"CanGoNext",true},{"CanGoPrevious",false},{"CanPlay",true},{"CanPause",true}});
+            }
+            if (iface=="org.freedesktop.NetworkManager") {
+                QList<QDBusObjectPath> devices{QDBusObjectPath("/devices/wlan")};
+                return send(QVariantMap{{"WirelessEnabled",wifi},{"WirelessHardwareEnabled",true},
+                        {"Devices",QVariant::fromValue(devices)}});
+            }
+            if (iface=="org.freedesktop.NetworkManager.Device")
+                return send(QVariantMap{{"DeviceType",uint(2)},{"State",uint(100)}});
+            if (iface=="org.freedesktop.NetworkManager.Device.Wireless") {
+                QList<QDBusObjectPath> points{QDBusObjectPath("/guest"),QDBusObjectPath("/bad")};
+                return send(QVariantMap{{"LastScan",qlonglong(scans)},{"AccessPoints",QVariant::fromValue(points)},
+                            {"ActiveAccessPoint",QVariant::fromValue(activeAccessPoint())}});
+            }
+            if (iface=="org.freedesktop.NetworkManager.AccessPoint")
+                return send(QVariantMap{{"Ssid",m.path()=="/bad"?QByteArray("bad\nname"):ssid},
+                            {"HwAddress","00:11:22:33:44:55"},{"Strength",uchar(74)},{"Flags",uint(1)},
+                            {"RsnFlags",uint(0x100)},{"WpaFlags",uint(0)}});
+            if (iface=="org.freedesktop.NetworkManager.Connection.Active")
+                return send(QVariantMap{{"State",uint(2)},{"SpecificObject",QVariant::fromValue(QDBusObjectPath("/guest"))}});
+            if (iface=="org.bluez.Device1") return send(headset());
+            if (iface=="org.freedesktop.login1.Manager") {
+                VERIFY(m.path()=="/org/freedesktop/login1");
+                if (!holdManager) return send(idle);
+                m.setDelayedReply(true);
+                held.append(m.createReply(idle));
+                return true;
+            }
+            if (iface=="org.freedesktop.login1.Session") {
+                ++sessionReads;
+                return send(QVariantMap{{"Active",true},{"Type","wayland"},{"Class","user"},
+                                        {"Remote",false},{"LockedHint",locked}});
+            }
+        }
+        if (method=="GetManagedObjects") {
+            TandemDevices tree;
+            tree[QDBusObjectPath("/org/bluez/hci0")]["org.bluez.Adapter1"]={{"Powered",bluetooth}};
+            tree[QDBusObjectPath("/org/bluez/hci0/dev_test")]["org.bluez.Device1"]=headset();
+            return send(QVariant::fromValue(tree));
+        }
+        if (method=="RequestScan") {
+            ++scans;return done();
+        }
+        if (method=="AddAndActivateConnection2") {
+            const auto args=m.arguments();
+            VERIFY(args.size()==4);
+            const auto profile=qdbus_cast<TandemInterfaces>(args[0].value<QDBusArgument>());
+            const auto options=qdbus_cast<QVariantMap>(args[3].value<QDBusArgument>());
+            const auto security=profile.value("802-11-wireless-security");
+            VERIFY(options.value("persist")=="volatile");
+            VERIFY(profile.value("connection").value("autoconnect")==false);
+            VERIFY(profile.value("802-11-wireless").value("ssid").toByteArray()==ssid);
+            VERIFY(security.value("key-mgmt")=="wpa-psk"&&security.value("psk-flags").toUInt()==2&&!security.contains("psk"));
+            VERIFY(args[1].value<QDBusObjectPath>().path()=="/devices/wlan");
+            VERIFY(args[2].value<QDBusObjectPath>().path()=="/guest");
+            ++activations;
+            return bus.send(m.createReply(QVariantList{QVariant::fromValue(QDBusObjectPath("/profile")),
+                    QVariant::fromValue(QDBusObjectPath("/active")),QVariantMap{}}));
+        }
+        if (method=="StartDiscovery") {++btStarts;return done();}
+        if (method=="StopDiscovery") {++btStops;return done();}
+        if (method=="Pair") {VERIFY(!paired);paired=true;return done();}
+        if (method=="Connect") {VERIFY(paired);connected=true;return done();}
+        if (method=="Get") {
+            if (m.arguments()[1]=="Identity") return prop("Test player");
+            if (m.arguments()[1]=="ActiveAccessPoint") return prop(QVariant::fromValue(activeAccessPoint()));
+            if (m.arguments()[1]=="Ssid") return prop(deviceServer && m.path()=="/guest" ? ssid : QByteArray("Test Wi-Fi"));
+        }
+        if (method=="Set") {
+            bool v=m.arguments()[2].value<QDBusVariant>().variant().toBool();
+            if (m.arguments()[1]=="WirelessEnabled") {wifi=v;++wifiSets;}
+            else if (m.arguments()[1]=="Powered") {bluetooth=v;++btSets;}
+            else return false;
+            return done();
+        }
+        if (method=="PlayPause") {playing=!playing; return done();}
+        if (method=="Next") {++next;return done();}
+        if (method=="GetSessionByPID") return send(QVariant::fromValue(QDBusObjectPath("/sess")));
+        if (method=="GetActive") return send(locked);
+        if (method=="Lock" && m.interface()=="org.freedesktop.ScreenSaver") {
+            ++saver;locked=true;return done();
+        }
+        if (method=="CanPowerOff" || method=="CanSuspend") return send("yes");
+        if (method=="CanReboot") return send("no");
+        if (method=="Suspend" || method=="PowerOff") {
+            VERIFY(m.path()=="/org/freedesktop/login1" && m.interface()=="org.freedesktop.login1.Manager");
+            ++power;
+            if (powerReply!=QDBusError::NoError) return bus.send(m.createErrorReply(powerReply,"fixture"));
+            return done();
+        }
+        return false;
+    }
+};
+
+// Separate process for real QML integration tests. Refuse ordinary login buses
+// and homes before acquiring any well-known service name.
+static int serveDevices(QCoreApplication &app) {
+    const auto home=qgetenv("HOME"),run=qgetenv("XDG_RUNTIME_DIR");
+    const auto root=home.left(home.lastIndexOf('/'));
+    const auto address=qgetenv("DBUS_SESSION_BUS_ADDRESS");
+    auto privateDir=[](const QByteArray &path) {
+        struct stat st{};
+        return !lstat(path.constData(),&st) && S_ISDIR(st.st_mode) &&
+               st.st_uid==getuid() && (st.st_mode&0777)==0700;
+    };
+    const auto socket=QRegularExpression(R"(^unix:path=(/tmp/dbus-[A-Za-z0-9]+)(?:,guid=[a-fA-F0-9]+)?$)")
+                      .match(QString::fromLatin1(address)).captured(1).toLatin1();
+    struct stat st{};
+    if (!getuid() || geteuid()!=getuid() || qgetenv("TANDEM_WINDOW_TEST")!="isolated" ||
+        !QRegularExpression("^/tmp/td-devices[.][a-zA-Z0-9]{8}$").match(QString::fromLatin1(root)).hasMatch() ||
+        home!=root+"/home" || run!=root+"/run" || !privateDir(root) || !privateDir(home) || !privateDir(run) ||
+        address!=qgetenv("DBUS_SYSTEM_BUS_ADDRESS") || socket.isEmpty() ||
+        lstat(socket.constData(),&st) || !S_ISSOCK(st.st_mode) || st.st_uid!=getuid()) {
+        qWarning()<<"Expected isolated td-devices profile and private dbus-run-session";
+        return 2;
+    }
+    qDBusRegisterMetaType<TandemInterfaces>();
+    qDBusRegisterMetaType<TandemDevices>();
+    Fixture backend;
+    backend.deviceServer=true;
+    auto bus=QDBusConnection::sessionBus();
+    if (!bus.registerVirtualObject("/",&backend,QDBusConnection::SubPath)) return 3;
+    // The harness polls the last name for readiness.
+    for (QString name : {"org.freedesktop.NetworkManager","org.bluez","org.freedesktop.login1",
+                         "org.freedesktop.ScreenSaver","org.tandem.Test.Devices"})
+        if (!bus.registerService(name)) return 3;
+    bus.connect("","/org/freedesktop/DBus/Local","org.freedesktop.DBus.Local",
+                "Disconnected",&app,SLOT(quit()));
+    return app.exec();
+}
+
+static void verifyPower(SystemServices &api,Fixture &fake,const QDBusConnection &bus,int &failed) {
+    const QString login="org.freedesktop.login1";
+    // Even inside the throwaway bus, issue calls only while our own fake
+    // owns login1 as seen by the very connection used by SystemServices.
+    auto request=[&](const QString &action){
+        auto who=QDBusMessage::createMethodCall("org.freedesktop.DBus","/org/freedesktop/DBus",
+                                                "org.freedesktop.DBus","GetNameOwner");
+        who<<login;
+        const auto owner=QDBusConnection::systemBus().call(who,QDBus::Block,1000);
+        VERIFY(owner.type()==QDBusMessage::ReplyMessage && owner.arguments().value(0).toString()==bus.baseService());
+        VERIFY(api.windowSessionActive());
+        api.power(action);
+        VERIFY(!api.windowSessionActive()); // Before processing the method reply.
+    };
+    auto edge=[&](const QString &name,bool active){
+        auto msg=QDBusMessage::createSignal("/org/freedesktop/login1","org.freedesktop.login1.Manager",name);
+        msg<<active;
+        VERIFY(bus.send(msg));
+    };
+    auto release=[&]{
+        fake.holdManager=false;
+        VERIFY(!fake.held.isEmpty());
+        for (const auto &reply:fake.held) VERIFY(bus.send(reply));
+        fake.held.clear();
+    };
+    auto stillBlocked=[&]{
+        VERIFY(!api.windowSessionActive());
+        bool reopened=false;
+        auto watch=QObject::connect(&api,&SystemServices::windowSessionChanged,[&]{
+            if (api.windowSessionActive()) reopened=true;
+        });
+        int before=fake.sessionReads;
+        api.refresh();
+        WAIT(fake.sessionReads>before);
+        QElapsedTimer timer; timer.start();
+        WAIT(timer.elapsed()>=80);
+        QObject::disconnect(watch);
+        VERIFY(!reopened && !api.windowSessionActive());
+    };
+
+    WAIT(api.windowSessionActive() && api.canPowerOff());
+    int failures=failed;
+    fake.holdManager=true;
+    fake.powerReply=QDBusError::AccessDenied;
+    request("suspend");
+    WAIT(fake.power==1 && failed==failures+1 && !fake.held.isEmpty());
+    VERIFY(!api.windowSessionActive());
+    const int sessions=fake.sessionReads;
+    release();
+    WAIT(api.windowSessionActive() && fake.sessionReads>sessions);
+    qInfo()<<"PASS local power revokes synchronously, explicit denial needs fresh Manager and Session";
+
+    // Signal edges and snapshots deliberately disagree. Neither a successful
+    // method reply nor an unrelated false edge may release an earlier hold.
+    fake.powerReply=QDBusError::NoError;
+    request("suspend");
+    WAIT(fake.power==2);
+    edge("PrepareForSleep",false);
+    stillBlocked();
+    edge("PrepareForSleep",true);
+    edge("PrepareForShutdown",true);
+    edge("PrepareForSleep",false);
+    stillBlocked();
+    edge("PrepareForShutdown",false);
+    WAIT(api.windowSessionActive());
+    fake.powerReply=QDBusError::NoReply;
+    request("poweroff");
+    WAIT(fake.power==3 && failed==failures+2);
+    edge("PrepareForSleep",true);
+    edge("PrepareForSleep",false);
+    stillBlocked();
+    edge("PrepareForShutdown",true);
+    edge("PrepareForShutdown",false);
+    WAIT(api.windowSessionActive());
+    fake.powerReply=QDBusError::Failed;
+    request("suspend");
+    WAIT(fake.power==4 && failed==failures+3);
+    stillBlocked();
+    edge("PrepareForSleep",true);
+    WAIT(api.windowSessionStatus().contains("准备睡眠"));
+    edge("PrepareForSleep",false);
+    WAIT(api.windowSessionActive());
+    qInfo()<<"PASS early success, lost reply, ambiguous error, unrelated wake and overlapping power transitions";
+
+    fake.holdManager=true;
+    int reviews=0;
+    auto rejected=[&](bool valid){VERIFY(!valid);++reviews;};
+    api.checkWindowSession(rejected);
+    WAIT(!fake.held.isEmpty());
+    edge("PrepareForSleep",true);
+    WAIT(!api.windowSessionActive());
+    fake.holdManager=false;
+    edge("PrepareForSleep",false);
+    WAIT(api.windowSessionActive());
+    release();
+    WAIT(reviews==1);
+    VERIFY(api.windowSessionActive());
+    // At approval time the manager can already know about a transition
+    // before the corresponding signal has reached this process.
+    fake.idle["PreparingForShutdown"]=true;
+    api.checkWindowSession(rejected);
+    WAIT(reviews==2 && !api.windowSessionActive());
+    fake.idle.remove("PreparingForShutdown");
+    stillBlocked();
+    fake.idle["PreparingForShutdown"]=QStringLiteral("false");
+    stillBlocked();
+    fake.idle["PreparingForShutdown"]=false;
+    api.refresh();
+    WAIT(api.windowSessionActive());
+    qInfo()<<"PASS late pre-sleep approval rejected after wake, silent and malformed Manager state denied";
+}
+
+int main(int argc,char **argv) {
+    QCoreApplication app(argc,argv);
+    if (argc>1) {
+        auto args=app.arguments();
+        if (args.size()==2 && args[1]=="--devices") return serveDevices(app);
+        if (args[1]=="--ready-fd") {
+            if (args.value(2)!="1" || qEnvironmentVariableIsSet("TANDEM_TEST_LOCK_FAIL")) return 1;
+            puts(""); fflush(stdout); QThread::msleep(200); return 0;
+        }
+        QDir root(qEnvironmentVariable("TANDEM_TEST_ROOT"));
+        if (!root.exists("private-fixture")) return 1;
+        if (args[1]=="--bus") {
+            if (args[2]!="7"||args[4]!="10") return 1;
+            QFile screen(root.filePath("ddc"));
+            if (args[3]=="getvcp"&&args[5]=="--terse"&&screen.open(QIODevice::ReadOnly)) {
+                printf("VCP 10 C %d 250\n",screen.readAll().toInt());
+                return 0;
+            }
+            if (args[3]=="setvcp"&&screen.open(QIODevice::WriteOnly)) {
+                return screen.write(args[5].toLatin1())>0?0:1;
+            }
+            return 1;
+        }
+        QFile level(root.filePath("level")),mute(root.filePath("mute"));
+        if (args[1]=="get-sink-volume") {
+            if (!level.open(QIODevice::ReadOnly)) return 1;
+            printf("Volume: front-left: 12345 / %d%% / -1.00 dB\n",level.readAll().toInt());
+            return 0;
+        }
+        if (args[1]=="get-sink-mute") {
+            if (!mute.open(QIODevice::ReadOnly)) return 1;
+            printf("Mute: %s\n",mute.readAll()=="1"?"yes":"no");
+            return 0;
+        }
+        args[1].replace("set-sink-","set-");
+        if (args[1]=="get-volume") {
+            if (!level.open(QIODevice::ReadOnly) || !mute.open(QIODevice::ReadOnly)) return 1;
+            printf("Volume: %.2f%s\n",level.readAll().toInt()/100.,mute.readAll()=="1"?" [MUTED]":"");
+            return 0;
+        }
+        if (args[1]!="set-volume" && args[1]!="set-mute") return 1;
+        QFile &f=args[1]=="set-volume"?level:mute;
+        return f.open(QIODevice::WriteOnly) && f.write(args.value(3).remove('%').toLatin1())>0 ? 0 : 1;
+    }
+    qunsetenv("TANDEM_TEST_TOOLS");
+    qunsetenv("TANDEM_TEST_LOCK_FAIL");
+    auto address=qgetenv("DBUS_SESSION_BUS_ADDRESS");
+    VERIFY(!address.isEmpty() && address==qgetenv("DBUS_SYSTEM_BUS_ADDRESS"));
+    VERIFY(address.contains("/tmp/") || address.contains("abstract="));
+    QTemporaryDir temp;
+    VERIFY(temp.isValid());
+    qputenv("TANDEM_TEST_ROOT",temp.path().toUtf8());
+    qunsetenv("TANDEM_LOCKER");
+    auto write=[&](QString path,QByteArray data){
+        VERIFY(QDir::isRelativePath(path) && !path.contains(".."));
+        QFile f(temp.filePath(path));
+        VERIFY(QDir().mkpath(QFileInfo(f).absolutePath()));
+        VERIFY(f.open(QIODevice::WriteOnly) && f.write(data)==data.size());
+
+    };
+    auto bus=QDBusConnection::connectToBus(QDBusConnection::SessionBus,"test");
+    VERIFY(bus.isConnected());
+    Fixture backend;
+    VERIFY(bus.registerVirtualObject("/",&backend,QDBusConnection::SubPath));
+    SystemServices api;
+    int failed=0,success=0,rejected=0;
+    QObject::connect(&api,&SystemServices::feedback,[&](QString){++failed;});
+    QObject::connect(&api,&SystemServices::lockResult,[&](bool ok,QString){if(ok) ++success; else ++rejected;});
+    WAIT(api.lockStatus().contains("未找到") && api.wifiStatus().contains("不可用"));
+    VERIFY(!api.volumeAvailable() && api.volume()==-1 && !api.brightnessAvailable());
+    VERIFY(!api.mediaAvailable() && !api.batteryAvailable() && !api.lockAvailable());
+    api.setWifi(true);api.setBluetooth(true);api.setVolume(55);api.setBrightness(80);api.media("next");
+    api.lock();VERIFY(rejected==1 && failed==5);
+    qInfo()<<"Unavailable state: OK";
+    for (QString service : {"org.mpris.MediaPlayer2.test","org.freedesktop.NetworkManager","org.bluez",
+                            "org.freedesktop.ScreenSaver","org.freedesktop.login1"})
+        VERIFY(bus.registerService(service));
+    qputenv("TANDEM_TEST_TOOLS","wpctl");
+    write("private-fixture","test");write("level","53");write("mute","");
+    write("sys/class/backlight/test/max_brightness","250");write("sys/class/backlight/test/brightness","125");
+    write("sys/class/power_supply/test/type","Battery");
+    write("sys/class/power_supply/test/capacity","79");
+    write("sys/class/power_supply/test/status","Charging");
+    api.refresh();
+    WAIT(api.mediaAvailable() && api.mediaPlayer()=="Test player");
+    VERIFY(api.mediaPlaying() && api.mediaTitle()=="Tandem test" && api.mediaArtist()=="One、Two" &&
+           api.mediaAlbum()=="Album" && api.mediaArtUrl().isEmpty() && api.mediaCanNext() && !api.mediaCanPrevious());
+    api.media("playPause"); WAIT(!api.mediaPlaying());
+    api.media("next");WAIT(backend.next==1);
+    api.media("previous"); VERIFY(failed==6);
+    VERIFY(bus.unregisterService("org.mpris.MediaPlayer2.test"));
+    WAIT(!api.mediaAvailable() && api.mediaTitle().isEmpty() && api.mediaPlayer().isEmpty());
+    qInfo()<<"MPRIS metadata, playback, skip, no remote artwork, player exit: OK";
+    WAIT(api.volumeAvailable() && api.volume()==53);
+    api.setVolume(10);api.setVolume(67);api.setMuted(true);
+    WAIT(api.volume()==67 && api.muted());
+    api.setMuted(false);WAIT(!api.muted());
+    VERIFY(api.brightnessAvailable() && api.brightness()==50);api.setBrightness(40);WAIT(api.brightness()==40);
+    VERIFY(api.batteryAvailable() && api.charging() && api.batteryPercent()==79);
+    qputenv("TANDEM_TEST_TOOLS","pactl");
+    write("level","38");api.refresh();WAIT(api.volume()==38);
+    api.setVolume(56);api.setMuted(true);WAIT(api.volume()==56 && api.muted());
+    qInfo()<<"PipeWire, PulseAudio, mute, brightness, battery: OK";
+    WAIT(api.wifiStatus()=="Test Wi-Fi" && api.bluetooth() && api.wifi());
+    auto generation=[&](){return api.deviceRows().first().toMap().value("generation").toInt();};
+    auto scan=[&](const QString &kind){
+        api.browseDevices(kind);
+        WAIT(!api.deviceBusy() && api.deviceRows().size()==1);
+    };
+    scan("wifi");
+    VERIFY(api.deviceRows().first().toMap().value("name")=="Tandem guest");
+    const int old=generation();
+    backend.ssid="Changed";
+    api.chooseDevice(old,0,-1);WAIT(!api.deviceBusy());
+    VERIFY(backend.activations==0&&api.deviceStatus().contains("变化"));
+    scan("wifi");
+    api.chooseDevice(old,0,-1);VERIFY(!api.deviceBusy());
+    api.chooseDevice(generation(),0,-1);WAIT(!api.deviceBusy());
+    VERIFY(backend.activations==1&&api.deviceStatus().contains("已连接"));
+    backend.deny=true;
+    api.browseDevices("wifi");WAIT(!api.deviceBusy());
+    VERIFY(api.deviceRows().isEmpty()&&api.deviceStatus().contains("权限"));
+    VERIFY(backend.denied==1);
+    backend.deny=false;
+    qInfo()<<"Wi-Fi scan, volatile connection, stale target and denied permission: OK";
+    scan("bluetooth");WAIT(backend.btStarts==backend.btStops);
+    api.chooseDevice(generation(),0,-1);WAIT(!api.deviceBusy()&&backend.paired);
+    scan("bluetooth");api.chooseDevice(generation(),0,-1);WAIT(!api.deviceBusy()&&backend.connected);
+    api.browseDevices("bluetooth");api.releaseDevices();
+    WAIT(backend.btStops==3);VERIFY(api.deviceRows().isEmpty()&&api.devicePage().isEmpty());
+    qInfo()<<"BlueZ discovery, pair, connect and discovery cleanup: OK";
+    qputenv("TANDEM_TEST_TOOLS","pactl,ddcutil");
+    const QString connector="sys/class/drm/card0-DP-1/";
+    write(connector+"status","connected");
+    write(connector+"edid",QByteArray::fromHex("00ffffffffffff00")+QByteArray(120,'a'));
+    write("ddc","125");
+    VERIFY(QDir().mkpath(temp.filePath("i2c-7")));
+    VERIFY(QFile::link(temp.filePath("i2c-7"),temp.filePath(connector+"ddc")));
+    scan("external");
+    VERIFY(api.deviceRows().first().toMap().value("brightness")==50);
+    api.chooseDevice(generation(),0,64);WAIT(!api.deviceBusy());
+    VERIFY(api.deviceRows().first().toMap().value("brightness")==64);
+    write(connector+"edid",QByteArray::fromHex("00ffffffffffff00")+QByteArray(120,'b'));
+    api.chooseDevice(generation(),0,89);WAIT(!api.deviceBusy());
+    VERIFY(api.deviceStatus().contains("变化"));
+    QFile check(temp.filePath("ddc"));
+    VERIFY(check.open(QIODevice::ReadOnly)&&check.readAll()=="160");
+    api.releaseDevices();
+    qInfo()<<"DDC brightness, readback and replaced display rejection: OK";
+    api.setWifi(false);api.setBluetooth(false);
+    WAIT(!api.wifi() && !api.bluetooth() && !backend.wifi && !backend.bluetooth);
+    qInfo()<<"NetworkManager and BlueZ: OK";
+    WAIT(api.canSuspend() && !api.canReboot() && api.lockStatus().contains("系统锁屏"));
+    api.power("reboot"); api.power("unsupported"); VERIFY(failed==8);
+    verifyPower(api,backend,bus,failed);
+    api.lock(); WAIT(api.locked() && success==1 && backend.saver==1);
+    backend.locked=false;api.refresh();WAIT(!api.locked());
+    qInfo()<<"Private login1 and ScreenSaver: OK";
+    qputenv("TANDEM_LOCKER","swaylock");qputenv("WAYLAND_DISPLAY","wayland-test");
+    qputenv("TANDEM_TEST_TOOLS","swaylock");
+    api.refresh();api.lock(true);WAIT(success==2 && api.locked());WAIT(!api.locked());
+    qputenv("TANDEM_TEST_LOCK_FAIL","1");
+    api.lock();WAIT(rejected==2 && !api.locked());
+    qInfo()<<"swaylock readiness, exit and failure: OK";
+}

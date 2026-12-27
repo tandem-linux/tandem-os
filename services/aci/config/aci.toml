@@ -1,0 +1,17 @@
+# ACI 用户策略。保存后自动加载，请勿共享含有 Token 的文件。
+[policy]
+# 仅在隔离开发环境放行所有提供方，调用方权限仍独立检查。
+allow_all = false
+# 未匹配的调用方可选 discover、read 或 read_write。
+default_access = "discover"
+
+# 通过 aci-cli policy allow 添加提供方。可选 sha256 固定程序本身的摘要。
+# [[providers]]
+# id = "org.example.Documents"
+# executable = "/opt/aci/document-provider"
+
+# 每个 Agent 使用独立的凭据。请用 aci-cli policy token 生成随机值。
+# [[clients]]
+# name = "agent"
+# token = "aci_请替换为随机值"
+# access = ["read"]

@@ -1,0 +1,141 @@
+import QtQuick 2.15
+import QtQuick.Controls 2.15
+
+FocusScope {
+    id: finder
+    anchors.fill:parent
+    readonly property bool launcher:desk.panel==="launcher"
+    property int selected:-1
+    readonly property var apps:[
+        {key:"files",title:"文件",words:"files finder 文件夹 目录 个人空间 文件管理"},
+        {key:"notes",title:"手记",words:"notes 便笺 笔记 记事 记录"},
+        {key:"studio",title:"许愿画室",words:"studio 许愿 AI a2ui 生成 热更新 对话 窗口"},
+        {key:"settings",title:"设置",words:"settings 外观 显示 主题 声音"},
+        {key:"trash",title:"废纸篓",words:"trash 回收站 删除 恢复"},
+        {key:"keys",title:"键盘快捷键",words:"keys 键盘 快捷键"},
+        {key:"guide",title:"台前调度指南",words:"guide 使用帮助"},
+        {key:"about",title:"关于 tandem OS",words:"about 版本"}]
+    property var diskMatches:[]
+    property int seq:0
+    property int openWhenReady:-1
+    readonly property string activeGrant:fileIndex.online?fileIndex.grantId:""
+    onActiveGrantChanged:if(visible){openWhenReady=-1;queueDisk()}
+    function queueDisk(){
+        diskMatches=[];seq++;waitDisk.stop()
+        if(visible&&!launcher&&activeGrant&&field.text.trim())waitDisk.start()
+    }
+    Timer{id:waitDisk;interval:160;onTriggered:fileIndex.search("finder-"+finder.seq,field.text.trim(),"","")}
+    Connections{
+        target:fileIndex
+        function onResults(tag,entries,error){
+            if(tag!=="finder-"+finder.seq||!finder.visible)return
+            finder.diskMatches=entries.slice(0,15)
+            if(finder.openWhenReady===finder.seq){
+                finder.openWhenReady=-1
+                if(!error&&entries.length)finder.pick(0)
+            }
+        }
+        function onRefreshed(){if(finder.visible)finder.queueDisk()}
+    }
+    onVisibleChanged:if(!visible){seq++;diskMatches=[];waitDisk.stop()}
+    readonly property var matches:{
+        if(!visible)return []
+        var q=field.text.trim().toLowerCase(), found=[]
+        function includes(s){return !q || String(s||"").toLowerCase().indexOf(q)!==-1}
+        for(var i=0;i<apps.length;i++){
+            var a=apps[i]
+            if(includes(a.title+" "+a.words))found.push({appId:a.key,arg:"",category:"应用",icon:desk.art(a.key),title:a.title})
+        }
+        var docs=desk.wishes?desk.wishes.documents:[]
+        docs.forEach(function(doc){if(includes(doc.title))found.push({appId:doc.id,arg:"",category:"生成窗口",icon:"studio",title:doc.title})})
+        if(!launcher){
+            if(q)diskMatches.forEach(function(f){
+                found.push({appId:"files",arg:"show:"+f.path,category:f.reason+" · "+fileOps.parent(f.path),icon:f.kind==="folder"?"desktop-folder":"files",title:f.name})
+            })
+            if(q && desk.library){
+                var rev=desk.library.revision
+                desk.library.search(q).slice(0,24).forEach(function(item){
+                    var source=desk.library.get(item.arg)
+                    var icon=source&&source.type==="folder"?"desktop-folder":item.appId==="notes"?"notes":"files"
+                    found.push({appId:item.appId,arg:item.arg,category:item.category,icon:icon,title:item.title})
+                })
+            }
+            desk.frames.forEach(function(f){if(f&&!f.closing&&includes(f.title))found.push({appId:f.appId,arg:"",category:f.local?"已打开的窗口":desk.spaces[f.space],icon:"window",title:f.title})})
+        }
+        return launcher?found:found.slice(0,45)
+    }
+    function begin(){
+        selected=-1;field.clear();grid.reset();field.forceActiveFocus()
+        results.positionViewAtBeginning()
+    }
+    function leaveFolder(){if(launcher&&grid.folderId)grid.back();else desk.dismiss()}
+    function pick(index){
+        if(index<0||index>=matches.length)return
+        var hit=matches[index]
+        desk.dismiss();desk.showApp(hit.appId,hit.arg)
+    }
+    function move(step){
+        var count=matches.length;if(!count)return
+        var initial=step>0?0:count-1
+        selected=selected<0?initial:(selected+step+count)%count
+        results.positionViewAtIndex(selected,ListView.Contain)
+    }
+    Rectangle{
+        anchors.left:parent.left;anchors.right:parent.right;y:desk.barH;height:parent.height-y;color:desk.dark?"#28050e1e":"#21192639"
+        MouseArea{anchors.fill:parent;acceptedButtons:Qt.AllButtons;onClicked:desk.dismiss();onWheel:wheel.accepted=true}
+    }
+    Item {
+        id:panel;anchors.horizontalCenter:parent.horizontalCenter
+        y:desk.barH+Math.max(20,Math.min(115,Math.round(finder.height*.10)))
+        width:Math.min(610,finder.width-30)
+        height:Math.max(145,Math.min(finder.height-y-28,headAndField.height+(finder.launcher?grid.compact?206:312:finder.matches.length?finder.matches.length*51:60)+34))
+        Glass{anchors.fill:parent;texture:desk.overlayMap;radius:25;tint:desk.dark?"#df222d40":"#e8f5f9ff"}
+        MouseArea{anchors.fill:parent;acceptedButtons:Qt.AllButtons;onWheel:wheel.accepted=true}
+        Item {
+            id:headAndField;x:22;y:16;width:parent.width-44;height:87
+            Caption{px:23;strong:true;height:31;text:finder.launcher?"启动器":"搜索"}
+            TileButton{objectName:"finder-close";anchors.right:parent.right;y:0;symbol:"close";width:30;height:30;Accessible.name:"关闭";onClicked:desk.dismiss()}
+            Rectangle{
+                id:searchBox;anchors.bottom:parent.bottom;width:parent.width;height:43;radius:12
+                color:desk.dark?"#d22a3646":"#dcffffff";border.width:1;border.color:field.activeFocus?desk.accent:desk.line
+                Mark{x:12;anchors.verticalCenter:parent.verticalCenter;name:"search";size:21}
+                TextField{
+                    id:field;objectName:"finderInput";anchors.left:parent.left;anchors.leftMargin:42;anchors.right:parent.right;anchors.rightMargin:10;anchors.verticalCenter:parent.verticalCenter;height:37
+                    padding:0;font.pixelSize:16;color:desk.ink;placeholderTextColor:desk.muted;background:null;selectByMouse:true
+                    placeholderText:finder.launcher?"查找应用或生成的窗口":"搜索应用、文件和窗口"
+                    onTextChanged:{finder.queueDisk();finder.selected=-1;grid.reset();results.positionViewAtBeginning()}
+                    Keys.onPressed:{
+                        if(inputMethodComposing)return
+                        if(finder.launcher&&grid.navigate(event.key)){event.accepted=true;return}
+                        if(event.key===Qt.Key_Down){finder.move(1);event.accepted=true}
+                        else if(event.key===Qt.Key_Up){finder.move(-1);event.accepted=true}
+                        else if(event.key===Qt.Key_Return||event.key===Qt.Key_Enter){if(finder.matches.length)finder.pick(Math.max(0,finder.selected));else if(!finder.launcher&&field.text.trim())finder.openWhenReady=finder.seq;event.accepted=true}
+                        else if(event.key===Qt.Key_Escape){finder.leaveFolder();event.accepted=true}
+                    }
+                }
+            }
+        }
+        ListView {
+            id:results;objectName:"finderResults";visible:!finder.launcher&&count>0
+            x:22;y:headAndField.y+headAndField.height+9;width:parent.width-44;height:Math.max(0,parent.height-y-14);clip:true;spacing:1
+            model:finder.launcher?[]:finder.matches;ScrollBar.vertical:ScrollBar{}
+            delegate:Rectangle{
+                id:row;objectName:String(modelData.arg||"").startsWith("show:")?"finder-file-"+modelData.title:"";width:results.width;height:50;radius:10
+                color:finder.selected===index||rowArea.containsMouse?(desk.dark?"#4b617d":"#dbe8f8"):"transparent"
+                Image{x:10;anchors.verticalCenter:parent.verticalCenter;width:34;height:34;source:desk.icon(modelData.icon);fillMode:Image.PreserveAspectFit;mipmap:true}
+                Caption{x:57;anchors.verticalCenter:parent.verticalCenter;width:Math.max(10,meta.x-x-12);text:modelData.title;px:14}
+                Caption{id:meta;anchors.right:parent.right;anchors.rightMargin:12;anchors.verticalCenter:parent.verticalCenter;width:Math.min(implicitWidth,parent.width*.37);text:modelData.category;color:desk.muted;px:12}
+                Accessible.name:modelData.title+"，"+modelData.category;Accessible.role:Accessible.Button;Accessible.onPressAction:finder.pick(index)
+                MouseArea{id:rowArea;anchors.fill:parent;hoverEnabled:true;onClicked:finder.pick(index)}
+            }
+        }
+        LaunchGrid {
+            id:grid;x:22;y:headAndField.y+headAndField.height+8;width:parent.width-44;height:Math.max(0,parent.height-y-13)
+            visible:finder.launcher&&finder.matches.length>0
+            apps:finder.launcher?finder.matches:[]
+            filtering:!!field.text.trim()
+            onReturnFocus:field.forceActiveFocus()
+        }
+        Caption{visible:finder.matches.length===0;anchors.horizontalCenter:parent.horizontalCenter;y:110;height:45;px:13;color:desk.muted;text:"没有找到匹配的项目"}
+    }
+}

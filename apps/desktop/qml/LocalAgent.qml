@@ -1,0 +1,178 @@
+import QtQuick 2.15
+import QtQuick.Controls 2.15
+
+Glass {
+    id: sheet
+    objectName: "local-assistant-sheet"
+    anchors.horizontalCenter: parent.horizontalCenter
+    y: desk.barH + Math.round(desk.clamp(desk.height*.072, 16, 72))
+    width: Math.min(556, desk.width-32)
+    height: busy ? 214 : hint.y + hint.height + 20
+    radius: 26
+    blur: 28
+    shade: 1.4
+    texture: desk.overlayMap.scene ? desk.overlayMap : desk.wallMap
+    tint: desk.dark ? "#ed192330" : "#e9f5f9ff"
+    enabled: visible
+
+    readonly property bool busy: windowActions.localBusy === true
+    readonly property int pid: busy ? windowActions.pairingPid : 0
+    readonly property string task: windowActions.localTask || ""
+    readonly property bool photos: task==="album" || task==="split-album"
+    readonly property color blue: desk.dark ? "#accfff" : "#285e9e"
+    property bool granted: false
+    property int reviewed: 0
+    property string feedback: ""
+    readonly property bool supported: desk.active && ["files","notes","settings","studio"].indexOf(desk.active.appId)>=0
+    function submit(){
+        if(visible && !busy && windowActions.canHost && field.text.trim()){
+            if(!supported || desk.stage){
+                feedback=desk.stage ? "请关闭台前调度后再试" : "请先打开文件、手记、设置或许愿画室"
+                return
+            }
+            feedback=""
+            windowActions.askLocal(field.text)
+        }
+    }
+    onVisibleChanged: {
+        if(visible){
+            granted=false; feedback=""; field.clear()
+            field.forceActiveFocus()
+        }else{
+            if(busy && !granted)windowActions.stopHost()
+            field.clear()
+        }
+    }
+    onBusyChanged: {
+        if(visible && !busy && !granted){
+            if(!feedback)feedback=windowActions.hostStatus
+            field.forceActiveFocus()
+        }
+    }
+    onPidChanged: { reviewed=0; gate.stop(); if(visible && pid>0)gate.restart() }
+    Timer {id:gate;interval:700;onTriggered:if(sheet.visible)sheet.reviewed=sheet.pid}
+    Connections {
+        target: windowActions
+        function onLocalNotice(message){
+            if(sheet.visible)sheet.feedback=message
+            else desk.toast(message)
+        }
+    }
+    MouseArea {anchors.fill:parent;acceptedButtons:Qt.AllButtons;onWheel:wheel.accepted=true}
+    Row {
+        x:24; y:20; height:26; spacing:10
+        Mark {name:"brand";size:24;anchors.verticalCenter:parent.verticalCenter}
+        Caption {text:"本机助手";strong:true;px:17;height:parent.height}
+        Caption {text:sheet.pid>0 ? "申请连接" : "Qwen3  ·  离线";px:13;color:desk.muted;height:parent.height}
+    }
+    TileButton {
+        objectName:"local-assistant-close"
+        x:parent.width-52; y:17; height:32; width:32; radius:16
+        symbol:"close";symbolSize:16;Accessible.name:"取消"
+        onClicked:desk.dismiss()
+    }
+    Item {
+        anchors.fill:parent
+        visible:!sheet.busy
+        enabled:visible
+        Rectangle {
+            x:22;y:60;width:parent.width-44;height:54;radius:16
+            color:desk.dark ? "#940f1725" : "#cfffffff"
+            border.color:field.activeFocus ? desk.accent : desk.line
+            TextField {
+                id:field
+                objectName:"local-assistant-input"
+                x:14;width:parent.width-108;height:parent.height
+                font.pixelSize:16; padding:0; maximumLength:160;selectByMouse:true
+                color:desk.ink;selectionColor:desk.accent;placeholderTextColor:desk.muted
+                background:null;placeholderText:"想怎么整理桌面？"
+                Accessible.name:placeholderText
+                onAccepted:sheet.submit()
+                onTextEdited:sheet.feedback=""
+            }
+            TileButton {
+                objectName:"local-assistant-submit"
+                x:parent.width-82;y:8;width:74;height:38;radius:11
+                text:"分析";bold:true;selected:true;activeColor:hovered ? "#245eac" : "#356eb6"
+                enabled:windowActions.canHost && !!field.text.trim()
+                onClicked:sheet.submit()
+            }
+        }
+        Row {
+            x:22;y:126;spacing:8
+            Repeater {
+                model:[["查看窗口","看看当前窗口"],["左右分屏","把文件和手记并排显示"],
+                       ["临时相册","把选中的照片做成相册"],["分屏和相册","把文件和手记左右分屏，用选中的照片做一个临时相册"]]
+                TileButton {
+                    height:31;radius:11;px:13;text:modelData[0];fg:sheet.blue
+                    width:Math.min(implicitWidth,(sheet.width-68)/4)
+                    base:desk.dark ? "#19b9d9ff" : "#12436cb0";over:desk.hover
+                    onClicked:{field.text=modelData[1];sheet.feedback="";field.forceActiveFocus()}
+                }
+            }
+        }
+        Caption {
+            id:hint
+            x:24;y:170;px:13;height:Math.max(24,implicitHeight);color:desk.muted;width:parent.width-48
+            elide:Text.ElideNone;wrapMode:Text.Wrap
+            text:sheet.feedback || (!windowActions.canHost ? windowActions.hostStatus :
+                "模型只读这句话。分屏请先打开文件和手记，相册需先选中 1 至 4 张照片。")
+        }
+    }
+    Item {
+        anchors.fill:parent
+        visible:sheet.busy
+        enabled:visible
+        Caption {
+            x:24;y:61;width:parent.width-48;height:29;strong:true;px:19
+            text:!sheet.task ? "正在本机分析…" : sheet.task==="status" ? "查看当前窗口" :
+                 sheet.task==="split" ? "文件在左，手记在右" : sheet.task==="album" ? "用已选照片创建临时相册" : "文件在左，手记在右，同时创建临时相册"
+        }
+        Caption {
+            x:24;y:95;width:parent.width-48;height:46
+            elide:Text.ElideNone;wrapMode:Text.Wrap;color:desk.muted;px:14;lineHeight:1.15
+            text:!sheet.task ? "正在识别你的请求。你可以随时取消。" :
+                 sheet.task==="status" ? "仅读取自有窗口的应用名、布局和当前焦点，查询后断开。" :
+                 sheet.photos ? "助手只读窗口布局和选图数量。照片仅在本机预览。\n确认后才会应用，断开即移除相册。" :
+                 "助手可查看自有窗口布局。稍后会显示分屏预览，确认后才会调整窗口。"
+        }
+        Row {
+            id:dots
+            x:24;y:170;spacing:5
+            visible:sheet.busy && !sheet.task
+            Repeater {
+                model:3
+                Rectangle {
+                    width:6;height:6;radius:3;color:sheet.blue
+                    SequentialAnimation on opacity {
+                        running:dots.visible && !reduceMotion;loops:Animation.Infinite
+                        PauseAnimation {duration:index*140}
+                        NumberAnimation {from:.35;to:1;duration:360;easing.type:Easing.InOutSine}
+                        NumberAnimation {from:1;to:.35;duration:360;easing.type:Easing.InOutSine}
+                        PauseAnimation {duration:500-index*140}
+                    }
+                }
+            }
+        }
+        Caption {
+            x:dots.visible?65:24;y:155;height:36;px:13;color:sheet.blue;width:parent.width-242
+            text:sheet.pid>0 ? "本机进程  " + sheet.pid + "  ·  已核对" : sheet.task ? "正在核对进程…" : "模型未访问桌面"
+        }
+        TileButton {
+            x:parent.width-(sheet.pid>0 ? 220 : 104);y:155;height:36;width:80;radius:12
+            text:"取消";base:desk.hover;onClicked:desk.dismiss()
+        }
+        TileButton {
+            x:parent.width-128;y:155;height:36;width:104;radius:12
+            visible:sheet.pid>0;enabled:visible && sheet.reviewed===sheet.pid
+            text:"允许本次";bold:true;selected:true;activeColor:hovered ? "#245eac" : "#356eb6"
+            onClicked:{
+                if(!sheet.visible || !enabled || sheet.pid<=0 || sheet.reviewed!==sheet.pid)return
+                sheet.granted=true
+                windowActions.approvePeer(sheet.reviewed)
+                if(windowActions.localBusy)desk.dismiss()
+                else sheet.granted=false
+            }
+        }
+    }
+}

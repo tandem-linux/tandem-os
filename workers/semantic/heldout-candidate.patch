@@ -1,0 +1,28 @@
+--- a/semantic-worker.cpp
++++ b/semantic-worker.cpp
+@@ -222,14 +222,20 @@
+         Ids mask;
+         auto tokens=vocab.make(text,2050,mask,false);
+         if(tokens.size()<=512) return {QString::fromLatin1(bytes(encode(tokens,mask)).toBase64())};
+-        // Balance at most 2,048 WordPieces over two to five windows. Keep
+-        // 32 tokens either side of a boundary so short facts can straddle it.
+-        const size_t count=tokens.size()-2, windows=std::min<size_t>(5,(count+383)/384);
++        // Match the original single-vector representation exactly at the start.
++        // Split the remaining tokens evenly with >=64 tokens shared at each
++        // boundary. For near-limit documents avoid an isolated tiny tail.
++        constexpr size_t width=510, overlap=64, stride=width-overlap;
++        const size_t tail=tokens.size()-2-width;
++        const size_t windows=1+(tail+stride-1)/stride;
+         QJsonArray parts;
+         size_t dimensions=0;
+         for(size_t w=0; w<windows; ++w) {
+-            const auto first=tokens.begin()+1+count*w/windows-(w?32:0);
+-            const auto last=tokens.begin()+1+count*(w+1)/windows+(w+1<windows?32:0);
++            const size_t end=width+tail*w/(windows-1);
++            size_t start=w ? width+tail*(w-1)/(windows-1)-overlap : 0;
++            if(end-start<256) start=end-256;
++            const auto first=tokens.begin()+1+start;
++            const auto last=tokens.begin()+1+end;
+             Ids chunk{tokens.front()};
+             chunk.insert(chunk.end(),first,last);
+             chunk.push_back(tokens.back());

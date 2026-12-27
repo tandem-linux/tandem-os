@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>tandem OS · ACI Manage 架构评审</title>
+<style>
+:root{color-scheme:light;--bg:#f5f6fa;--ink:#182237;--dim:#53627b;--line:#dae1ec;--paper:#fff;--blue:#215bc2;--tint:#e8f0ff;--sub:#f3f6fb;--orange:#964916;--warn:#fff1df}
+:root[data-mode=dark]{color-scheme:dark;--bg:#101318;--ink:#f2f5fb;--dim:#acb9cc;--line:#333c49;--paper:#1b2029;--blue:#98befd;--tint:#203a62;--sub:#242c39;--orange:#ffbe7c;--warn:#472c1f}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans CJK SC",sans-serif}
+main,header{max-width:984px;margin:auto;padding:0 28px}
+header,.top,.line,.rail,.options{display:flex;align-items:center;gap:12px}
+header{height:76px;border-bottom:1px solid var(--line)}
+header b{letter-spacing:-.6px;font-size:19px}
+svg{color:var(--blue);width:30px}header span{color:var(--dim);font-size:13px} header button{margin-left:auto}
+button,summary{cursor:pointer;color:inherit;font:inherit;font-weight:600}
+button{border:1px solid var(--line);border-radius:12px;background:var(--paper);padding:7px 14px;font-size:14px}
+button:hover,button[aria-pressed=true]{background:var(--tint);border-color:var(--tint);color:var(--blue)}
+button:focus-visible,summary:focus-visible{outline:3px solid var(--blue);outline-offset:3px}
+.hero{padding:47px 0 27px}.tag{color:var(--blue);font-weight:650;font-size:13px;letter-spacing:.7px}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(31px,5vw,47px);line-height:1.26;letter-spacing:-1.4px;margin:10px 0 16px}
+.hero p{max-width:720px;font-size:17px}p,.sub{color:var(--dim)}h2{font-size:23px;letter-spacing:-.7px;margin:36px 0 12px}h3{font-size:17px}
+.box{background:var(--paper);border:1px solid var(--line);border-radius:23px;padding:24px 26px}
+.rail{justify-content:center;flex-wrap:wrap;gap:8px}.rail span{background:var(--sub);border-radius:10px;padding:9px 19px;font-size:14px;font-weight:550}
+.middle{border-radius:15px;text-align:center;background:var(--tint);padding:14px 10px;color:var(--blue)}.middle b{display:block;font-size:20px}.middle span,.caption{font-size:13px}
+.arrow{text-align:center;line-height:1.75;color:var(--dim)}
+.caption{margin-top:18px;padding-top:15px;border-top:1px solid var(--line);color:var(--dim)}
+.quote{font-size:21px;font-weight:600;margin:3px 0 10px}.options{gap:7px;flex-wrap:wrap;margin:15px 0 24px}
+.options button{flex:1 0 auto;padding:8px 11px}.trace{display:grid;grid-template-columns:1.07fr 1fr;gap:18px}
+.step{display:flex;align-items:center;gap:12px;position:relative;padding:10px 0}
+.num{background:var(--tint);color:var(--blue);width:30px;height:30px;line-height:30px;text-align:center;border-radius:50%;font-weight:650;flex:none}
+.step small,.step code{display:block}small{font-size:13px;color:var(--dim)}
+code,pre{font-family:ui-monospace,"SFMono-Regular",Consolas,monospace;overflow-wrap:anywhere}
+code{font-size:13px;color:var(--blue)}pre{font-size:13px;white-space:pre-wrap;margin:10px 0 0;line-height:1.5}
+.result{background:var(--sub);border-radius:17px;padding:20px;min-width:0}
+.result.warn{background:var(--warn)}.result.warn b{color:var(--orange)}.result p{font-size:14px;margin-top:6px}
+.columns{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.columns .box{padding:20px 23px}.columns p{font-size:14px;margin-top:6px}
+summary{padding:14px 0;overflow-wrap:anywhere}
+details+details{border-top:1px solid var(--line)}details p{margin-bottom:12px}details pre{background:var(--sub);padding:12px;border-radius:12px;margin:0 0 15px}
+footer{padding:22px 0 40px;font-size:13px;color:var(--dim)}.small{font-size:14px;margin-top:10px}
+@media(max-width:680px){header,main{padding:0 16px}header{gap:7px;height:62px}header b{font-size:17px}header span{font-size:12px}
+header button{padding:6px 10px;font-size:12px}.hero{padding:30px 2px 22px}.hero p{font-size:15px}h1{letter-spacing:-1px}
+.box,.columns .box{padding:17px}.rail{gap:6px}.rail span{font-size:13px;padding:7px 9px}.middle span{font-size:12px}
+.trace,.columns{grid-template-columns:1fr;gap:10px}.options button{flex-basis:42%;font-size:13px}.options{margin-bottom:12px}
+.quote{font-size:18px}h2{font-size:21px;margin-top:28px}.step{gap:10px}.step code{font-size:12px}}
+</style></head>
+<body><header><svg viewBox="0 0 40 30" aria-hidden="true"><path d="M3 25L16 5M13 25L26 5M23 25L36 5" stroke="currentColor" stroke-width="4.6" stroke-linecap="round"/></svg>
+<b>tandem OS</b><span>架构评审</span><button id="mode">深色模式</button></header>
+<main><div class="hero"><div class="tag">ACI Manage　/　应用能力调度器</div>
+<h1>让系统听懂「这两张」</h1>
+<p>应用声明能做的事，系统决定谁能调用。AI 拿到选区的临时引用，就可以请桌面制作相册。照片始终留在本机。</p></div>
+<div class="box">
+<div class="rail"><span>启动器</span><span>许愿面板</span><span>快捷指令</span><span>Agent · MCP</span></div>
+<div class="arrow">↓</div>
+<div class="middle"><b>ACI Manage</b><span>识别场景　·　发现函数　·　核验授权　·　分发调用</span></div>
+<div class="arrow">↓</div>
+<div class="rail"><span>文管 · 选区</span><span>桌面 · 卡片</span><span>窗口 · 布局</span><span>手记 · 草稿</span></div>
+<p class="caption">目标架构。已用临时 QML 副本验证文管和桌面的四个函数。MCP、独立进程和托管 Agent 尚未接入。</p>
+</div>
+<h2>一次调用是怎样完成的</h2>
+<section class="box"><div class="tag">隔离测试回放</div><div class="quote">「把这两张照片固定到桌面。」</div>
+<p>切换查看测试结果。这里读取离线记录，不会操作你的电脑。</p>
+<div class="options" id="choices" role="group" aria-label="选择测试场景"></div>
+<div id="trace" class="trace" aria-live="polite"></div>
+<p class="caption">在真实 Qt 文管中从三份临时图片选两份。卡片使用测试数据源，调用原生固定与撤销方法。审批、权限和锁屏标志由测试注入。</p></section>
+<h2>系统怎样保留用户意图</h2>
+<div class="columns">
+<div class="box"><h3>先记住来源，再弹出助手</h3><p>唤起瞬间记录来源窗口、标签页、活动栏和选区版本。助手拿到焦点后仍指向原来的工作对象。</p></div>
+<div class="box"><h3>一次选择与持续访问分开</h3><p>「这两张」只引用当前选择。「今天的照片」会读取未来新增的文件，需明确告知范围和刷新条件。</p></div>
+<div class="box"><h3>系统掌握确认权</h3><p>原生面板展示影响范围。模型无法通过附加 approved 字段自行确认。换选、锁屏和撤权使旧引用失效。</p></div>
+<div class="box"><h3>同一动作，多种入口</h3><p>用户点菜单和 AI 经 MCP 请求调用，最终都通过同一能力目录和权限检查。A2UI 只负责呈现结果。</p></div></div>
+<h2>四个应用函数</h2>
+<div class="box" id="catalog"><p class="small">展开查看测试输入与返回值。fixture 开头的引用只用于复验。</p></div>
+<h2>建议的实施顺序</h2>
+<div class="box">
+<div class="step"><span class="num">1</span><div><b>优先核对并复用 ACI Manage</b><small>对齐身份、清单、发现和调用记录。先保留现有索引和窗口进程。</small></div></div>
+<div class="step"><span class="num">2</span><div><b>由原生桌面承接授权</b><small>实现可信审批、对象版本校验、取消、失效和持久化权限。</small></div></div>
+<div class="step"><span class="num">3</span><div><b>按相同清单开放 MCP</b><small>按场景过滤函数和资源。确认托管协议后再连接外部 Agent。</small></div></div>
+</div>
+<footer>tandem OS 3.0　·　设计评审与原型测试记录　·　可离线阅读</footer></main>
+<script>
+const r=__REPORT__,tools=__TOOLS__;
+const scenarios=[
+["固定并撤销",["获取选中照片","预览变化","本机批准后固定","撤销本次固定"],"卡片已固定，随后成功撤销","固定时卡片实际包含两份重新选中的照片。重复提交旧预览或撤销凭据都会被拒绝。",{pinned:r.pinned,photoCount:r.photoCount,afterUndo:r.afterUndo,replay:r.replayed}],
+["换选两张",["获取第一组选区","生成第一份预览","换选后提交旧预览"],"旧预览已失效","两次摘要都显示 2 张照片，但对象变了。系统要求重新预览，旧操作没有落盘。",{before:r.focus.selection,after:r.reselected.selection,error:r.stale}],
+["拒绝确认",["获取选区","生成预览","未获批准时尝试固定"],"模型不能替人批准","第一次请求缺少本机确认。添加 approved 字段被拒绝，取消后原来的预览凭据也失效。",{first:r.required,forged:r.injected,afterDeny:r.denied}],
+["会话锁定",["读取选区摘要"],"暂停提供上下文","测试把锁屏、锁屏状态未知和非活动会话分别传入投影函数，三种情况均未返回选区信息。",{locked:r.locked,unknown:r.lockUnknown,inactive:r.inactive}]];
+function add(parent,tag,text,style){
+    const e=document.createElement(tag);if(text!==null)e.textContent=text;if(style)e.className=style;parent.appendChild(e);return e
+}
+const choices=document.getElementById("choices"),trace=document.getElementById("trace")
+function show(i){
+    Array.from(choices.children).forEach((e,j)=>e.setAttribute("aria-pressed",String(j===i)))
+    const s=scenarios[i];trace.replaceChildren()
+    const left=add(trace,"div",null)
+    s[1].forEach((v,k)=>{
+        const step=add(left,"div",null,"step")
+        add(step,"span",String(k+1),"num")
+        const t=add(step,"div",null)
+        add(t,"b",v);add(t,"code",i===3?"context.read":r.calls[k].id)
+    })
+    const card=add(trace,"div",null,"result"+(i?" warn":""))
+    add(card,"b",s[2]);add(card,"p",s[3]);add(card,"pre",JSON.stringify(s[4],null,2))
+}
+scenarios.forEach((s,i)=>add(choices,"button",s[0]).onclick=()=>show(i));show(0);
+const catalog=document.getElementById("catalog")
+r.calls.forEach((call,i)=>{
+    const d=add(catalog,"details",null);add(d,"summary",call.id);add(d,"p",tools[i].description)
+    add(d,"pre",JSON.stringify({input:call.input,output:call.result},null,2))
+})
+const mode=document.getElementById("mode")
+function theme(dark){document.documentElement.dataset.mode=dark?"dark":"light";mode.textContent=dark?"浅色模式":"深色模式"}
+theme(window.matchMedia("(prefers-color-scheme:dark)").matches)
+mode.onclick=()=>theme(document.documentElement.dataset.mode!=="dark")
+</script></body></html>

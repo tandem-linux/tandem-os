@@ -1,0 +1,12 @@
+[package]
+name = "system-os"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+aci-sdk.workspace = true
+anyhow.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio.workspace = true

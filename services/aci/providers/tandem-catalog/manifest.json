@@ -1,0 +1,50 @@
+{
+  "id": "org.tandem.Catalog",
+  "name": "tandem OS 应用能力目录",
+  "description": "仅查询编译时收录的原型声明，不读取当前窗口或用户内容。",
+  "entities": [
+    {
+      "id": "Declaration",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "appId": {"type": "string"},
+          "id": {"type": "string"},
+          "version": {"type": "integer", "minimum": 1},
+          "description": {"type": "string"},
+          "scope": {"type": "string"},
+          "effect": {"type": "string", "title": "原型声明的效果"},
+          "callable": {"type": "boolean", "title": "本目录是否提供该操作"}
+        },
+        "required": ["appId", "id", "version", "description", "scope", "effect", "callable"],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "actions": [
+    {
+      "id": "list_functions",
+      "name": "列出应用能力声明",
+      "description": "列出 tandem OS 原型的静态目录。返回的条目均不可通过本目录执行。",
+      "version": 1,
+      "scope": "global",
+      "effect": "read",
+      "input": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "status": {"type": "string", "enum": ["review-only"]},
+          "count": {"type": "integer", "minimum": 0},
+          "functions": {"type": "array", "items": {"$ref": "Declaration"}}
+        },
+        "required": ["status", "count", "functions"],
+        "additionalProperties": false
+      }
+    }
+  ]
+}

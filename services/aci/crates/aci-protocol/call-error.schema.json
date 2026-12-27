@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ACI CallError",
+  "description": "调用失败时由 ACI 返回。外层字段由 ACI 定义。",
+  "type": "object",
+  "properties": {
+    "code": {
+      "type": "string",
+      "minLength": 1,
+      "description": "稳定的 ACI 错误标识，客户端可据此选择翻译。"
+    },
+    "message": {
+      "type": "string",
+      "minLength": 1,
+      "description": "ACI 给出的英文错误说明。"
+    },
+    "outcome": {
+      "type": "string",
+      "enum": [
+        "not_started",
+        "unknown"
+      ],
+      "description": "写操作失败时的执行状态。只有确认未开始执行时才能使用 not_started。unknown 表示重试前应先核实实际结果。"
+    },
+    "suberr": {
+      "description": "Provider 自愿公开的错误详情。可为英文文本或任意 JSON 值。内容仅供参考。"
+    }
+  },
+  "required": [
+    "code",
+    "message"
+  ],
+  "additionalProperties": false,
+  "examples": [
+    {
+      "code": "InvalidArguments",
+      "message": "The required field 'from' is missing."
+    },
+    {
+      "code": "ProviderFailed",
+      "message": "The provider could not complete the action.",
+      "suberr": "The 'from' field is empty. Enter the text you want to replace."
+    },
+    {
+      "code": "ProviderFailed",
+      "message": "The provider could not complete the action.",
+      "suberr": {
+        "reason": "EmptySearchText",
+        "field": "from",
+        "suggestion": "Enter the text you want to replace."
+      }
+    },
+    {
+      "code": "Timeout",
+      "message": "The provider did not respond before the deadline. Verify the result before retrying.",
+      "outcome": "unknown"
+    }
+  ]
+}

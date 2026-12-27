@@ -1,0 +1,15 @@
+#!/bin/bash
+# Test only in private temporary profiles, never a login manager or a network session.
+set -euo pipefail
+if (( $# > 1 )); then echo 'usage: scripts/check.sh [DESKTOP_DIRECTORY]' >&2; exit 2; fi
+if [[ $# == 1 ]]; then desktop=$(realpath -e "$1"); test -x "$desktop/run.sh"; fi
+cd "$(dirname "$0")/.."
+umask 077
+unset ACI_TRANSPORT ACI_TOKEN ACI_BIN_DIR DBUS_SESSION_BUS_ADDRESS DBUS_STARTER_ADDRESS DBUS_STARTER_BUS_TYPE
+export PYTHONDONTWRITEBYTECODE=1
+export ACI_BIN_DIR="$(realpath "${CARGO_TARGET_DIR:-target}/release")"
+python3 scripts/check_aci_errors.py
+python3 scripts/check_aci_uds.py
+bash scripts/check_dispatch.sh
+python3 providers/tandem-catalog/smoke.py "$ACI_BIN_DIR"
+if [[ $# == 1 ]]; then python3 scripts/check_qt.py "$desktop"; fi

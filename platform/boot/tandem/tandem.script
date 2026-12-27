@@ -1,0 +1,175 @@
+# tandem OS. Window coordinates share a centred canvas in the script plugin.
+Window.SetBackgroundTopColor(0.044, 0.081, 0.139);
+Window.SetBackgroundBottomColor(0.071, 0.124, 0.200);
+Plymouth.SetRefreshRate(30);
+
+ui.phase = 0;
+ui.progress = 0;
+ui.mode = 0;
+ui.message = "";
+ui.prompt = "";
+ui.answer = "";
+ui.count = 0;
+ui.strokeSource = Image("stroke.png");
+ui.trackSource = Image("track.png");
+ui.fillSource = Image("fill.png");
+ui.dotSource = Image("dot.png");
+ui.lockSource = Image("lock.png");
+for (k = 0; k < 3; k++) ui.mark[k] = Sprite();
+for (k = 0; k < 32; k++) ui.dot[k] = Sprite();
+ui.track = Sprite();
+ui.fill = Sprite();
+ui.notice = Sprite();
+ui.label = Sprite();
+ui.entry = Sprite();
+ui.lock = Sprite();
+
+fun rounded(value) {
+    return Math.Int(value + 0.5);
+}
+
+fun paint_text(layer, text, y, red, green, blue) {
+    layer.SetOpacity(0);
+    if (!text) return;
+    local.img = Image.Text(text, red, green, blue, 1, "Sans 14", "center");
+    if (!img || img.GetWidth() < 1 || img.GetHeight() < 1) return;
+    local.ratio = Math.Min(ui.textWidth / img.GetWidth(), ui.line / img.GetHeight());
+    if (ratio < 1)
+        img = img.Scale(Math.Max(1, rounded(img.GetWidth() * ratio)),
+                        Math.Max(1, rounded(img.GetHeight() * ratio)));
+    layer.SetImage(img);
+    layer.SetPosition(rounded(ui.cx - img.GetWidth() / 2), rounded(y - img.GetHeight() / 2), 20);
+    layer.SetOpacity(1);
+}
+
+fun paint_message() {
+    paint_text(ui.notice, ui.message, ui.cy + ui.line * 3.5, 1, 0.83, 0.64);
+}
+
+fun paint_input() {
+    ui.lock.SetOpacity(0);
+    ui.label.SetOpacity(0);
+    ui.entry.SetOpacity(0);
+    for (j = 0; j < 32; j++) ui.dot[j].SetOpacity(0);
+    if (ui.mode == 0) return;
+    paint_text(ui.label, ui.prompt, ui.cy + ui.line * 0.65, 0.94, 0.96, 1);
+    local.row = rounded(ui.cy + ui.line * 1.96);
+    if (ui.mode == 2) {
+        paint_text(ui.entry, ui.answer + "_", row, 0.76, 0.85, 1);
+        return;
+    }
+    local.step = Math.Max(5, rounded(ui.line * 0.43));
+    local.n = Math.Min(ui.count, Math.Min(32, Math.Int((ui.textWidth - ui.line * 2) / step)));
+    local.x = rounded(ui.cx - (ui.line * 1.3 + n * step) / 2);
+    ui.lock.SetPosition(x, row - Math.Int(ui.line / 2), 20);
+    ui.lock.SetOpacity(1);
+    for (j = 0; j < n; j++) {
+        ui.dot[j].SetPosition(rounded(x + ui.line * 1.3 + j * step), row - Math.Int(ui.dotSize / 2), 20);
+        ui.dot[j].SetOpacity(1);
+    }
+}
+
+fun paint_mark() {
+    for (j = 0; j < 3; j++) {
+        local.t = Math.Clamp((ui.phase - j * 3) / 13, 0, 1);
+        local.tail = (1 - t) * (1 - t) * (1 - t);
+        ui.mark[j].SetPosition(rounded(ui.cx + (6 * j - 11) * ui.unit),
+                                rounded(ui.cy - 18 * ui.unit + tail * 2 * ui.unit), 10);
+        ui.mark[j].SetOpacity(1 - tail);
+    }
+}
+
+fun paint_progress() {
+    local.amount = rounded(ui.bar * ui.progress);
+    if (amount == ui.drawn) return;
+    global.ui.drawn = amount;
+    ui.fill.SetOpacity(0);
+    if (amount < 1) return;
+    ui.fill.SetImage(ui.fillSource.Scale(amount, ui.thickness));
+    ui.fill.SetOpacity(1);
+}
+
+fun layout() {
+    # Fit all elements inside the smallest common viewport, including mixed DPI.
+    local.w = Window.GetWidth();
+    local.h = Window.GetHeight();
+    if (w < 1 || h < 1) return;
+    global.ui.cx = Math.Int(w / 2);
+    global.ui.cy = Math.Int(h / 2);
+    for (i = 0; Window.GetWidth(i); i++) {
+        w = Math.Min(w, Window.GetWidth(i));
+        h = Math.Min(h, Window.GetHeight(i));
+    }
+    global.ui.unit = Math.Clamp(Math.Min(w, h) / 160, 1, 10);
+    global.ui.line = Math.Max(8, Math.Min(32, Math.Int(h / 10)));
+    global.ui.dotSize = Math.Max(3, rounded(ui.line * 0.23));
+    global.ui.textWidth = Math.Max(1, Math.Min(1080, Math.Int(w * 0.91)));
+    global.ui.bar = Math.Max(6, Math.Min(rounded(w * 0.56), rounded(35 * ui.unit)));
+    global.ui.thickness = Math.Max(2, rounded(ui.unit * 0.64));
+    local.stamp = ui.strokeSource.Scale(rounded(10 * ui.unit), rounded(13 * ui.unit));
+    for (i = 0; i < 3; i++) ui.mark[i].SetImage(stamp);
+    local.bullet = ui.dotSource.Scale(ui.dotSize, ui.dotSize);
+    for (i = 0; i < 32; i++) ui.dot[i].SetImage(bullet);
+    ui.lock.SetImage(ui.lockSource.Scale(ui.line, ui.line));
+    ui.track.SetImage(ui.trackSource.Scale(ui.bar, ui.thickness));
+    ui.track.SetPosition(Math.Int(ui.cx - ui.bar / 2), ui.cy - ui.thickness, 2);
+    ui.fill.SetPosition(Math.Int(ui.cx - ui.bar / 2), ui.cy - ui.thickness, 3);
+    global.ui.drawn = -1;
+    paint_mark();
+    paint_progress();
+    paint_input();
+    paint_message();
+}
+
+fun frame() {
+    if (ui.phase >= 19) return;
+    global.ui.phase++;
+    paint_mark();
+}
+
+# Only Plymouth's measured/estimated fraction sets the bar, never a timer.
+fun boot(seconds, fraction) {
+    global.ui.progress = Math.Clamp(fraction, 0, 1);
+    paint_progress();
+}
+fun update(percent) { boot(0, percent / 100); }
+fun show_message(text) {
+    global.ui.message = text;
+    paint_message();
+}
+fun hide_message(text) {
+    if (text == ui.message || !text) show_message("");
+}
+fun normal() {
+    global.ui.mode = 0;
+    global.ui.answer = "";
+    global.ui.prompt = "";
+    global.ui.count = 0;
+    paint_input();
+}
+# No raw-input handler or general display-prompt hook. Use only the bullet count.
+fun unlock(prompt, bullets) {
+    global.ui.mode = 1;
+    global.ui.prompt = prompt;
+    if (!prompt) global.ui.prompt = "Unlock disk";
+    global.ui.count = Math.Max(0, bullets);
+    global.ui.answer = "";
+    paint_input();
+}
+fun question(prompt, answer) {
+    global.ui.mode = 2;
+    global.ui.prompt = prompt;
+    global.ui.answer = answer;
+    paint_input();
+}
+
+layout();
+Plymouth.SetRefreshFunction(frame);
+Plymouth.SetBootProgressFunction(boot);
+Plymouth.SetSystemUpdateFunction(update);
+Plymouth.SetDisplayHotplugFunction(layout);
+Plymouth.SetDisplayPasswordFunction(unlock);
+Plymouth.SetDisplayQuestionFunction(question);
+Plymouth.SetDisplayNormalFunction(normal);
+Plymouth.SetDisplayMessageFunction(show_message);
+Plymouth.SetHideMessageFunction(hide_message);

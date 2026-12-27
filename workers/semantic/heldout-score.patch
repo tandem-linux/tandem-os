@@ -1,0 +1,26 @@
+--- a/Embedding.h
++++ b/Embedding.h
+@@ -246,6 +246,9 @@
+         memcpy(&y,b.constData()+12,4);
+         if(!(y>0 && y<=1.f))return -2.f;
+         const auto *bp=reinterpret_cast<const signed char*>(b.constData());
++        // Offline experiment only. Restrict the correction to packed text.
++        const double scale=std::sqrt(double(stride-16));
++        double total=0.;
+         float best=-2.f;
+         for(int block=0;block<count;++block,offset+=stride) {
+             const auto *ap=reinterpret_cast<const signed char*>(a.constData()+offset);
+@@ -255,8 +258,11 @@
+             if(!(x>0 && x<=1.f))return -2.f;
+             int sum=0;
+             for(int i=16;i<stride;++i)sum+=ap[i]*bp[i];
+-            best=qMax(best,qBound(-1.f,float(sum)*x*y,1.f));
+-        }
++            const float score=qBound(-1.f,float(sum)*x*y,1.f);
++            best=qMax(best,score);
++            if(count>1)total+=std::exp(scale*score);
++        }
++        if(count>1)return float(std::log(total/count)/scale);
+         return best;
+     }
+ };

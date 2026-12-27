@@ -1,0 +1,11 @@
+[SddmGreeterTheme]
+Name=tandem OS
+Description=tandem OS Linux login
+Author=tandem
+Type=sddm-theme
+Version=2.0
+MainScript=Main.qml
+ConfigFile=theme.conf
+Theme-Id=tandem
+Theme-API=2.0
+QtVersion=6

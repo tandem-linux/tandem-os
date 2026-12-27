@@ -1,0 +1,38 @@
+#!/bin/bash
+set -euo pipefail
+[[ $# == 0 || ( $# == 1 && $1 == --live ) ]] || { echo "usage: tests/weather.sh [--live]" >&2; exit 2; }
+cd "$(dirname "$0")/.."
+umask 077
+tmp=$(mktemp -d /dev/shm/tandem-weather.XXXXXXXX)
+trap 'rm -rf -- "$tmp"' EXIT
+export TMPDIR="$tmp"
+cp qml/{WeatherStore.qml,WidgetData.js} tests/weather-test.qml "$tmp/"
+"${QT_MOC:-moc}" WeatherNetwork.h -o "$tmp/moc_weather.cpp"
+if pkg-config --exists Qt5Quick Qt5Qml Qt5Gui Qt5Network; then
+    read -ra libs <<<"$(pkg-config --cflags --libs Qt5Quick Qt5Qml Qt5Gui Qt5Network)"
+else
+    base=${QT_BASE_INCLUDE:?Install qtbase5-dev}
+    decl=${QT_DECL_INCLUDE:?Install qtdeclarative5-dev}
+    libs=(-I"$base" -I"$base/QtCore" -I"$base/QtGui" -I"$base/QtNetwork" -I"$decl" -I"$decl/QtQml"
+          -l:libQt5Quick.so.5 -l:libQt5Qml.so.5 -l:libQt5Gui.so.5 -l:libQt5Network.so.5 -l:libQt5Core.so.5)
+fi
+"${CXX:-c++}" -std=c++17 -fPIC -Wall -Wextra -I. -I"$tmp" tests/weather-test.cpp -o "$tmp/test" "${libs[@]}"
+runtime=()
+if [[ -n ${TANDEM_QT_RUNTIME:-} ]]; then
+    runtime=(LD_LIBRARY_PATH="$TANDEM_QT_RUNTIME/lib" QT_PLUGIN_PATH="$TANDEM_QT_RUNTIME/plugins"
+             QML2_IMPORT_PATH="$TANDEM_QT_RUNTIME/qml")
+fi
+if [[ ${1:-} == --live ]]; then
+    proxy=${https_proxy:-${HTTPS_PROXY:-}}
+    if [[ -n $proxy ]]; then
+        # The portable client uses the system HTTPS route. Reject credentials,
+        # paths and query strings rather than exposing them to the test.
+        [[ $proxy =~ ^https?://[[:alnum:].-]+(:[0-9]+)?/?$ ]] || { echo "Unsupported proxy" >&2; exit 2; }
+        runtime+=(https_proxy="$proxy")
+    fi
+fi
+cd "$tmp"
+env -i HOME="$tmp" TMPDIR="$tmp" XDG_RUNTIME_DIR="$tmp" PATH=/usr/bin:/bin LANG=C.UTF-8 TZ=UTC \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=$tmp/absent" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$tmp/absent" \
+    QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1 \
+    "${runtime[@]}" ./test "$@"

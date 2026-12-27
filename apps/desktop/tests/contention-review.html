@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-Hans">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>tandem OS · 本机助手与许愿画室</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;--fg:#13243c;--sub:#54657c;--accent:#235cb2;--line:#253d601f;--paper:#fff;--fill:#f5f8fc;--sky:#deebfc;
+background:linear-gradient(160deg,var(--sky),var(--fill) 52%) fixed;color:var(--fg);font:16px/1.55 system-ui,-apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif}
+body.dark{color-scheme:dark;--fg:#eff4ff;--sub:#a8bbd5;--accent:#accdfa;--line:#a5c5ff30;--paper:#22324a;--sky:#213855;--fill:#101824}
+main{width:min(1160px,92vw);margin:auto;padding:30px 0 40px}
+header,.strip,.toggle,footer,.brand{display:flex;align-items:center;justify-content:space-between;gap:16px}
+.brand{font-size:19px;font-weight:670;gap:10px}
+.brand:before{content:"";width:29px;height:15px;background:repeating-linear-gradient(90deg,currentColor 0 4px,transparent 4px 11px);transform:skew(-31deg)}
+button,a{font:inherit;color:inherit;cursor:pointer;text-decoration:none;background:none;border:0}
+button:focus-visible,a:focus-visible{outline:3px solid var(--accent);outline-offset:4px}
+a{color:var(--accent);font-weight:550}a:hover{text-decoration:underline}
+.toggle{border-radius:14px;padding:4px;gap:2px;background:var(--line);font-size:14px}
+.toggle button{padding:7px 18px;border-radius:10px}
+[aria-pressed=true]{background:var(--paper);box-shadow:0 1px 6px #2032511f;font-weight:600}
+h1,h2,p{margin:0}h1{margin:42px 0 8px;font-size:clamp(27px,3.5vw,42px);letter-spacing:-.04em;line-height:1.23}
+h2{font-size:clamp(20px,2.1vw,26px);letter-spacing:-.03em}
+p,small,footer{color:var(--sub)}
+.strip a{flex-shrink:0}
+video,.wide,.detail{background:#162034;display:block;overflow:hidden;width:100%;outline:1px solid var(--line);outline-offset:-1px;border-radius:19px;box-shadow:0 14px 34px #0c234523}
+video{aspect-ratio:16/9;margin:24px 0 20px}
+.chapters{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:26px}
+.chapters button{border-radius:14px;border:1px solid var(--line);padding:13px 18px;text-align:left;font-weight:550;background:var(--paper)}
+.chapters button:hover,.chapters button[aria-current=true]{border-color:var(--accent);color:var(--accent)}
+small{display:block;font-size:13px;font-weight:480;font-variant-numeric:tabular-nums}
+.split{display:grid;grid-template-columns:1.1fr 1fr;align-items:center;gap:5%;margin:32px 0 44px}
+.detail{position:relative;aspect-ratio:640/267}
+.detail img{position:absolute;top:-26%;width:225%;left:-62.5%}
+.detail img,.wide{display:block}
+section p{margin:8px 0 14px}
+.wide{aspect-ratio:185/60;object-fit:cover;margin:20px 0}
+footer{font-size:13px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:15px;margin-top:34px}
+@media(max-width:700px){
+main{padding-top:18px}.brand{font-size:16px}.toggle button{padding:7px 14px}
+h1{margin-top:29px}.strip{align-items:start;flex-direction:column;gap:6px;font-size:14px}
+video,.wide,.detail{border-radius:12px}video{margin:16px 0}
+.chapters{grid-template-columns:repeat(2,1fr);gap:8px}.chapters button{font-size:15px;padding:10px 14px}
+.split{display:flex;flex-direction:column-reverse;gap:14px;align-items:start;margin:22px 0 35px}
+section{font-size:14px}footer{gap:4px}}
+</style>
+<main>
+<header><div class="brand">tandem OS</div><div class="toggle" role="group" aria-label="显示主题"><button>浅色</button><button>深色</button></div></header>
+<h1>画室正在生成，助手会怎么做？</h1>
+<div class="strip"><p>画室先使用本机模型。助手提示忙碌，直到手动重试才申请接入。</p><a id="save" download>下载实录 ↓</a></div>
+<video id="movie" controls playsinline muted preload="metadata" aria-label="助手与画室同时使用本机模型的实录"></video>
+<nav class="chapters" aria-label="跳到验收步骤">
+<button><small></small>启动画室</button><button><small></small>助手提示忙碌</button>
+<button><small></small>停止后重试</button><button><small></small>取消接入</button>
+</nav>
+<section class="split">
+<div><h2>被拒绝的指令不会排队</h2>
+<p>画室占用模型时，助手没有启动推理，也没有创建授权目录。停止画室之后，只在再次提交时启动了一次助手。配对页选择取消，没有授予窗口权限。</p>
+<p>本次使用安装包的临时测试副本，在首个真实组件送入 Qt 前短暂停住，确保两个请求相遇。录屏保留了真实等待时间。</p>
+<a id="still" download>保存完整桌面截图 ↓</a></div>
+<div class="detail"><img id="crop" alt="本机助手忙提示的放大细节"></div>
+</section>
+<section><div class="strip"><h2>两块屏幕，同样高的标题栏</h2><a id="pair" download>保存双屏原图 ↓</a></div>
+<img class="wide" id="dual" alt="私有 Sway 会话中两个独立 Qt 窗口分处一倍和两倍缩放的虚拟屏幕">
+<p>独立双屏实验中，标题栏跨屏往返占用 54、108、54 个物理像素。拖动移交后第一次点击已恢复，移窗会撤销旧授权。Sway 收到了最大化和最小化请求，但没有实际改变浮窗大小或可见性。</p>
+</section>
+<footer><span>4.1 预览六　·　Debian 13　·　私有 Wayland 环境</span><span>1440 × 810　·　软件渲染　·　无声实录</span></footer>
+</main>
+<script>
+const tracks=__TRACKS__
+const get=id=>document.getElementById(id)
+const video=get('movie'),tabs=[...document.querySelectorAll('.toggle button')],chapters=[...document.querySelectorAll('.chapters button')]
+let active=-1
+function go(i){
+ if(active===i)return
+ const next=tracks[i],previous=tracks[active],wasPlaying=!video.paused
+ let seek=0
+ if(previous){
+  const t=video.currentTime
+  const k=previous.at.findIndex(x=>x>t)
+  if(k>0)seek=next.at[k-1]+(t-previous.at[k-1])/(previous.at[k]-previous.at[k-1])*(next.at[k]-next.at[k-1])
+ }
+ active=i
+ document.body.classList.toggle('dark',i===1)
+ tabs.forEach((b,j)=>b.setAttribute('aria-pressed',String(j===i)))
+ for(const [id,src,key,suffix] of [['save','movie','movie','mp4'],['still','crop','still','png'],['pair','dual','dual','jpg']]){
+  get(id).download=key+'-'+next.theme+'.'+suffix
+  get(id).href=next[key]
+  if(id!=='save')get(src).src=next[key]
+ }
+ video.onloadedmetadata=()=>{if(seek>0)video.currentTime=Math.min(seek,video.duration-.05);if(wasPlaying)video.play().catch(()=>{})}
+ video.poster=next.still
+ video.src=next.movie
+ chapters.forEach((b,j)=>{
+  const time=next.at[j]
+  b.querySelector('small').textContent=new Date(time*1000).toISOString().slice(14,19)
+  b.onclick=()=>{video.currentTime=time;video.play().catch(()=>{})}
+ })
+}
+video.ontimeupdate=()=>chapters.forEach((b,j)=>b.setAttribute('aria-current',String(video.currentTime>=tracks[active].at[j] && video.currentTime<tracks[active].at[j+1])))
+tabs.forEach((b,i)=>b.onclick=()=>go(i))
+go(matchMedia('(prefers-color-scheme: dark)').matches?1:0)
+</script>
+</html>

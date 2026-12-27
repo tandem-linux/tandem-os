@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=tandem OS
+Comment=Start the tandem OS desktop in its own Sway Wayland session
+Comment[zh_CN]=在独立的 Sway Wayland 会话中启动 tandem OS
+Type=Application
+Exec=/opt/tandem/session/start.sh
+TryExec=/opt/tandem/session/start.sh

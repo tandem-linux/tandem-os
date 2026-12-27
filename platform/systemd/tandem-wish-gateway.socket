@@ -1,0 +1,12 @@
+[Unit]
+Description=tandem OS wish gateway socket
+
+[Socket]
+ListenStream=%t/tandem/wishes.sock
+DirectoryMode=0700
+SocketMode=0600
+RemoveOnStop=yes
+Backlog=16
+
+[Install]
+WantedBy=sockets.target

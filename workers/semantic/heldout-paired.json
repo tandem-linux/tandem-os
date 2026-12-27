@@ -1,0 +1,642 @@
+{
+  "dataset": "tandem-long-zh-v1",
+  "documents": 6,
+  "distinct_queries": 18,
+  "distinct_negatives": 6,
+  "rotations": 3,
+  "model_sha256": {
+    "text/model.onnx": "15b717c382bcb518ba457b93ea6850ede7f4f1cd8937454aa06972366cd19bcc",
+    "text/vocab.txt": "45bbac6b341c319adc98a532532882e91a9cefc0329aa57bac9ae761c27b291c"
+  },
+  "before": {
+    "worker_sha256": "5ed38bf0b0638d68dce14b3cc5bc980b6395b2196b075b6ff449715307d57066",
+    "indexd_sha256": "ac65868205e80343c83d5b038bdd17174168c6f781afe6adc932813eef18cb15",
+    "correct_at_1": {
+      "start": 18,
+      "middle": 17,
+      "end": 18
+    },
+    "correct_at_3": {
+      "start": 18,
+      "middle": 18,
+      "end": 18
+    },
+    "negatives_with_hits": 3,
+    "runs": [
+      {
+        "index_ms": 2483.734,
+        "model": "本机文本模型",
+        "vectors": {
+          "doc": 6
+        },
+        "vector_dimensions": {
+          "doc": 512
+        },
+        "document_chunks": {
+          "5": 6
+        },
+        "latency": {
+          "requests": 24,
+          "p50_ms": 6.302,
+          "p95_ms": 8.221
+        },
+        "index_hwm_kib": 13760,
+        "worker_hwm_kib": 71452,
+        "idle": {
+          "seconds": 1.001,
+          "write_bytes": 0,
+          "cpu_ms": 0.0
+        },
+        "rankings": {
+          "start": {
+            "queries": 6,
+            "ranks": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "latency": {
+              "requests": 6,
+              "p50_ms": 6.079,
+              "p95_ms": 7.954
+            },
+            "recall_at_1": 1.0,
+            "recall_at_3": 1.0,
+            "mrr": 1.0
+          },
+          "middle": {
+            "queries": 6,
+            "ranks": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "latency": {
+              "requests": 6,
+              "p50_ms": 6.424,
+              "p95_ms": 7.31
+            },
+            "recall_at_1": 1.0,
+            "recall_at_3": 1.0,
+            "mrr": 1.0
+          },
+          "end": {
+            "queries": 6,
+            "ranks": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "latency": {
+              "requests": 6,
+              "p50_ms": 6.302,
+              "p95_ms": 8.221
+            },
+            "recall_at_1": 1.0,
+            "recall_at_3": 1.0,
+            "mrr": 1.0
+          }
+        },
+        "target_reasons": {
+          "文稿语义": 18
+        },
+        "negative_controls": {
+          "queries": 6,
+          "result_counts": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "any_hit": 1
+        }
+      },
+      {
+        "index_ms": 2674.588,
+        "model": "本机文本模型",
+        "vectors": {
+          "doc": 6
+        },
+        "vector_dimensions": {
+          "doc": 512
+        },
+        "document_chunks": {
+          "5": 6
+        },
+        "latency": {
+          "requests": 24,
+          "p50_ms": 8.257,
+          "p95_ms": 13.039
+        },
+        "index_hwm_kib": 13756,
+        "worker_hwm_kib": 83912,
+        "idle": {
+          "seconds": 1.022,
+          "write_bytes": 0,
+          "cpu_ms": 0.0
+        },
+        "rankings": {
+          "start": {
+            "queries": 6,
+            "ranks": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "latency": {
+              "requests": 6,
+              "p50_ms": 8.257,
+              "p95_ms": 13.039
+            },
+            "recall_at_1": 1.0,
+            "recall_at_3": 1.0,
+            "mrr": 1.0
+          },
+          "middle": {
+            "queries": 6,
+            "ranks": [
+              1,
+              1,
+              1,
+              2,
+              1,
+              1
+            ],
+            "latency": {
+              "requests": 6,
+              "p50_ms": 8.016,
+              "p95_ms": 10.259
+            },
+            "recall_at_1": 0.8333,
+            "recall_at_3": 1.0,
+            "mrr": 0.9167
+          },
+          "end": {
+            "queries": 6,
+            "ranks": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "latency": {
+              "requests": 6,
+              "p50_ms": 8.903,
+              "p95_ms": 40.392
+            },
+            "recall_at_1": 1.0,
+            "recall_at_3": 1.0,
+            "mrr": 1.0
+          }
+        },
+        "target_reasons": {
+          "文稿语义": 18
+        },
+        "negative_controls": {
+          "queries": 6,
+          "result_counts": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "any_hit": 1
+        }
+      },
+      {
+        "index_ms": 2380.731,
+        "model": "本机文本模型",
+        "vectors": {
+          "doc": 6
+        },
+        "vector_dimensions": {
+          "doc": 512
+        },
+        "document_chunks": {
+          "5": 6
+        },
+        "latency": {
+          "requests": 24,
+          "p50_ms": 5.605,
+          "p95_ms": 9.431
+        },
+        "index_hwm_kib": 13768,
+        "worker_hwm_kib": 72912,
+        "idle": {
+          "seconds": 1.001,
+          "write_bytes": 0,
+          "cpu_ms": 0.0
+        },
+        "rankings": {
+          "start": {
+            "queries": 6,
+            "ranks": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "latency": {
+              "requests": 6,
+              "p50_ms": 5.397,
+              "p95_ms": 10.929
+            },
+            "recall_at_1": 1.0,
+            "recall_at_3": 1.0,
+            "mrr": 1.0
+          },
+          "middle": {
+            "queries": 6,
+            "ranks": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "latency": {
+              "requests": 6,
+              "p50_ms": 5.394,
+              "p95_ms": 5.732
+            },
+            "recall_at_1": 1.0,
+            "recall_at_3": 1.0,
+            "mrr": 1.0
+          },
+          "end": {
+            "queries": 6,
+            "ranks": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "latency": {
+              "requests": 6,
+              "p50_ms": 5.39,
+              "p95_ms": 5.718
+            },
+            "recall_at_1": 1.0,
+            "recall_at_3": 1.0,
+            "mrr": 1.0
+          }
+        },
+        "target_reasons": {
+          "文稿语义": 18
+        },
+        "negative_controls": {
+          "queries": 6,
+          "result_counts": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "any_hit": 1
+        }
+      }
+    ]
+  },
+  "current": {
+    "worker_sha256": "d3cec3045eafeca5070c675f14b9d37184d2a18f938edff6d67b1c659517f023",
+    "indexd_sha256": "ac65868205e80343c83d5b038bdd17174168c6f781afe6adc932813eef18cb15",
+    "correct_at_1": {
+      "start": 17,
+      "middle": 11,
+      "end": 13
+    },
+    "correct_at_3": {
+      "start": 17,
+      "middle": 14,
+      "end": 14
+    },
+    "negatives_with_hits": 2,
+    "runs": [
+      {
+        "index_ms": 2876.793,
+        "model": "本机文本模型",
+        "vectors": {
+          "doc": 6
+        },
+        "vector_dimensions": {
+          "doc": 512
+        },
+        "document_chunks": {
+          "4": 6
+        },
+        "latency": {
+          "requests": 24,
+          "p50_ms": 5.865,
+          "p95_ms": 11.984
+        },
+        "index_hwm_kib": 13756,
+        "worker_hwm_kib": 97488,
+        "idle": {
+          "seconds": 1.001,
+          "write_bytes": 0,
+          "cpu_ms": 0.0
+        },
+        "rankings": {
+          "start": {
+            "queries": 6,
+            "ranks": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "latency": {
+              "requests": 6,
+              "p50_ms": 6.628,
+              "p95_ms": 8.754
+            },
+            "recall_at_1": 1.0,
+            "recall_at_3": 1.0,
+            "mrr": 1.0
+          },
+          "middle": {
+            "queries": 6,
+            "ranks": [
+              1,
+              1,
+              3,
+              null,
+              1,
+              1
+            ],
+            "latency": {
+              "requests": 6,
+              "p50_ms": 5.992,
+              "p95_ms": 13.229
+            },
+            "recall_at_1": 0.6667,
+            "recall_at_3": 0.8333,
+            "mrr": 0.7222
+          },
+          "end": {
+            "queries": 6,
+            "ranks": [
+              2,
+              1,
+              null,
+              1,
+              1,
+              null
+            ],
+            "latency": {
+              "requests": 6,
+              "p50_ms": 6.39,
+              "p95_ms": 11.984
+            },
+            "recall_at_1": 0.5,
+            "recall_at_3": 0.6667,
+            "mrr": 0.5833
+          }
+        },
+        "target_reasons": {
+          "文稿语义": 15,
+          "未命中": 3
+        },
+        "negative_controls": {
+          "queries": 6,
+          "result_counts": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "any_hit": 1
+        }
+      },
+      {
+        "index_ms": 2236.711,
+        "model": "本机文本模型",
+        "vectors": {
+          "doc": 6
+        },
+        "vector_dimensions": {
+          "doc": 512
+        },
+        "document_chunks": {
+          "4": 6
+        },
+        "latency": {
+          "requests": 24,
+          "p50_ms": 6.054,
+          "p95_ms": 9.441
+        },
+        "index_hwm_kib": 13752,
+        "worker_hwm_kib": 98880,
+        "idle": {
+          "seconds": 1.001,
+          "write_bytes": 0,
+          "cpu_ms": 0.0
+        },
+        "rankings": {
+          "start": {
+            "queries": 6,
+            "ranks": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "latency": {
+              "requests": 6,
+              "p50_ms": 6.254,
+              "p95_ms": 15.556
+            },
+            "recall_at_1": 1.0,
+            "recall_at_3": 1.0,
+            "mrr": 1.0
+          },
+          "middle": {
+            "queries": 6,
+            "ranks": [
+              2,
+              null,
+              null,
+              2,
+              1,
+              1
+            ],
+            "latency": {
+              "requests": 6,
+              "p50_ms": 6.063,
+              "p95_ms": 9.441
+            },
+            "recall_at_1": 0.3333,
+            "recall_at_3": 0.6667,
+            "mrr": 0.5
+          },
+          "end": {
+            "queries": 6,
+            "ranks": [
+              1,
+              1,
+              null,
+              1,
+              1,
+              1
+            ],
+            "latency": {
+              "requests": 6,
+              "p50_ms": 5.491,
+              "p95_ms": 6.617
+            },
+            "recall_at_1": 0.8333,
+            "recall_at_3": 0.8333,
+            "mrr": 0.8333
+          }
+        },
+        "target_reasons": {
+          "文稿语义": 15,
+          "未命中": 3
+        },
+        "negative_controls": {
+          "queries": 6,
+          "result_counts": [
+            2,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "any_hit": 1
+        }
+      },
+      {
+        "index_ms": 2562.804,
+        "model": "本机文本模型",
+        "vectors": {
+          "doc": 6
+        },
+        "vector_dimensions": {
+          "doc": 512
+        },
+        "document_chunks": {
+          "4": 6
+        },
+        "latency": {
+          "requests": 24,
+          "p50_ms": 6.847,
+          "p95_ms": 7.71
+        },
+        "index_hwm_kib": 13760,
+        "worker_hwm_kib": 99008,
+        "idle": {
+          "seconds": 1.007,
+          "write_bytes": 0,
+          "cpu_ms": 0.0
+        },
+        "rankings": {
+          "start": {
+            "queries": 6,
+            "ranks": [
+              1,
+              null,
+              1,
+              1,
+              1,
+              1
+            ],
+            "latency": {
+              "requests": 6,
+              "p50_ms": 7.135,
+              "p95_ms": 8.0
+            },
+            "recall_at_1": 0.8333,
+            "recall_at_3": 0.8333,
+            "mrr": 0.8333
+          },
+          "middle": {
+            "queries": 6,
+            "ranks": [
+              1,
+              1,
+              null,
+              1,
+              1,
+              1
+            ],
+            "latency": {
+              "requests": 6,
+              "p50_ms": 6.768,
+              "p95_ms": 7.49
+            },
+            "recall_at_1": 0.8333,
+            "recall_at_3": 0.8333,
+            "mrr": 0.8333
+          },
+          "end": {
+            "queries": 6,
+            "ranks": [
+              1,
+              1,
+              1,
+              null,
+              1,
+              1
+            ],
+            "latency": {
+              "requests": 6,
+              "p50_ms": 7.013,
+              "p95_ms": 7.71
+            },
+            "recall_at_1": 0.8333,
+            "recall_at_3": 0.8333,
+            "mrr": 0.8333
+          }
+        },
+        "target_reasons": {
+          "文稿语义": 15,
+          "未命中": 3
+        },
+        "negative_controls": {
+          "queries": 6,
+          "result_counts": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "any_hit": 0
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,70 @@
+# tandem OS · 系统分层与组织仓库映射
+
+组织：`github.com/tandem-linux`
+
+tandem OS 面向「让 Agent 可以放心、快速使用」的原生 Linux 桌面环境。系统按六层职责解耦，**行动总线（ACI）**与**声明式界面协议（A2UI）**作为并列双通道由 **Agent Runtime** 调度，桌面层同时作为用户交互外壳与最终信任锚点（权限审批、接管即停与一键撤销）。
+
+## 分层架构设计图
+
+```mermaid
+flowchart TD
+    L5["L5 桌面体验层 (Desktop & Apps) — 窗框 · Dock · 文管 · 手记 · 审批与撤销 UI"]
+    L4["L4 Agent Runtime — 本机 Qwen3/BGE · MCP 宿主 · Bubblewrap 沙盒 · 互斥与撤权"]
+    L3A["L3-A ACI 行动总线 (tandem-linux/aci) — 协议 · UDS/D-Bus · 授权路由 · 撤销"]
+    L3B["L3-B A2UI 界面通道 — Go 流式网关 · 受限组件 Schema · 状态保留与回滚"]
+    L2["L2 Wayland 窗管层 (Compositor) — Sway/niri · 焦点真值 · 玻璃模糊 · 锁屏边界"]
+    L1["L1 系统服务层 (System Services) — Debian · systemd · D-Bus · 设备 · indexd"]
+
+    L5 -->|"用户意图 / 本机审批 / 渲染宿主"| L4
+    L4 -->|"执行原子动作"| L3A
+    L4 -->|"推送流式界面"| L3B
+    L3A --> L2
+    L3B --> L2
+    L2 --> L1
+    L5 -.->|"桌面自有应用注册为 Provider"| L3A
+```
+
+```text
+      ┌────────────────────────────────────┐
+      │  L5  桌面体验层 (Desktop & Apps)   │
+      │ 窗框/Dock/文管/手记 · 审批与撤销UI │
+      └─────────────────┬──────────────────┘
+                        │ 用户意图 / 审批 / 渲染宿主
+      ┌─────────────────▼──────────────────┐
+      │  L4  Agent Runtime (智能运行时)    │
+      │  模型推理/MCP宿主/沙盒/互斥与撤权  │
+      └────────┬──────────────────┬────────┘
+               │ 调系统/应用动作   │ 推流式界面
+ ┌─────────────▼──────┐  ┌────────▼─────────────┐
+ │ L3-A  ACI 行动总线 │  │ L3-B  A2UI 界面通道  │
+ │ 协议/路由/授权/撤销│  │ 网关/流式Schema/回滚 │
+ └─────────────┬──────┘  └────────┬─────────────┘
+               └────────┬─────────┘
+      ┌─────────────────▼──────────────────┐
+      │  L2  Wayland 窗管层 (Compositor)   │
+      │ Sway/niri · 焦点真值/玻璃模糊/锁屏 │
+      └─────────────────┬──────────────────┘
+      ┌─────────────────▼──────────────────┐
+      │  L1  系统服务层 (System Services)  │
+      │ Debian/systemd/D-Bus/设备/indexd   │
+      └────────────────────────────────────┘
+```
+
+## 仓库与目录映射
+
+现阶段以 **`tandem-linux/tandem-os`** 与 **`tandem-linux/aci`** 双仓维护，两仓之间通过 `scripts/aci-compat.json` 校验 `services/aci` 的精确 Git 树哈希保持一致：
+
+| 架构层 | 所属仓库 | 目录路径 | 职责边界 |
+| --- | --- | --- | --- |
+| **L1 系统服务层** | `tandem-linux/tandem-os` | `platform/{systemd,session,boot,diagnostics}/`、`services/indexd/` | Debian 会话与打包、systemd 按需套接字、SDDM/Plymouth、系统设备桥接、本地文件索引与 OCR |
+| **L2 Wayland 窗管层** | `tandem-linux/tandem-os` | `platform/wayland-lab/` | Sway/niri 合成器适配、只读焦点授权、跨进程玻璃模糊与分数缩放验证（定型自研/定制合成器后可独立为 `tandem-compositor`） |
+| **L3-A ACI 行动总线** | `tandem-linux/aci`（主仓 `services/aci/` 同步） | `services/aci/`、`services/window-actions/`、`services/file-actions/` | 零 UI 依赖的 Rust 协议/UDS/SDK/管理器/MCP、系统提供方、窗口与文件原子动作及单步/逆序撤销 |
+| **L3-B A2UI 界面通道** | `tandem-linux/tandem-os` | `services/wish-gateway/`、`apps/desktop/qml/Wish*`、`StudioPane.qml`、`WishStream.h` | Go 流式网关、受限声明式组件渲染、状态保留与失败回滚 |
+| **L4 Agent Runtime** | `tandem-linux/tandem-os` | `workers/{wish-model,semantic}/`、`experiments/aci/`、`apps/desktop/tools/` | 本机 Qwen3 与 BGE 向量推理、跨会话模型互斥、MCP Host、Bubblewrap 沙盒隔离、锁屏/切桌/休眠撤权 |
+| **L5 桌面体验层** | `tandem-linux/tandem-os` | `apps/desktop/` | 公共 B 版玻璃窗框、菜单栏/Dock/启动器/控制中心/小组件、文管、手记、许愿画室、本机确认与撤销 UI |
+
+## 后续演进边界
+
+- **对外预览包分发（不公开主仓源码）**：新增 `tandem-linux/tandem-releases`（零源码，只挂 Releases 产物、校验值、验收说明与 Issues）。
+- **自定义 Wayland 合成器**：从 `platform/wayland-lab/` 独立为 `tandem-linux/tandem-compositor`。
+- **完整可引导系统镜像与 APT 源**：新增 `tandem-linux/tandem-distro`（维护 `mkosi` / `live-build` 配方与版本锁定清单）。

@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="720" viewBox="0 0 960 720" role="img" aria-labelledby="title desc">
+  <title id="title">Dawn — The Eastern Ridge</title>
+  <desc id="desc">A large vermilion sun rises through five silhouettes of distant mountains. A single off-white bird crosses the warm sky.</desc>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#f1b18e"/><stop offset=".47" stop-color="#f8d0a4"/><stop offset=".8" stop-color="#eab98a"/><stop offset="1" stop-color="#e6ad80"/>
+    </linearGradient>
+    <linearGradient id="sun" x2=".22" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#eb6548"/><stop offset="1" stop-color="#d9483d"/>
+    </linearGradient>
+    <clipPath id="solar"><circle cx="664" cy="310" r="137"/></clipPath>
+  </defs>
+  <rect width="960" height="720" fill="url(#sky)"/>
+  <g fill="#4c3235" font-family="DejaVu Sans,Arial,sans-serif">
+    <text x="50" y="52" font-size="12" letter-spacing="3" font-weight="700">RIDGELINE EDITIONS</text>
+    <text x="909" y="52" text-anchor="end" font-size="12" letter-spacing="2.6">LANDSCAPE SERIES</text>
+  </g>
+  <path stroke="#7f514c" opacity=".6" d="M50 68.5h860"/>
+  <text x="45" y="179" font-family="DejaVu Sans,Arial,sans-serif" font-weight="700" font-size="116" letter-spacing="-8" fill="#483035">Dawn</text>
+  <text x="52" y="219" font-family="DejaVu Serif,Georgia,serif" font-size="24" fill="#593b3b" font-style="italic">The eastern ridge</text>
+  <circle cx="664" cy="310" r="137" fill="url(#sun)"/>
+  <g clip-path="url(#solar)" fill="none" stroke="#f8b385" opacity=".51">
+    <path d="M502 358c70-1 134 2 192-1 39-2 79-2 116-1M505 373c45-2 93 0 139 0s108-4 167-2" stroke-width="1.5"/>
+    <path d="M517 393c62-2 100 3 157 0s100-4 136-2" stroke-width="2.1"/>
+  </g>
+  <path d="M0 444c49 2 81-4 133-13 36-6 62-1 95-9 38-11 58-23 85-27 20-2 44-13 66-20 32-10 54-13 75-25 24-13 48-16 67-24 21-9 30-7 39-10 8-4 13-5 20-3 7 3 15 6 28 6 21 1 31 7 49 11 27 8 43 18 73 22 46 7 87 1 120 8 36 7 69 4 110 9V720H0z" fill="#c49a8b"/>
+  <path d="M0 411c54 11 98 24 145 47 40 19 67 18 104 26 40 10 74 14 108 7 57-9 88-22 130-29 56-9 99-26 149-31 52-7 84-26 125-32 54-9 82-35 121-46 35-9 54-13 78-14V720H0z" fill="#b77869"/>
+  <path d="M0 497c60-3 105-9 144-20 39-10 71-23 107-32 46-11 70-34 111-42 19-5 29-15 47-16 20-2 48 14 65 17 21 4 37 8 59 17 26 11 58 13 83 20 43 12 77 15 118 16 66 1 132 10 226 26V720H0z" fill="#975c58"/>
+  <path d="M0 516c36-12 73-13 109-9 39 5 72 8 112 19 73 21 132 27 192 18 46-6 72-12 112-28 49-18 77-21 123-32 43-10 78-18 115-40 29-18 56-26 87-38 36-14 70-21 110-22V720H0z" fill="#74484b"/>
+  <path d="M0 498c43 4 79 10 121 23 49 15 89 36 124 48 30 10 58 25 91 36 59 22 115 30 157 30 43 0 91-2 143-10 59-9 95-14 141-29 53-20 106-36 183-46V720H0z" fill="#48383e"/>
+  <path d="M0 574c53 6 95 18 127 31 51 20 94 28 140 41 64 19 128 23 179 18 69-5 124-12 193-29 53-14 119-31 177-37 47-6 101-18 144-34v156H0z" fill="#303138"/>
+  <g fill="none" stroke="#fbe4c2" stroke-width="2.2" stroke-linecap="round">
+    <path d="M372 315c5-1 9-1 14 1 2-4 6-7 11-8"/>
+  </g>
+  <g fill="#f1d7b7" font-family="DejaVu Sans,Arial,sans-serif">
+    <text x="52" y="676" font-size="11" letter-spacing="2.4">FIELD PRINT / 01</text>
+    <text x="908" y="676" text-anchor="end" font-size="11" letter-spacing="2.2">FIRST LIGHT</text>
+  </g>
+</svg>

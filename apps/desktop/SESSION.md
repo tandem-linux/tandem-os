@@ -1,0 +1,75 @@
+# tandem OS 的独立 Wayland 会话
+
+本页适用于 Debian 13 amd64。安装包会添加一个可选的登录会话、应用程序和一套 SDDM 登录主题。安装时不会修改默认会话、登录管理器、现有用户的 Sway 配置或开机服务。桌面管理的窗口限于 tandem 自有应用。
+
+包内附带两个可选的 systemd 用户套接字。安装时不会主动启用。升级前关闭旧版桌面。卸载前停用已启用的套接字并停止两个用户服务。命令见 SERVICES.md。
+
+## 安装和首次登录
+
+1. 在安装包所在目录核对发布方提供的校验值。可先执行下面的模拟安装，检查将要安装的依赖。
+2. 运行正式安装命令。等待安装完成，保存工作并注销。首次尝试建议保留一个可用的其他桌面会话。
+3. 在登录界面的会话列表中选择 **tandem OS**，使用本机账户登录。登录管理器可能记住你手动选择过的会话。
+4. 点顶部菜单的「退出 tandem OS」或按 Ctrl + Q，桌面退出后对应的 Sway 会话结束并返回登录界面。下次可以选择原桌面。
+
+安装示例中的包名按实际下载的文件名替换。
+
+~~~bash
+apt -s install ./tandem-os_4.0.0-1_amd64.deb
+sudo apt install ./tandem-os_4.0.0-1_amd64.deb
+~~~
+
+若只想在现有 Linux 桌面里试用程序，可运行下面的命令。它以窗口模式启动，使用临时数据，不注册系统通知服务。
+
+~~~bash
+/opt/tandem/run.sh --windowed --fresh --offline
+~~~
+
+## 会话的行为
+
+- 登录管理器加载 /usr/share/wayland-sessions/tandem.desktop，运行 /opt/tandem/session/start.sh。也可在本机独立 TTY 通过 PAM 登录后以普通用户手动运行该入口。请勿在其他图形桌面内启动第二个登录会话。
+- 入口使用独立的 sway.conf，禁用 Xwayland，不启动外部应用菜单、面板或其他桌面。Sway 负责显示器、输入和合成。tandem OS 负责其自有窗口、工作空间、菜单和 Dock。
+- 桌面通过 run.sh --notifications 启动，只在通知总线名空闲时提供通知服务。会话优先沿用用户 D-Bus，没有可用的总线时使用 dbus-run-session。许愿网关不会自动启动。
+- Super + L、空闲 5 分钟和 logind 的锁定信号会请求 swaylock。睡眠前由 swayidle -w 的 before-sleep 处理器等待 swaylock 确认锁定后转入后台。桌面菜单的手动锁定设置 TANDEM_LOCKER=swaylock，通过就绪信号确认锁定。密码验证由系统 PAM 和 swaylock 负责。
+- 此保护依赖活动的本地 logind 会话、支持会话锁协议的合成器和正常工作的 swaylock。logind 的 InhibitDelayMaxSec 限制了睡眠前的最大等待时间。强制休眠、锁屏程序失败或缺失 logind 时无法保证睡眠前锁定。首次使用请先在目标设备上验证手动锁屏、密码解锁和睡眠恢复。离开机器前应确认锁屏实际生效。
+- 如果空闲监控进程意外退出，启动器关闭对应的桌面与 Sway 会话。会话清理只处理本次启动的进程和 IPC 套接字。桌面运行需要可用的 Wayland 图形驱动。电源、背光、网络等权限仍受系统策略限制，详见 SYSTEM.md。
+
+## 可选的 SDDM 主题
+
+仅适用于已使用 SDDM Qt 6 的机器。其他登录管理器可以选择 Wayland 会话，但不会读取这个主题。无需更改默认登录管理器。先在现有图形桌面内用测试模式预览，不输入真实密码。
+
+~~~bash
+sddm-greeter-qt6 --test-mode --theme /usr/share/sddm/themes/tandem
+~~~
+
+若预览缺少模块，请确认已安装 qml6-module-qtquick、qml6-module-qtquick-controls、qml6-module-qtquick-window、qml6-module-qtquick-templates、qml6-module-qtqml、qml6-module-qtqml-models 和 qml6-module-qtqml-workerscript。不要在预览失败时启用主题。
+
+要启用主题，先检查 /etc/sddm.conf 及 /etc/sddm.conf.d/ 中是否已有主题设置，并备份自己需要调整的配置。使用 sudoedit 编辑一个新的 /etc/sddm.conf.d/90-tandem.conf 文件，按需创建父目录，写入以下内容。
+
+~~~ini
+[Theme]
+Current=tandem
+~~~
+
+如果 /etc/sddm.conf 中已有 Current 配置，它的优先级更高。下次正常重启系统后核对主题，避免在有用户登录时重启显示管理器。主题默认按本机时间切换，也能在登录界面用右上角按钮临时切换明暗。
+
+## 还原和卸载
+
+先移除自己新增的主题设置或还原备份，在下一次启动确认原登录界面可用。若主题无法加载，可在独立 TTY 登录，撤销该配置后正常重启。切换到其他桌面会话后再卸载。
+
+~~~bash
+sudo apt remove tandem-os
+~~~
+
+卸载不会删除个人资料。启动器没有写入系统默认会话设置。用户数据保留在用户的 XDG 配置和数据目录内。
+
+## 从已解压的发布包构建
+
+从仓库根目录执行 platform/session/stage.sh。第一个参数是已解压的完整 4.0 便携包根目录，含桌面、索引、网关、启动脚本、assets、qml、runtime 和 tools。第二个参数指定已有目录下全新的 .deb 文件，第三个可选参数是 Debian 版本号。构建使用普通用户权限。
+
+~~~bash
+./platform/session/stage.sh /path/to/bundle ./tandem-os_4.0.0-1_amd64.deb 4.0.0-1
+dpkg-deb --info ./tandem-os_4.0.0-1_amd64.deb
+dpkg-deb --contents ./tandem-os_4.0.0-1_amd64.deb
+~~~
+
+脚本从源码树读取会话文件和完整的 platform/session/sddm 主题，在输出目录下建立全新的临时目录。dpkg-deb --root-owner-group 只为包内的文件设置 root 所有者，不需要对构建机执行安装或更改权限。若目标文件已存在，请选择新的文件名。

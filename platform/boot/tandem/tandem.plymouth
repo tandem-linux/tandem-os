@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=tandem OS
+Description=Three strokes on midnight blue with Plymouth boot progress and native unlock prompts
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/tandem
+ScriptFile=/usr/share/plymouth/themes/tandem/tandem.script

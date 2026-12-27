@@ -1,0 +1,57 @@
+name: ACI release compatibility
+on:
+  push:
+    paths: ['services/aci/**', 'experiments/aci/app-functions.json', 'scripts/aci-compat.json', 'scripts/check-release.py', '.github/workflows/aci-compat.yml']
+  pull_request:
+    paths: ['services/aci/**', 'experiments/aci/app-functions.json', 'scripts/aci-compat.json', 'scripts/check-release.py', '.github/workflows/aci-compat.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  bundled:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify bundled ACI sources and dependency boundaries
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          python3 -B scripts/check-release.py --embedded-only
+
+  standalone-aci:
+    needs: bundled
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Require configured standalone ACI repository
+        env:
+          ACI_REPO: ${{ vars.TANDEM_ACI_REPOSITORY }}
+        run: |
+          [[ "$ACI_REPO" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]] || {
+            echo "::error::Configure TANDEM_ACI_REPOSITORY (owner/repo)"
+            exit 1
+          }
+      - uses: actions/checkout@v4
+        with:
+          path: tandem-os
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: aci
+          repository: ${{ vars.TANDEM_ACI_REPOSITORY }}
+          token: ${{ secrets.TANDEM_DEPENDENCY_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - name: Build standalone Rust ACI services
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dbus-daemon dbus-bin
+          rustup toolchain install stable --profile minimal --component rustfmt
+          rustup default stable
+          ./aci/build.sh
+      - name: Verify standalone ACI tree and isolated D-Bus, UDS and MCP
+        run: python3 -B tandem-os/scripts/check-release.py --aci aci --runtime-target aci/target

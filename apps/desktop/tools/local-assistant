@@ -1,0 +1,67 @@
+#!/bin/sh
+# Explicit launcher for trusted, already installed local dependencies.
+# No network, installation, background services or automatic desktop grant.
+set -eu
+app=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+: "${TANDEM_AGENT_MODEL_DIR:=$HOME/.local/share/tandem-qwen3}"
+: "${TANDEM_AGENT_PYTHON:=$HOME/.local/share/tandem-agent/bin/python}"
+: "${TANDEM_AGENT_NODE:=/usr/bin/node}"
+export TANDEM_AGENT_PYTHON TANDEM_AGENT_NODE TANDEM_AGENT_MODEL_DIR
+if [ "${1:-}" = --studio ]; then
+    shift
+    if [ -n "${TANDEM_WISH_URL:-}" ]; then
+        echo '请先取消 TANDEM_WISH_URL，避免同时配置两个生成入口' >&2
+        exit 2
+    fi
+    for arg in "$@"; do
+        if [ "$arg" = --offline ]; then
+            echo '--offline 会禁用许愿模型，请单独使用 --studio' >&2
+            exit 2
+        fi
+    done
+    export TANDEM_WISH_URL=local-model
+fi
+for file in "$TANDEM_AGENT_PYTHON" "$TANDEM_AGENT_NODE" "$TANDEM_AGENT_MODEL_DIR"; do
+    case "$file" in /*) ;; *) echo '请为模型、Node 和 Python 指定绝对路径' >&2;exit 2;; esac
+done
+for file in "$TANDEM_AGENT_PYTHON" "$TANDEM_AGENT_NODE" /usr/bin/bwrap /usr/bin/prlimit \
+            "$app"/tandem-os "$app"/tandem-windows "$app"/aci-manager "$app"/aci-mcp \
+            "$app"/aci-cli "$app"/tools/tandem-agent; do
+    if [ ! -f "$file" ] || [ ! -x "$file" ]; then
+        printf '缺少可执行文件 %s\n' "$file" >&2
+        exit 1
+    fi
+done
+if [ ! -d "$TANDEM_AGENT_MODEL_DIR/node_modules/node-llama-cpp" ] ||
+   [ ! -f "$TANDEM_AGENT_MODEL_DIR/Qwen3-0.6B-Q4_K_M.gguf" ]; then
+    echo '请先按 AGENT.md 准备模型与固定版本的推理依赖' >&2
+    exit 1
+fi
+"$TANDEM_AGENT_PYTHON" -IB -c 'import sys,mcp; from importlib.metadata import version
+if sys.version_info<(3,11) or version("mcp")!="1.29.0": sys.exit("请使用 Python 3.11 以上和 mcp 1.29.0")'
+if [ "${1:-}" = --check ]; then
+    failed_check() {
+        case "$1" in
+            75) echo '本机模型正在使用中，请稍后重试' >&2 ;;
+            *) echo '本机推理自检未通过' >&2 ;;
+        esac
+        exit "$1"
+    }
+    result=$(printf '%s\n' '看看当前窗口' | "$TANDEM_AGENT_PYTHON" -IB "$app/tools/tandem_host.py" ask \
+        --node "$TANDEM_AGENT_NODE" --runtime "$TANDEM_AGENT_MODEL_DIR" --check) || failed_check "$?"
+    test "$result" = '{"stage": "planned", "task": "status"}' || { echo '本机推理自检未通过' >&2;exit 1; }
+    echo 'PASS Qwen3 · 本机隔离推理，未连接桌面'
+    if [ "${TANDEM_WISH_URL:-}" = local-model ]; then
+        frames=$(printf '%s\n' '{"surfaceId":"wish-check","prompt":"做一个「落日之旅」清单，包括车票、相机、薄外套"}' |
+            /usr/bin/timeout 45 "$TANDEM_AGENT_PYTHON" -IB "$app/tools/local_wish.py" \
+                "$TANDEM_AGENT_MODEL_DIR" "$TANDEM_AGENT_NODE") || failed_check "$?"
+        printf '%s\n' "$frames" | /usr/bin/tail -n 1 | /usr/bin/grep -qx '{"done":true}'
+        echo 'PASS Qwen3 · 本机 A2UI 生成'
+    fi
+    exit 0
+fi
+if [ -z "${WAYLAND_DISPLAY:-}" ] || [ -z "${XDG_RUNTIME_DIR:-}" ]; then
+    echo '请在本机 Wayland 会话运行' >&2;exit 1
+fi
+export QT_QPA_PLATFORM=wayland
+exec "$app/run.sh" "$@"

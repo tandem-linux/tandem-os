@@ -1,0 +1,11 @@
+[package]
+name = "tandem-selection-demo"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+aci-sdk.workspace = true
+anyhow.workspace = true
+serde_json.workspace = true
+tokio.workspace = true

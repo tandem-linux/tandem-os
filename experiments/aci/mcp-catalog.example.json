@@ -1,0 +1,127 @@
+{
+  "tools": [
+    {
+      "name": "tandem.files.getSelection",
+      "description": "获取前台文管已选照片的临时引用，不返回路径和图像。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "selectionRef",
+          "count"
+        ],
+        "properties": {
+          "selectionRef": {
+            "type": "string",
+            "minLength": 1
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 64
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "tandem.desktop.previewPhotoCard",
+      "description": "验证选区并生成固定照片卡片的变更摘要，暂不改动桌面。",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "selectionRef"
+        ],
+        "properties": {
+          "selectionRef": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "previewRef",
+          "count"
+        ],
+        "properties": {
+          "previewRef": {
+            "type": "string",
+            "minLength": 1
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 64
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "tandem.desktop.pinPhotoCard",
+      "description": "固定已预览的选区。由系统在本机核准后执行。",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "previewRef"
+        ],
+        "properties": {
+          "previewRef": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "undoRef"
+        ],
+        "properties": {
+          "undoRef": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "tandem.desktop.undoPin",
+      "description": "仅撤销本会话刚才创建且没有再被修改的卡片。",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "undoRef"
+        ],
+        "properties": {
+          "undoRef": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "undone"
+        ],
+        "properties": {
+          "undone": {
+            "const": true
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  ]
+}

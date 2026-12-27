@@ -1,0 +1,15 @@
+[package]
+name = "aci-cli"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+aci-sdk.workspace = true
+anyhow.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+serde.workspace = true
+toml.workspace = true
+toml_edit = "0.22"
+tempfile.workspace = true
+uuid.workspace = true

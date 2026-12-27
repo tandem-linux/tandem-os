@@ -1,0 +1,254 @@
+import QtQuick 2.15
+import QtQuick.Controls 2.15
+FocusScope{
+    id:sheet
+    property var host
+    readonly property string key:host.overlay
+    readonly property bool quick:key==="quick"
+    readonly property bool settings:key==="index"
+    readonly property bool info:key==="info"
+    readonly property bool history:key==="history"
+    property bool saveVisits:true
+    property bool clearMarks:false
+    readonly property bool input:["new-folder","rename","connect","location"].indexOf(key)!==-1
+    readonly property var entry:host.view.item
+    property var detail:({})
+    property string content:""
+    property int mode:0
+    property bool pendingOcr:false
+    property string indexPath:""
+    property string choiceRoot:""
+    property string choiceGrantId:""
+    property string choiceKey:""
+    property string choiceRevision:""
+    property bool explicitSelection:false
+    readonly property bool scopeChanged:choiceRoot!==fileIndex.root||choiceGrantId!==fileIndex.grantId||
+        ((explicitSelection||confirmClear||pendingOcr!==fileIndex.ocr)&&choiceRevision!==fileIndex.revision)
+    readonly property bool needsFolder:!indexPath||scopeChanged||(!explicitSelection&&(!fileIndex.grantId||indexPath!==fileIndex.root))
+    readonly property bool canApply:fileIndex.online&&!ticket&&(confirmClear?!!fileIndex.root&&!scopeChanged:!needsFolder)
+    readonly property string applyLabel:ticket?"提交中…":confirmClear?"确认清除":needsFolder?"请选择目录":
+        explicitSelection?(indexPath===fileIndex.root?"重新授权":"建立索引"):pendingOcr!==fileIndex.ocr?"保存设置":"查看结果"
+    property int ticket:0
+    property bool clearing:false
+    property bool confirmClear:false
+    Connections {
+        target:fileIndex
+        function onApplied(id,ok){
+            if(id!==sheet.ticket)return
+            sheet.ticket=0
+            if(!sheet.settings)return
+            if(!ok){sheet.message=fileIndex.status;return}
+            if(sheet.clearing){
+                sheet.chooseIndex("",false);sheet.pendingOcr=false;return
+            }
+            host.view.go("@recent");sheet.shut()
+        }
+    }
+    property string message:""
+    property var pending:[]
+    visible:!!key;enabled:visible
+    function read(){
+        content="";fileSupport.stopRead()
+        if(!entry)return
+        detail=fileOps.info(entry.path)
+        mode=detail.mode||0
+        if(quick&&!host.view.trash&&detail.path&&!detail.link)host.historyStore.remember(detail.path)
+        if(quick&&entry.kind==="doc"&&!entry.link)fileSupport.preview(entry.path)
+    }
+    Connections{target:fileSupport;function onText(path,content){if(sheet.quick&&sheet.entry&&path===sheet.entry.path)sheet.content=content}}
+    function step(n){host.view.step(n);read()}
+    // Keep the selection tied to the state the user saw. A later clear or
+    // directory replacement must never turn an OCR toggle into a new grant.
+    function chooseIndex(path,explicitChoice){
+        choiceRoot=fileIndex.root;choiceGrantId=fileIndex.grantId
+        choiceRevision=fileIndex.revision
+        choiceKey=explicitChoice&&path?fileIndex.directoryKey(path):""
+        indexPath=path;explicitSelection=explicitChoice
+        message="";confirmClear=false
+    }
+    function open(k){
+        message="";ticket=0;confirmClear=false;host.overlay=k;pending=host.view.selected.slice()
+        if(history){saveVisits=host.historyStore.recording;clearMarks=false}
+        if(k==="index"){
+            pendingOcr=fileIndex.ocr
+            var initial=fileIndex.root||(host.view.place.startsWith("/")?host.view.place:"")
+            chooseIndex(initial,!fileIndex.root&&!!initial)
+        }
+        if(quick||info)read()
+        nameInput.text=k==="rename"&&entry?entry.name:k==="location"?host.view.place:k==="new-folder"?"未命名文件夹":""
+        if(input){nameInput.forceActiveFocus();nameInput.selectAll()}else sheet.forceActiveFocus()
+    }
+    function shut(){
+        if(quick)fileSupport.stopRead()
+        host.overlay="";content="";detail={};host.view.forceActiveFocus()
+    }
+    function accept(){
+        var k=key,value=nameInput.text
+        if(input&&!value.trim()){message="请填写内容";return}
+        if((k==="new-folder"||k==="rename")&&(value.indexOf("/")>=0||value==="."||value==="..")){message="名称无效";return}
+        if(k==="location"&&value!=="~"&&!value.startsWith("~/")&&!value.startsWith("/")){message="路径需以 / 或 ~/ 开始";return}
+        if(k==="connect"&&!/^(smb|sftp):\/\//i.test(value)){message="请输入 smb:// 或 sftp:// 地址";return}
+        if(k==="new-folder")fileOps.mkdir(host.view.place,value)
+        else if(k==="rename"){host.renameFrom=pending[0];fileOps.rename(pending[0],value)}
+        else if(history){
+            host.historyStore.setRecording(saveVisits)
+            if(confirmClear)host.historyStore.clear(clearMarks)
+        }
+        else if(k==="location")host.view.go(value)
+        else if(k==="delete")fileOps.trash(pending)
+        else if(k==="restore")fileOps.restore(pending)
+        else if(k==="info"&&pending.length&&mode!==detail.mode)fileOps.chmod(pending[0],mode)
+        else if(k==="transfer")fileOps.transfer(host.transferPaths,host.destination,host.moveFiles)
+        else if(k==="mount"){host.mountOpen=true;fileOps.mount(host.mountAction)}
+        else if(k==="unmount")fileOps.unmount(host.mountAction)
+        else if(k==="connect"){host.mountOpen=true;fileOps.connectShare(value)}
+        else if(k==="index"){
+            if(!canApply)return
+            if(confirmClear||explicitSelection||pendingOcr!==fileIndex.ocr){
+                message="";clearing=confirmClear
+                if(!clearing&&explicitSelection&&(!choiceKey||choiceKey!==fileIndex.directoryKey(indexPath))){
+                    message="所选目录不可用或已变化，请重新选择";return
+                }
+                ticket=fileIndex.submitSettings(clearing?"":indexPath,clearing?false:pendingOcr,!clearing&&explicitSelection,choiceKey)
+                if(!ticket)message=fileIndex.status
+                return
+            }
+            if(fileIndex.root)host.view.go("@recent")
+        }
+        shut()
+    }
+    Keys.onPressed:{
+        if(event.key===Qt.Key_Escape||quick&&event.key===Qt.Key_Space)shut()
+        else if(quick&&(event.key===Qt.Key_Right||event.key===Qt.Key_Left))step(event.key===Qt.Key_Left?-1:1)
+        else return
+        event.accepted=true
+    }
+    MouseArea{anchors.fill:parent;acceptedButtons:Qt.AllButtons;onClicked:sheet.shut();onWheel:wheel.accepted=true}
+    Rectangle{anchors.fill:parent;color:desk.dark?"#60050912":"#420f1d36"}
+    Rectangle{
+        id:box;anchors.centerIn:parent;width:Math.min(sheet.width-24,sheet.quick?765:sheet.settings||sheet.info?470:415)
+        height:Math.min(sheet.height-14,sheet.quick?510:sheet.history?340:sheet.settings?363:sheet.info?362:sheet.input?209:203)
+        radius:19;color:desk.paper;border.color:desk.line
+        scale:sheet.quick?1:1
+        Connections{target:sheet;function onVisibleChanged(){if(sheet.visible&&!reduceMotion)arrive.restart()}}
+        NumberAnimation{id:arrive;target:box;property:"scale";from:sheet.quick?.79:.945;to:1;duration:210;easing.type:Easing.OutCubic}
+        MouseArea{anchors.fill:parent;acceptedButtons:Qt.AllButtons}
+        Caption{x:20;y:11;height:32;strong:true;px:16;width:Math.max(45,parent.width-(sheet.quick?179:78));elide:Text.ElideMiddle
+            objectName:"fm-sheet-title"
+            text:sheet.quick&&sheet.entry?sheet.entry.name:({"history":"管理使用记录","new-folder":"新建文件夹","rename":"重命名","location":"前往文件夹","delete":"移入系统废纸篓？","restore":"还原到原位置？","info":"信息与权限","index":"搜索与索引","connect":"连接服务器","transfer":host.moveFiles?"移动项目？":"复制项目？","mount":"挂载卷？","unmount":"卸载卷？"})[sheet.key]||""}
+        Row{anchors.right:parent.right;anchors.rightMargin:11;y:10;spacing:4
+            FileButton{iconName:"back";visible:sheet.quick;tip:"上一项";onClicked:sheet.step(-1)}
+            FileButton{iconName:"next";visible:sheet.quick;tip:"下一项";onClicked:sheet.step(1)}
+            FileButton{objectName:"fm-dismiss";iconName:"close";tip:"关闭";onClicked:sheet.shut()}
+        }
+        Item{
+            id:hero;visible:sheet.quick;anchors.fill:parent;anchors.margins:15;anchors.topMargin:50;anchors.bottomMargin:58;clip:true
+            property bool photo:!!sheet.entry&&sheet.entry.kind==="photo"&&!sheet.entry.link
+            Image{visible:hero.photo;anchors.fill:parent;source:visible&&sheet.entry?fileSupport.image(sheet.entry.path,sheet.entry.modified):"";asynchronous:true;fillMode:Image.PreserveAspectFit;sourceSize:Qt.size(1500,970)}
+            Flickable{
+                visible:!!sheet.content;anchors.fill:parent;clip:true;contentHeight:document.height;contentWidth:width
+                onVisibleChanged:contentY=0
+                ScrollBar.vertical:ScrollBar{}
+                TextEdit{ id:document;objectName:"fm-preview-text";width:parent.width-16;readOnly:true;selectByMouse:true;wrapMode:Text.Wrap;textFormat:TextEdit.PlainText;text:sheet.content;color:desk.ink;font.pixelSize:15 }
+            }
+            Column{anchors.centerIn:parent;visible:!hero.photo&&!sheet.content;width:parent.width;spacing:10
+                FilePicture{entry:sheet.entry;anchors.horizontalCenter:parent.horizontalCenter;width:119;height:102}
+                Caption{text:(sheet.detail.mime||"")+"  ·  "+host.sizeText(sheet.detail.size);width:parent.width;horizontalAlignment:Text.AlignHCenter}
+            }
+        }
+        Flickable{
+            id:scroll;visible:!sheet.quick;clip:true;x:21;y:54;width:parent.width-42;height:Math.max(28,parent.height-110);contentHeight:dataColumn.height;contentWidth:width
+            boundsBehavior:Flickable.StopAtBounds;ScrollBar.vertical:ScrollBar{}
+            Connections{target:sheet;function onKeyChanged(){scroll.contentY=0}}
+            Column{
+                id:dataColumn;width:scroll.width-3;spacing:10
+                Caption{
+                    visible:!sheet.info&&!sheet.settings&&!sheet.history;width:parent.width;wrapMode:Text.Wrap;elide:Text.ElideNone;px:13;color:desk.muted
+                    text:sheet.key==="connect"?"使用系统已有凭据或认证代理。请勿在地址中填写密码。":
+                        sheet.key==="location"?"输入绝对路径，或使用 ~/ 访问个人目录。":
+                        sheet.key==="new-folder"?"创建于 "+host.view.place:sheet.key==="rename"?sheet.pending[0]||"":
+                        sheet.key==="transfer"?host.transferPaths.length+" 项  →  "+host.destination+"\n同名项目将跳过或报告冲突。":
+                        sheet.key==="mount"||sheet.key==="unmount"?host.mountLabel+"\n操作将交给当前会话的系统服务。":
+                        sheet.key==="restore"?(sheet.pending.length===1&&sheet.entry?sheet.entry.original||"":sheet.pending.length+" 个项目")+"\n不会覆盖已有文件。":
+                        sheet.key==="delete"?(sheet.pending.length===1&&sheet.entry?sheet.entry.name:sheet.pending.length+" 个项目")+"\n可从废纸篓还原。":""
+                }
+                TextField{
+                    id:nameInput;objectName:"fm-input";visible:sheet.input;width:parent.width;height:36;selectByMouse:true;font.pixelSize:14;color:desk.ink;placeholderTextColor:desk.muted
+                    maximumLength:4096;placeholderText:sheet.key==="connect"?"sftp://user@host 或 smb://host/share":""
+                    background:Rectangle{color:desk.hover;radius:10;border.color:desk.accent}
+                    onAccepted:sheet.accept();Keys.onEscapePressed:sheet.shut()
+                }
+                Column{
+                    visible:sheet.history;width:parent.width;spacing:10
+                    Caption{width:parent.width;px:13;color:desk.muted;wrapMode:Text.Wrap;elide:Text.ElideNone
+                        text:"在本机保留最近 100 个打开或预览过的项目，记录路径和使用时间。范围限个人目录，跳过隐藏路径、链接、挂载卷及部分敏感文件。"}
+                    FileButton{objectName:"fm-record";text:sheet.saveVisits?"✓  记录最近使用":"记录最近使用";on:sheet.saveVisits;quiet:true;onClicked:sheet.saveVisits=!sheet.saveVisits}
+                    Row{spacing:6
+                        FileButton{objectName:"fm-erase";text:sheet.confirmClear?"取消清除":"清除记录…";quiet:true;onClicked:sheet.confirmClear=!sheet.confirmClear}
+                        FileButton{objectName:"fm-erase-marks";visible:sheet.confirmClear;text:sheet.clearMarks?"✓  包括星标和标签":"包括星标和标签";on:sheet.clearMarks;quiet:true;onClicked:sheet.clearMarks=!sheet.clearMarks}
+                    }
+                    Caption{width:parent.width;px:12;color:desk.muted;wrapMode:Text.Wrap;elide:Text.ElideNone
+                        text:sheet.confirmClear?(sheet.clearMarks?"将清除使用记录、星标和标签。":"将清除使用记录，保留星标和标签。")+"原文件不变。":"关闭记录后保留已有历史，星标和标签仍可使用。"}
+                }
+                Column{
+                    visible:sheet.settings;enabled:!sheet.ticket;width:parent.width;spacing:10
+                    Caption{width:parent.width;px:13;strong:true;text:(fileIndex.remote?"后台服务":"桌面进程")+"  ·  "+fileIndex.status+"  ·  "+fileIndex.count+" 项"}
+                    Caption{width:parent.width;px:13;elide:Text.ElideMiddle;text:sheet.indexPath||"尚未选择目录";color:desk.muted}
+                    Row{spacing:5
+                        FileButton{objectName:"fm-use-folder";text:"使用当前目录";enabled:host.view.place.startsWith("/");quiet:true;onClicked:sheet.chooseIndex(host.view.place,true)}
+                        FileButton{objectName:"fm-browse";text:"另选…";quiet:true;onClicked:{var p=fileSupport.chooseFolder(sheet.indexPath);if(p)sheet.chooseIndex(p,true)}}
+                        FileButton{objectName:"fm-pause";text:fileIndex.paused?"继续":"暂停";quiet:true;enabled:fileIndex.online&&!!fileIndex.grantId;onClicked:fileIndex.setPaused(!fileIndex.paused)}
+                        FileButton{objectName:"fm-rescan";text:"刷新";quiet:true;enabled:fileIndex.online&&!!fileIndex.grantId&&!fileIndex.paused;onClicked:fileIndex.refresh()}
+                    }
+                    Caption{width:parent.width;px:12;text:sheet.scopeChanged?
+                        "目录授权已变化，请重新选择目录，或关闭后重新打开设置。":
+                        sheet.needsFolder&&fileIndex.root?
+                        "请选择当前目录或另选文件夹，再点「重新授权」。":
+                        sheet.pendingOcr?
+                        "仅在本机识别所选目录中的图片文字。配置文本模型后，还能按意思找截图。关闭并保存会清除识别结果。":
+                        "保存所选目录内的路径和可搜索内容。更换范围会重建本机索引，点文件和隐私目录会跳过。";color:desk.muted;wrapMode:Text.Wrap;elide:Text.ElideNone}
+                    Row{spacing:5
+                        FileButton{objectName:"fm-ocr";text:sheet.pendingOcr?"图片文字已选":fileIndex.ocrAvailable?"开启图片文字":"未安装 OCR";on:sheet.pendingOcr;quiet:true;enabled:fileIndex.ocrAvailable;onClicked:sheet.pendingOcr=!sheet.pendingOcr}
+                        FileButton{objectName:"fm-forget";text:sheet.confirmClear?"取消清除":"清除索引…";enabled:!!fileIndex.root&&!sheet.scopeChanged;onClicked:{
+                            if(!sheet.confirmClear)sheet.choiceRevision=fileIndex.revision
+                            sheet.confirmClear=!sheet.confirmClear
+                        }}
+                    }
+                    Caption{width:parent.width;px:12;color:desk.muted;text:sheet.confirmClear?"将删除索引并停止监听，原文件保留。":fileIndex.modelStatus+(fileIndex.lowBattery?"  ·  低电量暂停":"");wrapMode:Text.Wrap;elide:Text.ElideNone}
+                }
+                Column{
+                    visible:sheet.info;width:parent.width;spacing:9
+                    Caption{width:parent.width;strong:true;text:sheet.detail.name||""}
+                    Caption{width:parent.width;elide:Text.ElideMiddle;text:sheet.detail.path||"";color:desk.muted}
+                    Caption{width:parent.width;text:(sheet.detail.mime||"")+"  ·  "+host.sizeText(sheet.detail.size)+"  ·  "+(sheet.detail.owner||"")+" / "+(sheet.detail.group||"");px:13}
+                    Caption{width:parent.width;strong:true;text:sheet.detail.link?"符号链接 · "+sheet.detail.target:"权限  "+("00"+sheet.mode.toString(8)).slice(-3)}
+                    Repeater{model:3;delegate:Row{
+                        id:who;property int groupNum:index;spacing:6;visible:!sheet.detail.link
+                        Caption{text:["所有者","用户组","其他人"][index];height:30;width:72}
+                        Repeater{model:3;delegate:FileButton{
+                            property int mask:1<<(8-who.groupNum*3-index);objectName:"fm-perm-"+mask;text:["读","写","执行"][index];width:Math.max(48,(scroll.width-105)/3);height:29;quiet:true;solid:(sheet.mode&mask)!==0
+                            enabled:!host.view.trash;onClicked:sheet.mode=sheet.mode^mask
+                        }}
+                    }}
+                }
+                Caption{visible:!!sheet.message;width:parent.width;text:sheet.message;color:desk.dark?"#ffc3bd":"#a0352e";px:12}
+            }
+        }
+        Row{
+            anchors.right:parent.right;anchors.rightMargin:14;anchors.bottom:parent.bottom;anchors.bottomMargin:13;spacing:7
+            FileButton{visible:sheet.quick&&!host.view.trash&&!!sheet.entry&&sheet.entry.kind==="photo"&&box.width>=387;text:"查找相似";onClicked:{sheet.shut();host.command("similar")}}
+            FileButton{visible:sheet.quick&&!host.view.trash;objectName:"fm-origin";text:"所在文件夹";onClicked:{sheet.shut();host.command("reveal")}}
+            FileButton{visible:!sheet.quick;objectName:"fm-cancel";text:"取消";onClicked:sheet.shut()}
+            FileButton{objectName:"fm-accept";solid:true;enabled:!sheet.settings||sheet.canApply
+                text:sheet.history?sheet.confirmClear?"确认清除":"完成":sheet.quick?host.view.trash?"完成":sheet.entry&&sheet.entry.kind==="folder"?"打开文件夹":"默认应用打开":sheet.settings?sheet.applyLabel:
+                    sheet.info?sheet.mode===sheet.detail.mode?"完成":"应用权限":({"delete":"移入废纸篓","new-folder":"创建","location":"前往","connect":"连接","restore":"还原","transfer":host.moveFiles?"移动":"复制"})[sheet.key]||"确定"
+                onClicked:{
+                    if(sheet.quick){
+                        var r=sheet.entry;sheet.shut()
+                        if(r&&!host.view.trash){if(r.kind==="folder")host.view.go(r.path);else fileOps.open(r.path)}
+                    }else sheet.accept()
+                }
+            }
+        }
+    }
+}

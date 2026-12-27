@@ -1,0 +1,38 @@
+#!/bin/bash
+# Package the explicit Wayland MCP entry point, desktop and private manager.
+set -euo pipefail
+if [[ $# != 3 ]]; then
+    echo 'usage: ./scripts/package-agent.sh OUTPUT_DIR QT_RUNTIME RUST_LICENSE_DIR' >&2
+    exit 2
+fi
+mkdir -p -- "$1"
+out=$(realpath "$1")
+qt=$(realpath "$2")
+notices=$(realpath "$3")
+cd "$(dirname "$0")/.."
+app=$PWD/apps/desktop
+name=tandem-agent-wayland
+archive=$name-amd64.tar.gz
+[[ ! -e $out/$archive && ! -L $out/$archive ]] || { echo "Output exists: $out/$archive" >&2; exit 1; }
+[[ "$out/" != "$qt/"* && "$out/" != "$notices/"* && -d "$notices" ]] || exit 1
+(cd "$qt"; sha256sum --quiet -c SHA256SUMS)
+tmp=$(mktemp -d "$out/.agent-release.XXXXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+dir=$tmp/$name
+mkdir -p "$dir/tools"
+cp -a "$qt" "$dir/runtime"
+cp -a "$notices" "$dir/third-party"
+cp -a "$app"/{assets,qml,run.sh,tandem-os,tandem-windows,aci-manager,aci-cli,aci-mcp,THIRD_PARTY.md} "$dir/"
+cp -a "$app"/tools/{tandem-agent,window-demo,local-assistant,tandem_host.py,local_plan.py,intent.mjs,local_wish.py,studio.mjs} "$dir/tools/"
+mkdir "$dir/tools/wish-model"
+cp workers/wish-model/{frames.mjs,planner.mjs} "$dir/tools/wish-model/"
+cp docs/AGENT.md "$app/MCP-SANDBOX.md" "$dir/"
+for exe in run.sh tandem-os tandem-windows aci-manager aci-cli aci-mcp tools/tandem-agent tools/window-demo;do
+    test -x "$dir/$exe"
+done
+find "$dir" -type d -exec chmod 755 {} +
+find "$dir" -type f -perm /111 -exec chmod 755 {} +
+find "$dir" -type f ! -perm /111 -exec chmod 644 {} +
+tar --owner=0 --group=0 -czf "$tmp/$archive" -C "$tmp" "$name"
+ln -T "$tmp/$archive" "$out/$archive"
+echo "Package ready in $out"

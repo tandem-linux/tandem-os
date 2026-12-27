@@ -1,0 +1,53 @@
+name: Rust ACI integration
+on:
+  push:
+    paths: ['services/aci/**', 'services/window-actions/**', 'services/file-actions/**', 'workers/wish-model/**', 'experiments/aci/app-functions.json', 'apps/desktop/**', 'build.sh', '.github/workflows/aci.yml']
+  pull_request:
+    paths: ['services/aci/**', 'services/window-actions/**', 'services/file-actions/**', 'workers/wish-model/**', 'experiments/aci/app-functions.json', 'apps/desktop/**', 'build.sh', '.github/workflows/aci.yml']
+permissions:
+  contents: read
+jobs:
+  aci:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Qt and D-Bus test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config qtbase5-dev qtdeclarative5-dev \
+            libsqlite3-dev libssl-dev python3 libqt5svg5 qml-module-qtquick2 qml-module-qtquick-window2 \
+            qml-module-qtquick-layouts qml-module-qtquick-controls2 qml-module-qtquick-templates2 \
+            qml-module-qtgraphicaleffects libglib2.0-bin fonts-noto-cjk dbus-daemon dbus-bin qtwayland5 sway nodejs
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+      - name: Build native desktop and independent ACI binaries
+        run: |
+          ./build.sh --agent
+          ./build.sh --aci
+      - name: Check Rust and exercise the offscreen desktop with private sessions
+        working-directory: services/aci
+        run: |
+          python3 scripts/verify_source.py --tandem ../..
+          cargo fmt --all --check
+          cargo check --workspace --all-targets --release --locked
+          cargo clippy --workspace --all-targets --release --locked -- -D warnings
+          cargo test --workspace --release --locked
+          ./scripts/check.sh ../../apps/desktop
+      - name: Check the window provider and private Wayland session
+        run: |
+          (
+            cd services/window-actions
+            cargo fmt --all --check
+            cargo clippy --release --all-targets --locked -- -D warnings
+            cargo test --release --locked
+          )
+          ./services/file-actions/test.sh
+          node workers/wish-model/frames.test.mjs
+          for mode in launcher light dark live album; do
+            ./apps/desktop/tests/window-actions.sh "$mode"
+          done
+      - name: Check repository cleanliness
+        run: test -z "$(git status --porcelain)"

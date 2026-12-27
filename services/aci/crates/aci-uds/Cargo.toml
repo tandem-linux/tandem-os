@@ -1,0 +1,12 @@
+[package]
+name = "aci-uds"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+aci-protocol.workspace = true
+anyhow.workspace = true
+rustix = { version = "1", features = ["process"] }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true

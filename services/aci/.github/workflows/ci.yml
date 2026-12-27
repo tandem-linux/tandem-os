@@ -1,0 +1,33 @@
+name: Rust ACI checks
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+
+jobs:
+  aci:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install D-Bus and Rust toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dbus-daemon dbus-bin
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+      - name: Verify dependency boundary, format, lint and tests
+        run: |
+          python3 -B scripts/verify_source.py
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets --release --locked -- -D warnings
+          cargo test --workspace --release --locked
+      - name: Build release binaries and run isolated D-Bus/UDS/MCP checks
+        run: |
+          ./build.sh
+          ./scripts/check.sh
+      - name: Check repository cleanliness
+        run: test -z "$(git status --porcelain)"

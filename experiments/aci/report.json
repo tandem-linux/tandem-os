@@ -1,0 +1,101 @@
+{
+  "focus": {
+    "app": "files",
+    "view": "folder",
+    "selection": {
+      "count": 2,
+      "kind": "photo"
+    }
+  },
+  "offered": [
+    "files.getSelection"
+  ],
+  "notGranted": "UNAVAILABLE",
+  "unknown": "UNAVAILABLE",
+  "noGrant": null,
+  "locked": null,
+  "lockUnknown": null,
+  "inactive": null,
+  "required": "CONFIRMATION_REQUIRED",
+  "injected": "INVALID_INPUT",
+  "denied": "INVALID_REF",
+  "reselected": {
+    "app": "files",
+    "view": "folder",
+    "selection": {
+      "count": 2,
+      "kind": "photo"
+    }
+  },
+  "stale": "STALE_CONTEXT",
+  "regressions": {
+    "sameSelectionRestored": "STALE_CONTEXT",
+    "viewRefreshed": "STALE_CONTEXT",
+    "sessionLockedThenUnlocked": "INVALID_REF",
+    "sessionDeactivatedThenRestored": "INVALID_REF",
+    "grantRevoked": "UNAVAILABLE",
+    "grantRevokedAndRestored": "INVALID_REF"
+  },
+  "replayed": "INVALID_REF",
+  "pinned": true,
+  "photoCount": 2,
+  "afterUndo": false,
+  "undoReplayed": "INVALID_REF",
+  "calls": [
+    {
+      "id": "files.getSelection",
+      "input": {},
+      "result": {
+        "selectionRef": "fixture-selection-16",
+        "count": 2
+      }
+    },
+    {
+      "id": "desktop.previewPhotoCard",
+      "input": {
+        "selectionRef": "fixture-selection-16"
+      },
+      "result": {
+        "previewRef": "fixture-preview-17",
+        "count": 2
+      }
+    },
+    {
+      "id": "desktop.pinPhotoCard",
+      "input": {
+        "previewRef": "fixture-preview-17"
+      },
+      "result": {
+        "undoRef": "fixture-undo-18"
+      }
+    },
+    {
+      "id": "desktop.undoPin",
+      "input": {
+        "undoRef": "fixture-undo-18"
+      },
+      "result": {
+        "undone": true
+      }
+    }
+  ],
+  "discovery": [
+    [
+      "files.getSelection"
+    ],
+    [
+      "files.getSelection",
+      "desktop.previewPhotoCard"
+    ],
+    [
+      "files.getSelection",
+      "desktop.previewPhotoCard",
+      "desktop.pinPhotoCard"
+    ],
+    [
+      "files.getSelection",
+      "desktop.undoPin"
+    ]
+  ],
+  "otherApp": null
+}

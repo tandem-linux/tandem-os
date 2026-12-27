@@ -1,0 +1,112 @@
+#!/usr/bin/python3 -I
+"""A small MCP client. User approval always stays on the live Wayland desktop."""
+import argparse
+import itertools
+import json
+import os
+from pathlib import Path
+import select
+import subprocess
+import sys
+import time
+
+APP = "org.tandem.Windows"
+launcher = Path(__file__).resolve().with_name("tandem-agent")
+ids = itertools.count(1)
+
+
+def rpc(method, params):
+    msg = {"jsonrpc": "2.0", "method": method, "params": params}
+    if method != "notifications/initialized":
+        msg["id"] = next(ids)
+    host.stdin.write(json.dumps(msg).encode()+b"\n")
+    deadline = time.monotonic() + 20
+    while "id" in msg:
+        if not select.select([host.stdout], [], [], max(0,deadline-time.monotonic()))[0]:
+            raise RuntimeError("等待超时。请在桌面核对当前布局，不要重复提交。")
+        line = host.stdout.readline()
+        if not line:
+            raise RuntimeError("会话已结束。请确认处于本机已解锁的 Wayland 会话。")
+        answer = json.loads(line)
+        if answer.get("id") == msg["id"]:
+            if "error" in answer:
+                raise RuntimeError("调用被拒绝。请检查当前权限和参数。")
+            return answer["result"]
+
+
+def tool(name, **args):
+    result = rpc("tools/call", {"name": name, "arguments": args})
+    if result.get("isError"):
+        return None
+    return result["structuredContent"]
+
+
+def call(action, **args):
+    return tool("call_action", app_id=APP, action_id=action, args=args)
+
+
+def context():
+    # Reading while the desktop starts is safe. Never retry a write.
+    for _ in range(40):
+        state = call("get_context")
+        if state:
+            return state
+        time.sleep(.15)
+    raise RuntimeError("桌面不可用。请检查前台焦点及 login1 的会话与解锁状态。")
+
+
+def demo():
+    rpc("initialize", {"protocolVersion":"2025-06-18","capabilities":{},
+                       "clientInfo":{"name":"tandem-window-demo","version":"1"}})
+    rpc("notifications/initialized", {})
+    if not any(tool["name"]=="call_action" for tool in rpc("tools/list",{})["tools"]):
+        raise RuntimeError("此会话没有 ACI 调用权限。")
+    if not any(row["id"]==APP for row in tool("search_apps")["apps"]):
+        raise RuntimeError("窗口提供方尚未就绪。")
+    for action in tool("list_actions",app_id=APP)["actions"]:
+        tool("describe_action",app_id=APP,action_id=action["id"])
+    initial = context()
+    print("当前窗口", json.dumps(initial["windows"],ensure_ascii=False), flush=True)
+    if not options.split:
+        print("只读检查通过。执行 ./tools/window-demo --split 可演练分屏和撤销。")
+        return
+    print("请在桌面确认或拒绝分屏。未确认不会执行。",flush=True)
+    receipt = call("request_layout", revision=initial["revision"], app="files", layout="left", pair="notes")
+    if not receipt:
+        print("未收到成功回执。请核对当前布局，本次请求不会自动重试。",flush=True)
+        time.sleep(2)
+        return
+    after = context()
+    modes = {w["app"]:w["layout"] for w in after["windows"]}
+    if (modes.get("files"), modes.get("notes")) != ("left","right") or after["revision"]!=receipt["revision"]:
+        raise RuntimeError("布局已变化，跳过自动演示步骤。")
+    print("分屏已验证。可直接点撤销，或在下一张确认卡中决定是否恢复。",flush=True)
+    time.sleep(4)
+    if context()["revision"] == receipt["revision"]:
+        result = call("request_undo",revision=receipt["revision"],receipt=receipt["receipt"])
+        if not result:
+            print("未收到撤销回执。不会再次申请。",flush=True)
+            time.sleep(2)
+            return
+    restored = context()["windows"] == initial["windows"]
+    print("已复核原布局。" if restored else "窗口已被调整，保留当前状态。",flush=True)
+    time.sleep(3)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--split", action="store_true", help="请求分屏和撤销，两次都需要本机确认")
+    options = parser.parse_args()
+    with subprocess.Popen([launcher]+(["--allow-layout"] if options.split else []),
+                          env=dict(os.environ,TANDEM_DEMO_QUIET="1"),
+                          stdin=subprocess.PIPE,stdout=subprocess.PIPE,bufsize=0) as host:
+        try:
+            demo()
+        except (RuntimeError, OSError, ValueError) as err:
+            sys.exit(str(err))
+        finally:
+            host.stdin.close()
+            try:
+                host.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                host.terminate()
