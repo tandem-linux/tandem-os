@@ -1,0 +1,29 @@
+#!/bin/bash
+# This launcher has its own sockets and overlays, independent of vm.sh and dev.sh.
+set -euo pipefail
+cd -- "$(dirname "$0")"
+[[ $EUID == 0 ]] || { echo "Run gpu.sh as root in Ubuntu WSL." >&2; exit 2; }
+case ${1:-help} in
+    start|resume-headless|info|stop|check|capture|exec|logs|key|click|pinyin-test|task-test) ;;
+    resume) shift; set -- resume-headless "$@" ;;
+    renderer) set -- exec env QT_QPA_PLATFORM=wayland tandem-gl-probe ;;
+    *) echo 'Usage: bash gpu.sh {start|resume|info|stop|check|renderer|capture|exec|logs|key|click|pinyin-test|task-test}' >&2; exit 2 ;;
+esac
+uid=${TANDEM_DEV_UID:-1000}
+[[ $uid =~ ^[1-9][0-9]*$ ]]
+home=$(getent passwd "$uid" | cut -d: -f6)
+[[ $home == /* && -d $home ]]
+export TANDEM_BUILD_DIR=/var/tmp/tandem-distro-dev
+export TANDEM_VM_DIR=/mnt/h/tandem-linux/vm-dev
+export TANDEM_VM_STATE_DIR="$home/.local/state/tandem-vm-gpu"
+export TANDEM_VM_GPU=1
+mountpoint -q /mnt/h
+[[ ! -L $TANDEM_VM_STATE_DIR && ! -L $TANDEM_BUILD_DIR ]]
+if [[ $1 == info && ! -S $TANDEM_VM_STATE_DIR/qmp.sock ]]; then
+    echo "No GPU VM is running." >&2
+    exit 1
+fi
+TANDEM_IMAGE=$(realpath -e "$TANDEM_BUILD_DIR/current/tandem.qcow2")
+[[ $TANDEM_IMAGE == "$TANDEM_VM_DIR"/debian13-*/tandem.qcow2 ]]
+export TANDEM_IMAGE
+exec bash launch.sh "$uid" "$@"

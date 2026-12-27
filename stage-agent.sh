@@ -22,8 +22,9 @@ for provider in window-actions task-actions; do
 done
 install -m755 "$CARGO_TARGET_DIR"/release/{aci-manager,aci-mcp,aci-cli,cli-normalizer,tandem-windows,tandem-tasks} "$app/"
 (cd "$src/services/wish-gateway"; CGO_ENABLED=0 go build -buildvcs=false -trimpath -o "$app/tandem-wish-gateway" .)
-install -m644 "$src/services/aci"/sdk/python/{README.md,tandem_aci.py,groups.py,check.py} "$app/sdk/python/"
+install -m644 "$src/services/aci"/sdk/python/{README.md,tandem_aci.py,groups.py,check.py,_workflow_plan.py,workflow.py,workflow_example.py,check_workflow.py} "$app/sdk/python/"
 python3 -B "$app/sdk/python/check.py" "$app"
+python3 -B "$app/sdk/python/check_workflow.py" "$app"
 python3 -B "$src/services/task-actions/test.py" "$app"
 mv -T -- "$app" "$out"
 printf 'TANDEM_EXTRAS=%q\n' "$out"

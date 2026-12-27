@@ -1,0 +1,2 @@
+# The QEMU guest-agent port retains the default root-only permissions.
+SUBSYSTEM=="virtio-ports", KERNEL=="vport*", ATTR{name}=="org.tandem.display.0", OWNER="tandem", MODE="0600"

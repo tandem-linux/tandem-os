@@ -29,7 +29,7 @@ class Channel:
             raise ConnectionError("VM channel closed")
         return json.loads(data)
 
-    def call(self, name, **kwargs):
+    def call(self, name, /, **kwargs):
         req = {"execute": name, "id": uuid.uuid4().hex}
         if kwargs:
             req["arguments"] = kwargs
@@ -167,6 +167,75 @@ dpkg-query -W tandem-desktop-vm
     check()
 
 
+def stream_gpu():
+    """One attached viewer. The guest sends JPEG damage rectangles over virtio."""
+    import fcntl
+    import select
+    import threading
+    lock = (state / "viewer.lock").open("w")
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    unit = "tandem-local-display.service"
+    port = "/dev/virtio-ports/org.tandem.display.0"
+
+    def stop():
+        execute(["systemctl", "--user", "stop", unit])
+
+    def read_batches():
+        # Do not hold a buffered stdin lock while the other thread exits on
+        # disconnect. Several short mouse events can arrive in the same read.
+        pending = b""
+        while data := os.read(sys.stdin.fileno(), 65536):
+            pending += data
+            while b"\n" in pending:
+                line, pending = pending.split(b"\n", 1)
+                yield json.loads(line)
+            if len(pending) > 65536:
+                raise ValueError("Input batch too large")
+
+    def input_worker():
+        try:
+            for events in read_batches():
+                if not isinstance(events, list) or len(events) > 256:
+                    break
+                if not events:
+                    continue
+                qmp = Channel("qmp", 3)
+                try:
+                    qmp.call("input-send-event", events=events)
+                finally:
+                    qmp.f.close()
+                    qmp.s.close()
+        finally:
+            closed.set()
+
+    stop()
+    closed = threading.Event()
+    with socket.socket(socket.AF_UNIX) as video:
+        video.connect(str(state / "video.sock"))
+        rc, _, err = execute(["bash", "-ec",
+            'test -w "$2"; exec systemd-run --user --collect --unit="$1" '
+            '-E WAYLAND_DISPLAY="$WAYLAND_DISPLAY" -E XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" '
+            '/bin/sh -c \'exec /usr/local/bin/tandem-display > "$1"\' -- "$2"', "--", unit, port])
+        if rc:
+            raise RuntimeError(err.decode(errors="replace"))
+        threading.Thread(target=input_worker, daemon=True).start()
+        first = time.monotonic() + 12
+        try:
+            while not closed.is_set():
+                if not select.select([video], [], [], .3)[0]:
+                    if first and time.monotonic() >= first:
+                        raise TimeoutError("Guest display did not produce an initial frame")
+                    continue
+                block = video.recv(262144)
+                if not block:
+                    break
+                first = None
+                sys.stdout.buffer.write(block)
+                sys.stdout.buffer.flush()
+        finally:
+            stop()
+
+
 def display():
     """Each frame uses a short QMP connection so vm.ps1 stop still works."""
     import struct
@@ -195,6 +264,8 @@ def display():
 
 
 def main():
+    if action == "gpu-display":
+        return stream_gpu()
     if action == "display":
         return display()
     if action == "upgrade" and len(args) == 1:

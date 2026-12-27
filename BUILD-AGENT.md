@@ -37,8 +37,9 @@ sudo env TANDEM_EXTRAS="$out" \
 
 ~~~bash
 python3 -B /opt/tandem/sdk/python/check.py /opt/tandem
+python3 -B /opt/tandem/sdk/python/check_workflow.py /opt/tandem
 ~~~
 
-它会在临时配置下启动独立的管理器，以 Python 客户端调用 Rust 文本处理服务，再从 Rust CLI 调用 Python 分组提供方。示例数据不包含桌面文件。此测试不会向外部应用开放手记写入权限。
+第一项在临时配置下启动独立管理器，以 Python 客户端调用 Rust 文本处理服务，再从 Rust CLI 调用 Python 分组提供方。第二项使用同一组示例组件，检查多步授权、结果验证、断线后核对状态和逆序撤销。示例数据不包含桌面文件。测试不会向外部应用开放手记或清单的写入权限。
 
 Windows 上也可从本目录运行 `./vm.ps1 task-test`，在全新写入层测试桌面工作流。该命令会切换 `resume` 指向的最近一次会话。

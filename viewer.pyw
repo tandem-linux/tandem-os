@@ -4,15 +4,20 @@ import json
 import queue
 import struct
 import subprocess
+import sys
 import threading
+import time
 import tkinter as tk
 import zlib
 from pathlib import Path
 
 from PIL import Image, ImageTk
+from graphics.transport import next_batch, read_update
 
+accelerated = "--gpu" in sys.argv or "--gl-lab" in sys.argv
 root = tk.Tk()
-root.title("Tandem OS  ·  Debian 13  |  QEMU")
+label = "GPU · VirGL · 开发版" if "--gpu" in sys.argv else "GPU · VirGL" if accelerated else "QEMU"
+root.title("Tandem OS  ·  Debian 13  |  "+label)
 width = min(1440, root.winfo_screenwidth()-90, int((root.winfo_screenheight()-130)*1.6))
 root.geometry(f"{width}x{int(width/1.6)}")
 root.minsize(600, 375)
@@ -28,9 +33,15 @@ aliases = dict(Return="ret", Escape="esc", BackSpace="backspace", Control_L="ctr
                Control_R="ctrl_r", Alt_L="alt", Alt_R="alt_r", Shift_L="shift",
                Shift_R="shift_r", Prior="pgup", Next="pgdn", equal="equal",
                bracketleft="bracket_left", bracketright="bracket_right",
-               Caps_Lock="caps_lock", apostrophe="apostrophe", period="dot")
+               Caps_Lock="caps_lock", apostrophe="apostrophe", period="dot",
+               grave="grave_accent", space="spc", KP_Enter="kp_enter",
+               question="slash", exclam="1", at="2", numbersign="3", dollar="4",
+               percent="5", asciicircum="6", ampersand="7", asterisk="8", parenleft="9",
+               parenright="0", underscore="minus", plus="equal", less="comma", greater="dot",
+               colon="semicolon", quotedbl="apostrophe", bar="backslash",
+               braceleft="bracket_left", braceright="bracket_right", asciitilde="grave_accent")
 allowed = set("abcdefghijklmnopqrstuvwxyz0123456789") | set(aliases.values()) | set(
-    "space tab up down left right insert delete home end minus comma slash semicolon backslash".split()
+    "tab up down left right insert delete home end minus comma slash semicolon backslash".split()
 ) | {"f"+str(i) for i in range(1,13)}
 
 
@@ -45,8 +56,8 @@ def pointer(e):
     x, y, w, h = viewport
     if w <= 1 or h <= 1:
         return
-    for axis, value in (("x",(e.x-x)/(w-1)), ("y",(e.y-y)/(h-1))):
-        events.put(dict(type="abs",data=dict(axis=axis,value=round(max(0,min(1,value))*32767))))
+    events.put(tuple(dict(type="abs",data=dict(axis=axis,value=round(max(0,min(1,value))*32767)))
+                     for axis, value in (("x",(e.x-x)/(w-1)), ("y",(e.y-y)/(h-1)))))
 
 
 def button(e, name, down):
@@ -54,22 +65,42 @@ def button(e, name, down):
     events.put(dict(type="btn",data=dict(button=name,down=down)))
 
 
+def inputs(child):
+    try:
+        while True:
+            batch = next_batch(events, True)
+            child.stdin.write(json.dumps(batch).encode()+b"\n")
+            child.stdin.flush()
+    except (ValueError, OSError):
+        return
+
+
+def receive(child):
+    threading.Thread(target=inputs,args=(child,),daemon=True).start()
+    scene = None
+    while True:
+        scene, _ = read_update(child.stdout, scene)
+        if frames.full():
+            try:
+                frames.get_nowait()
+            except queue.Empty:
+                pass
+        frames.put(scene.copy())
+
+
 def stream():
     try:
         folder = str(Path(__file__).resolve().parent)
+        suffix = "-gl" if "--gl-lab" in sys.argv else "-gpu" if accelerated else ""
+        mode = "gpu-display" if accelerated else "display"
         with subprocess.Popen(["wsl.exe","-d","Ubuntu","--cd",folder,"--","bash","-c",
-                'exec python3 -B vm.py "$HOME/.local/state/tandem-vm" display'],
+                'exec python3 -B vm.py "$HOME/.local/state/tandem-vm'+suffix+'" '+mode],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 creationflags=subprocess.CREATE_NO_WINDOW) as child:
+            if accelerated:
+                return receive(child)
             while True:
-                batch = []
-                while not events.empty() and len(batch)<200:
-                    event = events.get()
-                    if event["type"]=="abs" and len(batch)>=2 and batch[-2]["type"]=="abs" and batch[-2]["data"]["axis"]==event["data"]["axis"]:
-                        batch[-2] = event
-                        batch[-2],batch[-1] = batch[-1],batch[-2]
-                    else:
-                        batch.append(event)
+                batch = next_batch(events, False)
                 child.stdin.write(json.dumps(batch).encode()+b"\n")
                 child.stdin.flush()
                 header = child.stdout.read(4)
@@ -109,7 +140,7 @@ def draw():
             rendered = ImageTk.PhotoImage(pic)
             screen.coords(image_id,*rect[:2])
             screen.itemconfig(image_id,image=rendered)
-    root.after(43,draw)
+    root.after(7 if accelerated else 43,draw)
 
 
 for n, name in enumerate(["left","middle","right"],1):

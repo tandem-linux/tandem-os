@@ -32,17 +32,34 @@ bootstrap() {
     printf '%s\n' virtio_pci virtio_blk virtio_gpu virtio_console ext4 >"$root/etc/initramfs-tools/modules"
     echo "deb $mirror trixie main" >"$root/etc/apt/sources.list"
     in_root apt-get -o Acquire::Retries=4 -o Acquire::Languages=none update
-    pkgs=$(cat "$here/packages")
+    readarray -t pkgs < <(xargs -n1 <"$here/packages")
+    install_packages "${pkgs[@]}"
+    extras
+    test -s "$root/boot/$(basename "$(readlink "$root/vmlinuz")")"
+    test -s "$root/boot/$(basename "$(readlink "$root/initrd.img")")"
+}
+install_packages() {
     export root
     unshare --mount --propagation private bash -ec '
         mount -t proc proc "$root/proc"
         mount -t sysfs -o ro sysfs "$root/sys"
         mount -t devpts -o newinstance,ptmxmode=0666 devpts "$root/dev/pts"
         chroot "$root" env -i HOME=/root LANG=C.UTF-8 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=4 install --no-install-recommends -y "$@"
-    ' -- $pkgs
+    ' -- "$@"
     in_root dpkg --audit
-    test -s "$root/boot/$(basename "$(readlink "$root/vmlinuz")")"
-    test -s "$root/boot/$(basename "$(readlink "$root/initrd.img")")"
+}
+extras() {
+    local -a optional=()
+    if [[ ${TANDEM_PINYIN:-0} == 1 ]]; then
+        optional+=(fcitx5 fcitx5-pinyin fcitx5-frontend-qt5)
+    fi
+    if [[ ${TANDEM_INPUT_CHECKS:-0} == 1 ]]; then
+        optional+=(wl-clipboard)
+    fi
+    if [[ ${TANDEM_GL_TOOLS:-0} == 1 ]]; then
+        optional+=(mesa-utils libgl1-mesa-dri libegl-mesa0)
+    fi
+    if (( ${#optional[@]} )); then install_packages "${optional[@]}"; fi
 }
 sync_source() {
     [[ -f $src/apps/desktop/build.sh && -f $src/services/indexd/FileIndex.cpp ]]
@@ -70,11 +87,12 @@ refresh() {
     sync_source
 }
 case ${1:-all} in
-    all|bootstrap|native|refresh|image) ;;
-    *) echo "usage: bash build.sh [bootstrap|native|refresh|image|all]" >&2; exit 2;;
+    all|bootstrap|extras|native|refresh|image) ;;
+    *) echo "usage: bash build.sh [bootstrap|extras|native|refresh|image|all]" >&2; exit 2;;
 esac
 # Mount temporary kernel interfaces only inside the dedicated namespace.
 if [[ ${1:-all} == all || ${1:-all} == bootstrap ]]; then bootstrap; fi
+if [[ ${1:-all} == extras ]]; then extras; fi
 if [[ ${1:-all} == all || ${1:-all} == native ]]; then native; fi
 if [[ ${1:-all} == refresh ]]; then refresh; fi
 if [[ ${1:-all} == all || ${1:-all} == image ]]; then

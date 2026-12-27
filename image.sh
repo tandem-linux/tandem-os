@@ -44,6 +44,24 @@ install -m644 "$src/platform/session/sway.conf" "$app/session/"
 install -d "$app/tools/wish-model"
 install -m644 "$root"/build/wish-model/{frames.mjs,planner.mjs} "$app/tools/wish-model/"
 printf '\n# Terminal for the local development VM only.\nbindsym Mod4+Return exec foot\n' >>"$app/session/sway.conf"
+if [[ ${TANDEM_PINYIN:-0} == 1 ]]; then
+    # Sway starts the input method only on a fresh Wayland login.
+    [[ -x $mnt/usr/bin/fcitx5 && -x $mnt/usr/bin/fcitx5-remote ]]
+    printf 'exec /usr/bin/fcitx5\n' >>"$app/session/sway.conf"
+fi
+if [[ ${TANDEM_GL_TOOLS:-0} == 1 ]]; then
+    install -m644 "$here/guest/gl-probe.cpp" "$root/build/gl-probe.cpp"
+    install -d "$root/build/graphics"
+    install -m644 "$here/graphics"/{build.sh,display.cpp,wlr-screencopy-unstable-v1.xml} "$root/build/graphics/"
+    chroot "$root" bash /build/graphics/build.sh
+    install -m755 "$root/build/graphics/tandem-display" "$mnt/usr/local/bin/tandem-display"
+    chroot "$root" bash -ec 'cd /build && c++ -fPIC -std=c++17 gl-probe.cpp -o gl-probe $(pkg-config --cflags --libs Qt5Gui Qt5Core)'
+    install -m755 "$root/build/gl-probe" "$mnt/usr/local/bin/tandem-gl-probe"
+    install -Dm644 "$here/guest/70-tandem-display.rules" "$mnt/etc/udev/rules.d/70-tandem-display.rules"
+    install -Dm755 "$here/guest/session.sh" "$mnt/usr/local/libexec/tandem-vm-session"
+    install -d "$mnt/etc/systemd/system/tandem-vm.service.d"
+    printf '[Service]\nExecStart=\nExecStart=/usr/local/libexec/tandem-vm-session\n' >"$mnt/etc/systemd/system/tandem-vm.service.d/20-display.conf"
+fi
 for tool in activity intent.mjs local-assistant local_plan.py local_wish.py studio.mjs tandem-agent tandem_host.py wayland-check.sh window-demo; do
     install -m755 "$src/apps/desktop/tools/$tool" "$app/tools/"
 done
@@ -92,6 +110,12 @@ if [[ ${TANDEM_SAMPLES:-1} == 1 ]]; then
     rmdir "$cards"
 fi
 install -m644 "$here/guest/tandem-vm.service" "$mnt/etc/systemd/system/"
+if [[ ${TANDEM_PINYIN:-0} == 1 ]]; then
+    install -d -m700 -o 1000 -g 1000 "$mnt/home/tandem/.config"{,/fcitx5}
+    install -m600 -o 1000 -g 1000 "$here/guest/fcitx5-profile" "$mnt/home/tandem/.config/fcitx5/profile"
+    install -d "$mnt/etc/systemd/system/tandem-vm.service.d"
+    printf '[Service]\nEnvironment=QT_IM_MODULE=fcitx\n' >"$mnt/etc/systemd/system/tandem-vm.service.d/10-pinyin.conf"
+fi
 if [[ -n ${TANDEM_AI_DIR:-} ]]; then
     [[ -x $app/aci-manager && -x $app/aci-mcp && -x $app/tandem-windows ]]
     bash "$here/model/install.sh" "$TANDEM_AI_DIR" "$mnt"

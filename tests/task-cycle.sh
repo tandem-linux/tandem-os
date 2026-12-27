@@ -26,6 +26,29 @@ ctl exec dpkg-query -W tandem-desktop-vm
 if ctl exec test -f /opt/tandem/sdk/python/check.py; then
     ctl exec python3 -B /opt/tandem/sdk/python/check.py /opt/tandem
 fi
+if ctl exec test -f /opt/tandem/sdk/python/check_workflow.py; then
+    ctl exec python3 -B /opt/tandem/sdk/python/check_workflow.py /opt/tandem
+fi
+# The older preview offers a note only. Newer builds put the paired example
+# first and add a row of choices above the selection and draft.
+paired=0
+if ctl exec grep -q task-example-both /opt/tandem/qml/TaskCenter.qml; then paired=1; fi
+verify_task() {
+    ctl exec python3 -c '
+from pathlib import Path
+import re, sys
+paired, state = int(sys.argv[1]), sys.argv[2]
+text = Path(".config/tandem/desktop.ini").read_text().replace(chr(92) + chr(34), chr(34))
+ids = re.findall(r"\"taskId\":\"([^\"]+)\"", text)
+assert len(ids) == 1 + paired and len(set(ids)) == 1, "Expected a single shared task"
+assert text.count("\"taskReceipt\"") == int(state == "created"), "Incorrect receipt count"
+assert text.count("\"taskUndone\"") == int(state == "undone"), "Incorrect undo count"
+if paired:
+    assert re.findall(r"\"taskStatus\":\"([^\"]+)\"", text) == [state], "Unexpected list state"
+    assert text.count("\"CheckBox\"") == 2, "Expected one checkbox per source image"
+print("PASS", "note and list" if paired else "note", state)
+' "$paired" "$1"
+}
 ctl exec bash -ec 'test -x /opt/tandem/tandem-tasks; test -x /opt/tandem/aci-manager
 if test -f .config/tandem/file-index.ini; then ! grep -q /home/ .config/tandem/file-index.ini || exit 1; fi
 test "$(find Pictures -type f | wc -l)" -eq 3'
@@ -55,15 +78,18 @@ click 1002 533
 capture 04-approval
 click 990 537 3
 capture 05-results
-click 1000 603
+if (( paired )); then click 1000 634; else click 1000 603; fi
 capture 06-review
-click 987 670 2
+if (( paired )); then click 987 691 2; else click 987 670 2; fi
 capture 07-saved
-ctl exec bash -ec 'f=.config/tandem/desktop.ini
-test "$(grep -o taskReceipt "$f" | wc -l)" = 1
-test "$(grep -o taskId "$f" | wc -l)" = 1
-! grep -q taskUndone "$f"'
+verify_task created
 click 990 503 1
+if (( paired )); then
+    capture 07-list
+    ctl key ctrl shift j
+    sleep 1
+    click 908 519 1
+fi
 capture 08-note
 # Use a full Debian shutdown and re-open the same copy-on-write disk.
 stop
@@ -72,17 +98,20 @@ boot none resume
 ready
 ctl exec cat /proc/sys/kernel/random/boot_id >"$out/boot-id-after"
 ! cmp -s "$out/boot-id-before" "$out/boot-id-after" || exit 1
+verify_task created
 ctl key ctrl shift j
 capture 09-recovered
-click 904 519 2
+if (( paired )); then click 805 519 2; else click 904 519 2; fi
 capture 10-undone
-ctl exec bash -ec 'f=.config/tandem/desktop.ini
-test "$(grep -o taskUndone "$f" | wc -l)" = 1
-test "$(grep -o taskId "$f" | wc -l)" = 1
-! grep -q taskReceipt "$f"'
+verify_task undone
 ctl exec bash -c 'sha256sum Pictures/*' >"$out/samples-after.sha256"
 diff -u "$out/samples-before.sha256" "$out/samples-after.sha256"
 echo "PASS: one receipt, cold boot, undo, unchanged source files."
 if ctl exec test -f /etc/tandem-ai.env; then
     ctl exec /opt/tandem/tools/local-assistant --studio --check
+fi
+if [[ ${TANDEM_TEST_INPUT:-0} == 1 ]]; then
+    ctl key esc
+    sleep .7
+    ( source tests/pinyin.sh )
 fi

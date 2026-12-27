@@ -1,0 +1,29 @@
+# PowerShell 7. The virgl VM and the original CPU VM have separate sockets.
+$ErrorActionPreference = 'Stop'
+$loginUid = (& wsl.exe --distribution Ubuntu -- id -u).Trim()
+if ($LASTEXITCODE -ne 0 -or $loginUid -notmatch '^[1-9][0-9]*$') {
+    throw 'Ubuntu WSL needs a non-root default login to run the GPU viewer.'
+}
+function Invoke-TandemGpu {
+    & wsl.exe --distribution Ubuntu --user root --cd "$PSScriptRoot" -- env "TANDEM_DEV_UID=$loginUid" bash ./gpu.sh @args
+}
+if ($args.Count -eq 0) { $args = @('open') }
+if ($args[0] -notin @('open', 'view')) {
+    Invoke-TandemGpu @args
+    exit $LASTEXITCODE
+}
+$python = (Get-Command python.exe).Source
+$pythonw = Join-Path (Split-Path -Parent $python) 'pythonw.exe'
+& $python -c 'import tkinter, PIL.ImageTk'
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $pythonw)) {
+    throw 'The GPU viewer requires Windows Python with Tk and Pillow.'
+}
+Invoke-TandemGpu info *> $null
+if ($LASTEXITCODE -ne 0) {
+    if ($args[0] -eq 'view') { throw 'No GPU VM is running. Start it first.' }
+    Invoke-TandemGpu start
+    if ($LASTEXITCODE -ne 0) { throw 'Unable to start the GPU VM.' }
+}
+Invoke-TandemGpu check
+if ($LASTEXITCODE -ne 0) { throw 'The GPU desktop is not ready. Check gpu.ps1 logs.' }
+Start-Process -FilePath $pythonw -WorkingDirectory $PSScriptRoot -ArgumentList 'viewer.pyw', '--gpu' -WindowStyle Normal
