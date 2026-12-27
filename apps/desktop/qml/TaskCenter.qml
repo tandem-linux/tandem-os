@@ -33,7 +33,7 @@ Glass {
     readonly property bool choosing: (drafting || picking && desk.height>=370) && !task.searchOnly && !task.resuming && !previewing
     property string undoOutput:"note"
     property bool historyOpen:false
-    readonly property bool configured: !!fileIndex.root && !!fileIndex.grantId
+    readonly property bool configured: fileIndex.online && !!fileIndex.root && !!fileIndex.grantId
     readonly property int boundCount: task.selection.length
     property int pictureIndex:-1
     readonly property var picture:picking && pictureIndex>=0?task.items[pictureIndex]:null
@@ -336,7 +336,8 @@ Glass {
                 }
                 Caption {
                     width:parent.width;px:13;color:desk.muted;wrapMode:Text.Wrap;elide:Text.ElideNone
-                    text:sheet.boundCount?"仅读取选中的图片。关闭任务后，可回到文件窗口重新选择。":
+                    text:!fileIndex.online?fileIndex.status:
+                         sheet.boundCount?"仅读取选中的图片。关闭任务后，可回到文件窗口重新选择。":
                          !sheet.configured?"先在「搜索与索引」中选择一个文件夹。要查找截图里的文字，请启用「图片文字」。":
                         "输入关键词查找图片。加上「整理成手记」或「做成清单」，可选图并预览，确认后才保存。"
                 }

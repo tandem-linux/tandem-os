@@ -147,6 +147,7 @@ function propose(text,caps,route,plan) {
     }
     var valid=caps.hasSelection===true && typeof n==="number" && n>=1 && n<=150 && n===Math.floor(n)
     var imageError=caps.images!==true?"图片任务暂不可用。":
+        source==="search" && caps.indexOnline===false?"索引暂不可用，未查找图片。请稍后重试。":
         caps.index!==true?"请先在「文件」中设置图片索引并确认授权。":""
     var recipes={
         selection:{needs:[],step:"授权读取所选 "+n+" 张",missing:imageError || (valid?"":

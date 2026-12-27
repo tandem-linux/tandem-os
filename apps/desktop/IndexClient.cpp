@@ -170,4 +170,12 @@ void IndexClient::search(QString tag,QString query,QString scope,QString imagePa
         return;
     }
     queries.insert(key,{tag,revision()});
+    // A connected worker can stall on one request. End just that search
+    // before the task centre's deadline. Keys are never reused on reconnect,
+    // so neither a late reply nor this timer can finish another request.
+    QTimer::singleShot(25000,Qt::PreciseTimer,this,[this,key]{
+        if(!queries.contains(key))return;
+        const auto expired=queries.take(key);
+        emit results(expired.tag,{},"索引查询超时，请重试");
+    });
 }

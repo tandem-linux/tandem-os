@@ -72,7 +72,11 @@ Item{
     Rectangle{width:parent.width-30;x:15;y:parent.height-55;height:1;color:desk.line}
     FileButton{
         objectName:"fm-index";x:11;anchors.bottom:parent.bottom;anchors.bottomMargin:11;width:bar.width-22;leading:true
-        iconName:"scan";text:!fileIndex.root?"设置搜索索引":!fileIndex.online?"索引服务离线":!fileIndex.grantId?"重新授权目录":fileIndex.paused?"索引已暂停":fileIndex.busy?"正在建立索引":"已索引 "+fileIndex.count+" 项";tip:fileIndex.status
+        iconName:"scan"
+        text:!fileIndex.online?(fileIndex.remote?"索引服务未连接":"索引不可用"):
+             !fileIndex.root?"设置搜索索引":!fileIndex.grantId?"重新授权目录":
+             fileIndex.paused?"索引已暂停":fileIndex.busy?"正在建立索引":"已索引 "+fileIndex.count+" 项"
+        tip:(fileIndex.remote?"本机后台服务（tandem-indexd）":"桌面内置索引")+" · "+fileIndex.status
         onClicked:host.dialog("index")
     }
 }

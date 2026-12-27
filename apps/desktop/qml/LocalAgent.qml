@@ -40,8 +40,8 @@ Glass {
     property var proposal:null
     property var appLookup:null
     readonly property var checklistChannel:desk.inbox.channel
-    readonly property bool indexReady: typeof fileIndex!=="undefined" && !!fileIndex &&
-        fileIndex.online && !!fileIndex.root && !!fileIndex.grantId
+    readonly property bool indexOnline: typeof fileIndex!=="undefined" && !!fileIndex && fileIndex.online
+    readonly property bool indexReady: indexOnline && !!fileIndex.root && !!fileIndex.grantId
     function sameList(){
         return !!listOrigin && listOrigin===currentList() &&
            desk.wishes.records[listOrigin.appId]===listRecord &&
@@ -51,7 +51,7 @@ Glass {
     // view can provide the references, after the user has picked an output.
     function propose(apps){
         return Goal.propose(field.text,{
-            images:desk.taskCenterEnabled,index:indexReady,inbox:desk.inboxEnabled,
+            images:desk.taskCenterEnabled,index:indexReady,indexOnline:indexOnline,inbox:desk.inboxEnabled,
             apps:apps,
             selected:bound && origin.taskScopeCurrent()?origin.taskSelection.length:0,
             hasSelection:!!origin && !!origin.selected.length,currentList:sameList()

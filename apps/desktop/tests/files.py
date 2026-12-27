@@ -135,7 +135,11 @@ def check_index_grant():
     chosen=home/'品牌素材'
     tap(entry+chosen.name);key(enter)
     wait(lambda:f()['folder']==str(chosen))
-    tap('fm-index');tap('fm-use-folder')
+    def label(key):
+        return next((row[1] for row in cmd('items') if row[0]==key),None)
+    tap('fm-index')
+    assert ('本机后台服务' if service else '桌面内置索引') in label('fm-index-status')
+    tap('fm-use-folder')
     chosen.rename(sandbox/'Original')
     chosen.mkdir()
     tap('fm-accept')
@@ -157,11 +161,48 @@ def check_index_grant():
     wait(lambda:f() and f()['indexOnline'] and cmd()['album']==album,12)
     print('PASS restored authorized album',album,flush=True)
     if service:
+        tap('fm-index')
+        tap('fm-forget')
+        assert label('fm-accept')=='确认清除'
         service.stop()
         wait(lambda:not f()['indexOnline'] and not cmd()['album'])
+        assert not label('fm-accept') and not label('fm-browse') and not label('fm-ocr')
+        assert '未连接' in label('fm-index-status') and '项' not in label('fm-index-status')
+        assert label('fm-cancel')=='关闭'
         service.start()
         wait(lambda:f()['indexOnline'] and cmd()['album']==album,20)
+        wait(lambda:label('fm-accept')=='查看结果')
+        assert label('fm-forget')=='清除索引…' and '未连接' not in label('fm-index-status')
+        key(esc)
+        print('PASS offline settings hide stale rows and revoke pending clear, reconnect restores saved config',flush=True)
         print('PASS offline tiles emptied and same grant reconnected',flush=True)
+
+        # Hold only our private indexer so this assertion doesn't race a fast
+        # response. An outstanding search must not be presented as zero hits.
+        import signal
+        tap('status-search')
+        wait(lambda:cmd()['focus']=='finderInput')
+        service.proc.send_signal(signal.SIGSTOP)
+        try:
+            typein('tandemnofile4829')
+            wait(lambda:label('finder-status')=='正在搜索文件…')
+        finally:
+            service.proc.send_signal(signal.SIGCONT)
+        wait(lambda:label('finder-status')=='没有找到匹配的项目')
+        key('A',ctrl);typein('byha')
+        hit='finder-file-白崖海岸.jpg'
+        wait(lambda:find(hit,True))
+        service.stop()
+        wait(lambda:not f()['indexOnline'] and label('finder-status')=='文件索引未连接，正在重试')
+        assert not find(hit,True) and label('finderInput')=='byha'
+        grab('finder-offline')
+        key(enter)  # Don't open a file on behalf of a disconnected request.
+        service.start()
+        wait(lambda:f()['indexOnline'] and find(hit,True) and cmd()['album']==album,20)
+        assert label('finderInput')=='byha' and not label('finder-status')
+        grab('finder-reconnected')
+        key(esc)
+        print('PASS global search distinguishes pending, empty and offline; same query restored on reconnect',flush=True)
     if a.record_grant:
         from private_record import Recorder
         target=a.output/('grant-'+a.theme+'.mp4')

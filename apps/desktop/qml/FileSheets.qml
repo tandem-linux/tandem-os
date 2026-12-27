@@ -22,6 +22,8 @@ FocusScope{
     property string choiceKey:""
     property string choiceRevision:""
     property bool explicitSelection:false
+    readonly property bool indexOnline:fileIndex.online
+    onIndexOnlineChanged:if(settings)loadIndex(false)
     readonly property bool scopeChanged:choiceRoot!==fileIndex.root||choiceGrantId!==fileIndex.grantId||
         ((explicitSelection||confirmClear||pendingOcr!==fileIndex.ocr)&&choiceRevision!==fileIndex.revision)
     readonly property bool needsFolder:!indexPath||scopeChanged||(!explicitSelection&&(!fileIndex.grantId||indexPath!==fileIndex.root))
@@ -66,14 +68,18 @@ FocusScope{
         indexPath=path;explicitSelection=explicitChoice
         message="";confirmClear=false
     }
+    function loadIndex(suggestCurrent){
+        // A reconnect can bring a different scope, including a completed
+        // update whose acknowledgement was lost. Never replay a draft.
+        ticket=0;clearing=false
+        pendingOcr=indexOnline && fileIndex.ocr
+        var suggest=indexOnline && suggestCurrent && !fileIndex.root && host.view.place.startsWith("/")
+        chooseIndex(suggest?host.view.place:indexOnline?fileIndex.root:"",suggest)
+    }
     function open(k){
         message="";ticket=0;confirmClear=false;host.overlay=k;pending=host.view.selected.slice()
         if(history){saveVisits=host.historyStore.recording;clearMarks=false}
-        if(k==="index"){
-            pendingOcr=fileIndex.ocr
-            var initial=fileIndex.root||(host.view.place.startsWith("/")?host.view.place:"")
-            chooseIndex(initial,!fileIndex.root&&!!initial)
-        }
+        if(k==="index")loadIndex(true)
         if(quick||info)read()
         nameInput.text=k==="rename"&&entry?entry.name:k==="location"?host.view.place:k==="new-folder"?"未命名文件夹":""
         if(input){nameInput.forceActiveFocus();nameInput.selectAll()}else sheet.forceActiveFocus()
@@ -192,29 +198,37 @@ FocusScope{
                 }
                 Column{
                     visible:sheet.settings;enabled:!sheet.ticket;width:parent.width;spacing:10
-                    Caption{width:parent.width;px:13;strong:true;text:(fileIndex.remote?"后台服务":"桌面进程")+"  ·  "+fileIndex.status+"  ·  "+fileIndex.count+" 项"}
-                    Caption{width:parent.width;px:13;elide:Text.ElideMiddle;text:sheet.indexPath||"尚未选择目录";color:desk.muted}
-                    Row{spacing:5
+                    Caption{
+                        objectName:"fm-index-status";width:parent.width;px:13;strong:true
+                        text:(fileIndex.remote?"本机后台服务":"桌面内置索引")+"  ·  "+fileIndex.status
+                    }
+                    Caption{
+                        visible:!sheet.indexOnline;width:parent.width;px:13;color:desk.muted
+                        text:fileIndex.remote?"恢复连接后会重新读取设置。未提交的更改需要重新选择。":"索引暂不可用，仍可浏览本机文件。"
+                        wrapMode:Text.Wrap;elide:Text.ElideNone
+                    }
+                    Caption{visible:sheet.indexOnline;width:parent.width;px:13;elide:Text.ElideMiddle;text:sheet.indexPath||"尚未选择目录";color:desk.muted}
+                    Row{visible:sheet.indexOnline;spacing:5
                         FileButton{objectName:"fm-use-folder";text:"使用当前目录";enabled:host.view.place.startsWith("/");quiet:true;onClicked:sheet.chooseIndex(host.view.place,true)}
                         FileButton{objectName:"fm-browse";text:"另选…";quiet:true;onClicked:{var p=fileSupport.chooseFolder(sheet.indexPath);if(p)sheet.chooseIndex(p,true)}}
                         FileButton{objectName:"fm-pause";text:fileIndex.paused?"继续":"暂停";quiet:true;enabled:fileIndex.online&&!!fileIndex.grantId;onClicked:fileIndex.setPaused(!fileIndex.paused)}
                         FileButton{objectName:"fm-rescan";text:"刷新";quiet:true;enabled:fileIndex.online&&!!fileIndex.grantId&&!fileIndex.paused;onClicked:fileIndex.refresh()}
                     }
-                    Caption{width:parent.width;px:12;text:sheet.scopeChanged?
+                    Caption{visible:sheet.indexOnline;width:parent.width;px:12;text:sheet.scopeChanged?
                         "目录授权已变化，请重新选择目录，或关闭后重新打开设置。":
                         sheet.needsFolder&&fileIndex.root?
                         "请选择当前目录或另选文件夹，再点「重新授权」。":
                         sheet.pendingOcr?
                         "仅在本机识别所选目录中的图片文字。配置文本模型后，还能按意思找截图。关闭并保存会清除识别结果。":
                         "保存所选目录内的路径和可搜索内容。更换范围会重建本机索引，点文件和隐私目录会跳过。";color:desk.muted;wrapMode:Text.Wrap;elide:Text.ElideNone}
-                    Row{spacing:5
+                    Row{visible:sheet.indexOnline;spacing:5
                         FileButton{objectName:"fm-ocr";text:sheet.pendingOcr?"图片文字已选":fileIndex.ocrAvailable?"开启图片文字":"未安装 OCR";on:sheet.pendingOcr;quiet:true;enabled:fileIndex.ocrAvailable;onClicked:sheet.pendingOcr=!sheet.pendingOcr}
                         FileButton{objectName:"fm-forget";text:sheet.confirmClear?"取消清除":"清除索引…";enabled:!!fileIndex.root&&!sheet.scopeChanged;onClicked:{
                             if(!sheet.confirmClear)sheet.choiceRevision=fileIndex.revision
                             sheet.confirmClear=!sheet.confirmClear
                         }}
                     }
-                    Caption{width:parent.width;px:12;color:desk.muted;text:sheet.confirmClear?"将删除索引并停止监听，原文件保留。":fileIndex.modelStatus+(fileIndex.lowBattery?"  ·  低电量暂停":"");wrapMode:Text.Wrap;elide:Text.ElideNone}
+                    Caption{visible:sheet.indexOnline;width:parent.width;px:12;color:desk.muted;text:sheet.confirmClear?"将删除索引并停止监听，原文件保留。":fileIndex.modelStatus+(fileIndex.lowBattery?"  ·  低电量暂停":"");wrapMode:Text.Wrap;elide:Text.ElideNone}
                 }
                 Column{
                     visible:sheet.info;width:parent.width;spacing:9
@@ -238,8 +252,8 @@ FocusScope{
             anchors.right:parent.right;anchors.rightMargin:14;anchors.bottom:parent.bottom;anchors.bottomMargin:13;spacing:7
             FileButton{visible:sheet.quick&&!host.view.trash&&!!sheet.entry&&sheet.entry.kind==="photo"&&box.width>=387;text:"查找相似";onClicked:{sheet.shut();host.command("similar")}}
             FileButton{visible:sheet.quick&&!host.view.trash;objectName:"fm-origin";text:"所在文件夹";onClicked:{sheet.shut();host.command("reveal")}}
-            FileButton{visible:!sheet.quick;objectName:"fm-cancel";text:"取消";onClicked:sheet.shut()}
-            FileButton{objectName:"fm-accept";solid:true;enabled:!sheet.settings||sheet.canApply
+            FileButton{visible:!sheet.quick;objectName:"fm-cancel";text:sheet.settings&&!sheet.indexOnline?"关闭":"取消";onClicked:sheet.shut()}
+            FileButton{objectName:"fm-accept";solid:true;visible:!sheet.settings||sheet.indexOnline;enabled:!sheet.settings||sheet.canApply
                 text:sheet.history?sheet.confirmClear?"确认清除":"完成":sheet.quick?host.view.trash?"完成":sheet.entry&&sheet.entry.kind==="folder"?"打开文件夹":"默认应用打开":sheet.settings?sheet.applyLabel:
                     sheet.info?sheet.mode===sheet.detail.mode?"完成":"应用权限":({"delete":"移入废纸篓","new-folder":"创建","location":"前往","connect":"连接","restore":"还原","transfer":host.moveFiles?"移动":"复制"})[sheet.key]||"确定"
                 onClicked:{

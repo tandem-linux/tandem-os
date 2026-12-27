@@ -116,7 +116,8 @@ Item {
         }
         if(plan.inbox===true && !desk.inboxEnabled)
             return fail("本机待办暂不可用。可以去掉待办这一步，只整理图片。")
-        if(!fileIndex.online || !fileIndex.root || !fileIndex.grantId)
+        if(!fileIndex.online)return fail("索引尚未就绪，本次未查找。请稍后重试。")
+        if(!fileIndex.root || !fileIndex.grantId)
             return fail("请先在文件中设置搜索索引")
         query=plan.query;searchOnly=plan.searchOnly;output=plan.output || "note"
         inboxPlanned=plan.inbox===true || !!checklistTarget
@@ -431,7 +432,7 @@ Item {
         function onChanged(){
             if(control.live && (!fileIndex.online || fileIndex.grantId!==control.grant ||
                fileIndex.revision!==control.indexRevision || fileIndex.root!==control.rootName))
-                control.fail("索引设置已更改，本次访问已结束")
+                control.fail(fileIndex.online?"索引设置已更改，本次访问已结束":"索引连接中断，本次访问已结束")
         }
         function onResults(tag,entries,err){
             if(!control.searchTag || tag!==control.searchTag || control.phase!=="searching")return

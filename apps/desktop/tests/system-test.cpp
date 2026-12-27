@@ -410,6 +410,7 @@ int main(int argc,char **argv) {
         QFile level(root.filePath("level")),mute(root.filePath("mute"));
         const auto audio=qgetenv("TANDEM_TEST_AUDIO");
         if (args[1]=="inspect") {
+            if (audio=="slow") QThread::msleep(3000);
             if (args.value(2)!="@DEFAULT_AUDIO_SINK@" || audio=="missing") return 1;
             printf("id 42, type PipeWire:Interface:Node\n"
                    "  * media.class = \"Audio/Sink\"\n"
@@ -625,4 +626,16 @@ int main(int argc,char **argv) {
     WAIT(failed==before+1 && api.outputName()=="Headphones");
     VERIFY(api.volume()==56);
     qInfo()<<"Audio external changes, adjusted readback, missing and dummy sinks, reused node ID: OK";
+    qputenv("TANDEM_TEST_AUDIO","slow");
+    bool stopped=false;
+    {
+        SystemServices probe;
+        probe.refreshAudio();
+        auto *process=probe.findChild<QProcess*>();
+        VERIFY(process && process->waitForStarted(1500));
+        QObject::connect(process,QOverload<int,QProcess::ExitStatus>::of(&QProcess::finished),
+                         &app,[&](int,QProcess::ExitStatus){stopped=true;});
+    }
+    VERIFY(stopped);
+    qInfo()<<"Transient device probe stopped before desktop exit: OK";
 }

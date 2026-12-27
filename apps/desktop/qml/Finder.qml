@@ -16,19 +16,24 @@ FocusScope {
         {key:"guide",title:"台前调度指南",words:"guide 使用帮助"},
         {key:"about",title:"关于 tandem OS",words:"about 版本"}]
     property var diskMatches:[]
+    property bool searchingFiles:false
+    property string diskError:""
     property int seq:0
     property int openWhenReady:-1
     readonly property string activeGrant:fileIndex.online?fileIndex.grantId:""
     onActiveGrantChanged:if(visible){openWhenReady=-1;queueDisk()}
     function queueDisk(){
-        diskMatches=[];seq++;waitDisk.stop()
-        if(visible&&!launcher&&activeGrant&&field.text.trim())waitDisk.start()
+        diskMatches=[];seq++;waitDisk.stop();diskError=""
+        searchingFiles=!!(visible&&!launcher&&activeGrant&&field.text.trim())
+        if(searchingFiles)waitDisk.start()
     }
     Timer{id:waitDisk;interval:160;onTriggered:fileIndex.search("finder-"+finder.seq,field.text.trim(),"","")}
     Connections{
         target:fileIndex
         function onResults(tag,entries,error){
             if(tag!=="finder-"+finder.seq||!finder.visible)return
+            finder.searchingFiles=false
+            finder.diskError=error||""
             finder.diskMatches=entries.slice(0,15)
             if(finder.openWhenReady===finder.seq){
                 finder.openWhenReady=-1
@@ -37,7 +42,7 @@ FocusScope {
         }
         function onRefreshed(){if(finder.visible)finder.queueDisk()}
     }
-    onVisibleChanged:if(!visible){seq++;diskMatches=[];waitDisk.stop()}
+    onVisibleChanged:if(!visible){seq++;diskMatches=[];waitDisk.stop();searchingFiles=false;diskError=""}
     readonly property var matches:{
         if(!visible)return []
         var q=field.text.trim().toLowerCase(), found=[]
@@ -136,6 +141,12 @@ FocusScope {
             filtering:!!field.text.trim()
             onReturnFocus:field.forceActiveFocus()
         }
-        Caption{visible:finder.matches.length===0;anchors.horizontalCenter:parent.horizontalCenter;y:110;height:45;px:13;color:desk.muted;text:"没有找到匹配的项目"}
+        Caption{
+            objectName:"finder-status";visible:finder.matches.length===0
+            x:24;width:parent.width-48;horizontalAlignment:Text.AlignHCenter;y:110;height:45;px:13;color:desk.muted
+            text:finder.launcher?"没有找到匹配的项目":
+                 !fileIndex.online&&fileIndex.remote?"文件索引未连接，正在重试":
+                 finder.searchingFiles?"正在搜索文件…":finder.diskError||"没有找到匹配的项目"
+        }
     }
 }

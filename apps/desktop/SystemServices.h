@@ -124,6 +124,17 @@ public:
             session.connect(name,"",name,"ActiveChanged",this,SLOT(activeChanged(bool)));
         QTimer::singleShot(0,this,&SystemServices::refresh);
     }
+    ~SystemServices() override {
+        // Transient audio and display probes can outlive a quick desktop exit.
+        // Never run their callbacks during teardown. The session locker has
+        // independent ownership and must remain running.
+        for (auto *p:findChildren<QProcess*>(QString(),Qt::FindDirectChildrenOnly)) {
+            if (p->state()==QProcess::NotRunning) continue;
+            disconnect(p,nullptr,this,nullptr);
+            p->kill();
+            p->waitForFinished(1000);
+        }
+    }
     Q_INVOKABLE void refresh() {
         readBattery(); readLight(); readAudio(); readWifi(); readBluetooth();
         readPlayers(); readSession(); readLocker(); readPower();
