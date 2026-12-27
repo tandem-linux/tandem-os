@@ -2,7 +2,7 @@
 //! Only opaque task references pass through ACI. The actual selection, title,
 //! text, search query and any authority to change a note stay inside Qt.
 use aci_sdk::{ActionDetail, Client, Effect, Manifest, Scope};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde_json::json;
 use std::collections::HashMap;
 
@@ -18,6 +18,7 @@ const CALENDAR: &str = "org.tandem.Calendar";
 pub enum Mode {
     Tasks,
     Calendar,
+    Followup,
 }
 
 impl Mode {
@@ -25,6 +26,14 @@ impl Mode {
         match self {
             Self::Tasks => &[INDEX, REVIEW, NOTES, LISTS],
             Self::Calendar => &[CALENDAR],
+            Self::Followup => &[LISTS],
+        }
+    }
+
+    fn includes(self, step: Step) -> bool {
+        match self {
+            Self::Followup => matches!(step, Step::ListStatus | Step::CreateList),
+            _ => self.apps().contains(&step.contract().0),
         }
     }
 }
@@ -98,10 +107,12 @@ impl Step {
     }
 }
 
-pub fn manifest(app: &str) -> Result<Manifest> {
+pub fn manifest(mode: Mode, app: &str) -> Result<Manifest> {
+    ensure!(mode.apps().contains(&app));
     let maximum = if app == CALENDAR { 1 } else { u32::MAX };
     let actions = Step::ALL
         .into_iter()
+        .filter(|step| mode.includes(*step))
         .filter_map(|step| {
             let (provider, id, effect) = step.contract();
             (provider == app).then(|| json!({
@@ -143,7 +154,7 @@ pub async fn discover(client: &Client, mode: Mode) -> Result<HashMap<Step, Actio
     let mut catalog = HashMap::new();
     for step in Step::ALL {
         let (app, id, effect) = step.contract();
-        if !apps.contains(&app) {
+        if !mode.includes(step) {
             continue;
         }
         let detail = client.describe_action(app, id).await?;
@@ -151,10 +162,10 @@ pub async fn discover(client: &Client, mode: Mode) -> Result<HashMap<Step, Actio
         ensure!(detail.scope == Scope::Global && detail.effect == effect);
         catalog.insert(step, detail);
     }
-    if mode == Mode::Calendar {
-        let expected = manifest(CALENDAR)?;
-        ensure!(client.list_actions(CALENDAR).await?.len() == expected.actions.len());
-        let generation = &catalog[&Step::ReminderStatus].generation;
+    if let [app] = apps {
+        let expected = manifest(mode, app)?;
+        ensure!(client.list_actions(app).await?.len() == expected.actions.len());
+        let generation = &catalog.values().next().context("empty catalog")?.generation;
         for action in expected.actions {
             let found = catalog.values().find(|d| d.action_id == action.id);
             ensure!(found.is_some_and(|d| &d.generation == generation
@@ -172,7 +183,7 @@ mod tests {
     fn contracts_expose_only_typed_task_references() -> Result<()> {
         let mut total = 0;
         for &app in Mode::Tasks.apps() {
-            let m = manifest(app)?;
+            let m = manifest(Mode::Tasks, app)?;
             for a in &m.actions {
                 total += 1;
                 m.check_value(&a.input, &json!({"task":"t","revision":"r"}))?;
@@ -194,7 +205,7 @@ mod tests {
     fn calendar_exposes_no_schedule_or_task_content() -> Result<()> {
         assert_eq!(Mode::Calendar.apps(), [CALENDAR]);
         assert!(!Mode::Tasks.apps().contains(&CALENDAR));
-        let m = manifest(CALENDAR)?;
+        let m = manifest(Mode::Calendar, CALENDAR)?;
         assert_eq!(m.actions.len(), 4);
         for a in &m.actions {
             assert!(!a.description.is_empty());
@@ -209,6 +220,20 @@ mod tests {
                     .is_err()
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn followup_reuses_just_two_list_actions() -> Result<()> {
+        assert_eq!(Mode::Followup.apps(), [LISTS]);
+        for app in [INDEX, REVIEW, NOTES, CALENDAR] {
+            assert!(manifest(Mode::Followup, app).is_err());
+        }
+        let limited = manifest(Mode::Followup, LISTS)?;
+        let mut original = manifest(Mode::Tasks, LISTS)?;
+        original.actions.retain(|a| a.id != "undo");
+        assert_eq!(limited.actions.len(), 2);
+        assert_eq!(json!(limited), json!(original));
         Ok(())
     }
 }

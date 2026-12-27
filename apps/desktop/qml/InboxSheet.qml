@@ -11,6 +11,8 @@ Glass {
     readonly property bool choosing: visible && phase==="choosing"
     readonly property var diff: visible && phase==="comparing" && controller ? controller.comparison : null
     readonly property bool comparing: !!diff
+    readonly property var follow:controller?controller.followup:null
+    readonly property int followCount:comparing && follow?follow.selected.length:0
     readonly property bool expanded: draft || choosing || comparing
     readonly property bool markdown: !!controller && controller.markdown
     readonly property bool thirdParty: !!controller && controller.thirdParty
@@ -48,7 +50,8 @@ Glass {
         var buttons=[closeButton,switchButton]
         if(expanded || page.contentHeight>page.height)buttons.push(page)
         for(var i=0;i<targets.count;i++)buttons.push(targets.itemAt(i))
-        buttons=buttons.concat([readButton,cancelButton,refreshButton,againButton,createButton,undoButton,finishButton])
+        for(var j=0;j<pairs.count;j++)buttons.push(pairs.itemAt(j).selection)
+        buttons=buttons.concat([readButton,revealButton,cancelButton,refreshButton,againButton,saveCopy,createButton,undoButton,finishButton])
             .filter(function(item){return item && item.enabled && item.visible && item.activeFocusOnTab})
         var index=buttons.indexOf(Window.activeFocusItem)
         var step=event.key===Qt.Key_Backtab || (event.modifiers & Qt.ShiftModifier)?-1:1
@@ -165,7 +168,9 @@ Glass {
                         case "created":return "该应用已创建包含 "+sheet.count+" 项的副本。撤销只针对该应用中的这份副本，保留原清单。"
                         case "changed":return "该应用中的副本已更改，已保留你的修改。"
                         case "reading":return "仅按操作编号读取副本，不发送原清单内容。"
-                        case "comparing":return "仅显示本次读取的内容。不会同步、更改清单或交给模型。"
+                        case "comparing":return sheet.diff && sheet.diff.copyOnly && sheet.follow && sheet.follow.available ?
+                            "勾选仅在副本中显示的事项，另存为跟进清单。原清单里已完成的事项也可能出现在这里。":
+                            "仅显示本次读取的内容。不会同步、更改清单或交给模型。"
                         case "undone":return "已在所选应用中撤销本次创建的副本，原清单仍可使用。"
                         }
                     }
@@ -223,15 +228,17 @@ Glass {
                 }
             }
             Repeater {
+                id:pairs
                 model:sheet.diff?[{local:sheet.diff.localTitle,copy:sheet.diff.copyTitle}].concat(sheet.diff.rows):[]
                 Rectangle {
                     id:pair
+                    readonly property alias selection:selectCopy
                     readonly property bool heading:index===0
                     readonly property bool different:modelData.local!==modelData.copy ||
                         (!heading && (modelData.inLocal!==index-1 || modelData.inCopy!==index-1))
                     width:body.width;height:pairContent.height+20
-                    color:sheet.field;radius:12
-                    border.color:different?(desk.dark?"#886744":"#e8c5a3"):desk.line
+                    color:selectCopy.checked?(desk.dark?"#304365":"#e8f1ff"):sheet.field;radius:12
+                    border.color:selectCopy.checked?sheet.blue:different?(desk.dark?"#886744":"#e8c5a3"):desk.line
                     Grid {
                         id:pairContent
                         x:12;y:10;width:parent.width-2*x
@@ -243,7 +250,8 @@ Glass {
                                 readonly property var value:localSide?pair.row.local:pair.row.copy
                                 readonly property int peer:pair.heading?-1:(localSide?pair.row.inCopy:pair.row.inLocal)
                                 readonly property string other:localSide?"副本":"原清单"
-                                width:(pairContent.width-(pairContent.columns-1)*pairContent.columnSpacing)/pairContent.columns
+                                width:(pairContent.width-(pairContent.columns-1)*pairContent.columnSpacing)/pairContent.columns-
+                                    (!localSide && selectCopy.visible?70:0)
                                 spacing:3
                                 Caption {
                                     width:parent.width;px:12;strong:true;wrapMode:Text.Wrap;elide:Text.ElideNone
@@ -271,6 +279,29 @@ Glass {
                     }
                     readonly property var row:modelData
                     readonly property int number:index
+                    CheckBox {
+                        id:selectCopy
+                        visible:!pair.heading && !!sheet.follow && sheet.follow.available &&
+                                sheet.follow.eligible(pair.number-1)
+                        objectName:visible?"inbox-select-copy-"+(pair.number-1):""
+                        x:pair.width-width-10;y:pairContent.columns===1?pair.height-height-8:(pair.height-height)/2
+                        width:62;height:36;spacing:6;padding:3
+                        text:"跟进"
+                        Accessible.name:"跟进副本第 "+pair.number+" 项"
+                        checked:visible && sheet.follow.selected.indexOf(pair.number-1)>=0
+                        nextCheckState:function(){return checkState}
+                        onClicked:if(visible)sheet.follow.toggle(pair.number-1)
+                        onActiveFocusChanged:if(activeFocus)page.reveal(selectCopy)
+                        Keys.onReturnPressed:if(!event.isAutoRepeat)clicked()
+                        indicator:Rectangle {
+                            x:3;y:8;width:20;height:20;radius:6
+                            color:selectCopy.checked?"#326cb5":desk.paper
+                            border.color:selectCopy.visualFocus?sheet.blue:selectCopy.checked?"#326cb5":desk.muted
+                            border.width:selectCopy.visualFocus?2:1
+                            Caption{anchors.centerIn:parent;color:"white";strong:true;px:14;text:selectCopy.checked?"✓":""}
+                        }
+                        contentItem:Caption{leftPadding:26;text:selectCopy.text;color:sheet.blue;px:13}
+                    }
                 }
             }
             Repeater {
@@ -297,8 +328,9 @@ Glass {
                 wrapMode:Text.Wrap;elide:Text.ElideNone
             }
             TaskButton {
-                objectName:"inbox-reveal";text:"在文件中显示"
+                id:revealButton;objectName:"inbox-reveal";text:"在文件中显示"
                 visible:sheet.markdown && ["created","changed","undone"].indexOf(sheet.phase)>=0
+                onActiveFocusChanged:if(activeFocus)page.reveal(revealButton)
                 onClicked:if(visible)desk.revealMarkdown()
             }
             ProgressBar {
@@ -344,9 +376,15 @@ Glass {
             onClicked:sheet.controller.refresh()
         }
         TaskButton {
-            id:againButton;objectName:"inbox-read-again";visible:sheet.comparing
+            id:againButton;objectName:"inbox-read-again";visible:sheet.comparing&&!sheet.followCount
             anchors.right:parent.right;text:"再次核对副本";primary:true
             onClicked:if(visible)sheet.controller.readCopy()
+        }
+        TaskButton {
+            id:saveCopy;objectName:"inbox-save-copy";visible:sheet.followCount>0
+            anchors.right:parent.right;primary:true
+            text:"另存跟进清单 · "+sheet.followCount
+            onClicked:if(visible)sheet.follow.start()
         }
         TaskButton {
             id:createButton;objectName:"inbox-create";visible:sheet.draft;enabled:visible&&rows.count>0

@@ -60,15 +60,20 @@ public:
 class TaskSession final : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool available READ available CONSTANT)
-    IndexClient &index;
-    TaskImages &images;
-    SystemServices *const calendar;
+public:
+    enum class Scope { Calendar, Followup };
+private:
+    IndexClient *const index;
+    TaskImages *const images;
+    SystemServices *const session;
+    const bool followup;
     const bool enabled;
     QProcess *process=nullptr;
     const QString program=QCoreApplication::applicationDirPath()+"/tandem-tasks";
     QTimer deadline;
     QString task,revision,operation;
     bool ready=false;
+    bool checking=false,previewed=false,missing=false,issued=false;
     int pending=0,last=0;
     void fail(){
         stop();
@@ -100,14 +105,24 @@ class TaskSession final : public QObject {
                 if(pending<=last)return fail();
                 last=pending;
                 const QString name=msg["action"].toString();
-                if(calendar && (name=="calendar.create_reminder" || name=="calendar.undo_reminder")){
+                if(followup){
+                    if(!session->windowSessionActive())return fail();
+                    if(name=="lists.create"){
+                        if(operation!="create_followup" || !missing || issued)return fail();
+                        issued=true;
+                    }else if(name!="lists.get_status")return fail();
+                }
+                if(session && (name=="calendar.create_reminder" || name=="calendar.undo_reminder" ||
+                               (followup && name=="lists.create"))){
                     // Recheck login1 after confirmation. Revoking the panel
                     // detaches the child, even if a second request follows.
                     QPointer<TaskSession> self(this);
                     QPointer<QProcess> broker(process);
                     const int seq=pending;
-                    calendar->checkWindowSession([self,broker,seq,name](bool active){
+                    checking=true;
+                    session->checkWindowSession([self,broker,seq,name](bool active){
                         if(!self || !broker || self->process!=broker || self->pending!=seq)return;
+                        self->checking=false;
                         if(!active)return self->fail();
                         emit self->action(name,self->operation);
                     });
@@ -115,18 +130,27 @@ class TaskSession final : public QObject {
             }else if(type=="result" && msg["op"]==operation){
                 deadline.stop();
                 const auto op=operation;
+                if(followup)previewed=op=="preview_followup" && missing &&
+                    msg["status"]=="ok" && msg["count"].toInt(-1)==0;
                 operation.clear();
                 emit finished(op,msg["status"].toString(),msg["count"].toInt());
             }else return fail();
         }
         if(process && process->bytesAvailable()>4096)fail();
     }
-public:
-    TaskSession(IndexClient &idx,TaskImages &loader,SystemServices *calendarOnly=nullptr,bool allow=true)
-        :index(idx),images(loader),calendar(calendarOnly),enabled(allow) {
+    TaskSession(IndexClient *idx,TaskImages *loader,SystemServices *system,bool listsOnly,bool allow)
+        :index(idx),images(loader),session(system),followup(listsOnly),enabled(allow) {
         deadline.setSingleShot(true);
         connect(&deadline,&QTimer::timeout,this,&TaskSession::fail);
+        if(followup)connect(session,&SystemServices::windowSessionChanged,this,[this]{
+            if(process && !session->windowSessionActive())fail();
+        });
     }
+public:
+    TaskSession(IndexClient &idx,TaskImages &loader)
+        :TaskSession(&idx,&loader,nullptr,false,true){}
+    TaskSession(Scope scope,SystemServices &system,bool allow)
+        :TaskSession(nullptr,nullptr,&system,scope==Scope::Followup,allow){}
     ~TaskSession() override{
         stop();
         // On desktop exit the event loop can no longer deliver the deferred
@@ -144,18 +168,18 @@ public:
     }
     Q_INVOKABLE QString newId() const {return QUuid::createUuid().toString(QUuid::WithoutBraces);}
     Q_INVOKABLE bool valid(const QVariantMap &source) const {
-        return !calendar && index.online() && !index.grantId().isEmpty() && index.root()==source.value("root").toString()
+        return index && index->online() && !index->grantId().isEmpty() && index->root()==source.value("root").toString()
             && FileIndex::checkSource(source);
     }
     Q_INVOKABLE QString thumbnail(const QVariantMap &source) {
-        return valid(source)?images.add(source):QString();
+        return valid(source)?images->add(source):QString();
     }
-    Q_INVOKABLE void clearImages(){if(!calendar)images.clear();}
+    Q_INVOKABLE void clearImages(){if(images)images->clear();}
     Q_INVOKABLE void stop(){
         deadline.stop();
         operation.clear();task.clear();revision.clear();
         pending=last=0;
-        ready=false;
+        ready=checking=previewed=missing=issued=false;
         if(!process)return;
         auto child=process;
         process=nullptr;
@@ -172,9 +196,13 @@ public:
     Q_INVOKABLE void request(QString op,QString id,QString rev) {
         const bool reminder=op=="preview_reminder" || op=="create_reminder" ||
                             op=="reminder_status" || op=="undo_reminder";
-        if(bool(calendar)!=reminder || (calendar && !calendar->windowSessionActive()))return fail();
+        const bool followupOp=op=="preview_followup" || op=="create_followup";
+        if(followup!=followupOp || bool(session && !followup)!=reminder ||
+           (session && !session->windowSessionActive()))return fail();
+        if(followup && (issued || (op=="create_followup" && !previewed)))return fail();
         if(!available() || !operation.isEmpty() || id.isEmpty() || rev.isEmpty() ||
             (process && (id!=task || rev!=revision)))return fail();
+        previewed=missing=false;
         operation=op;task=id;revision=rev;
         deadline.start(30000);
         if(process){dispatch();return;}
@@ -191,10 +219,11 @@ public:
             if(!operation.isEmpty())fail();else stop();
         });
         connect(process,&QProcess::readyReadStandardOutput,this,&TaskSession::readFrames);
-        process->start(program,calendar ? QStringList{"--calendar"} : QStringList());
+        process->start(program,session ? QStringList{followup?"--followup":"--calendar"} : QStringList());
     }
     Q_INVOKABLE void answer(QString status,int count) {
-        if(!pending)return fail();
+        if(!pending || checking)return fail();
+        if(followup)missing=!issued && status=="missing" && count==0;
         const int seq=pending;
         pending=0;
         write({{"seq",seq},{"status",status},{"count",count}});

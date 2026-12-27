@@ -130,6 +130,15 @@
 
 读取期间应用绑定或副本版本发生变化，桌面会停止本次核对。原清单发生变化、面板失焦或切换应用时，桌面会清除对照内容。需要时请重新核对。对照结果不会写入任务回执，也不会发给模型。第三方程序的数据存放和处理方式请以该应用的实际实现为准。
 
+### 把副本中的差异另存为跟进清单
+
+例如「出行备忘」把第一个项目改成了「补交住宿明细」。在对照页找到它，勾选右侧的「跟进」，点「另存跟进清单」，核对标题和文字，再点「确认另存」。可以先点「返回副本」清空选择。想读取更新过的副本，先取消所有勾选，再点「再次核对副本」。
+
+- 勾选框只出现在副本一侧无法匹配的项目旁，默认都不勾选。已在原清单完成的事项也可能列在这里。仅调整顺序的项目不会出现勾选框。相同文字出现多次时可按所在行分别选择，保存次序跟随副本。
+- 预览来自这一次核对的文字。应用后来修改的内容不会自动进入预览。标题取自原清单，加「跟进 · 」并限制为 72 字。新清单只含勾选的文字，项目均为未完成，不附带图片授权、应用授权或自动同步。
+- 桌面为新清单单独分配任务编号。确认后会显示对应的任务中心回执，可以点「打开清单」「稍后提醒」或「撤销清单」。提醒需要再确认。撤销只归档新清单，手工编辑或固定后不再允许撤销。原清单和应用副本保留。
+- 核对过程中原清单变化、锁屏、切换工作区或关闭面板，尚未发出的写入会取消。确认提交后的结果不确定时，先查看任务中心的历史记录。桌面不会自动补写。见[跟进清单的 ACI 调用与复验](../services/task-actions/FOLLOWUP.md)。
+
 ## 一次任务的边界
 
 - [TaskController.qml](../apps/desktop/qml/TaskController.qml) 持有当前用户请求和授权，校验目录身份、索引配置版本和选区。读取许可有效期五分钟。关闭面板、失去前台、切换桌面、收到锁屏或电源准备事件均会结束当前访问。关闭后需要重新查找。
@@ -162,6 +171,9 @@ TANDEM_TASK_CAPTURES="$HOME/task-captures" ./apps/desktop/tests/window-actions.s
 TANDEM_TEST_REMINDERS_ONLY=1 TANDEM_TASK_CAPTURES="$HOME/reminder-captures" ./apps/desktop/tests/window-actions.sh tasks
 TANDEM_TEST_FOLLOWUP_ONLY=1 TANDEM_TEST_FOLLOWUP_DUE=1 TANDEM_TASK_CAPTURES="$HOME/followup-captures" ./apps/desktop/tests/window-actions.sh tasks
 TANDEM_TEST_HANDOFF_ONLY=1 TANDEM_TASK_CAPTURES="$HOME/handoff-captures" ./apps/desktop/tests/window-actions.sh tasks
+TANDEM_TEST_HANDOFF_ONLY=1 TANDEM_TEST_REVIEW_COPY=1 ./apps/desktop/tests/window-actions.sh tasks
+TANDEM_TEST_HANDOFF_ONLY=1 TANDEM_TEST_SAVE_COPY=1 ./apps/desktop/tests/window-actions.sh tasks
+bash apps/desktop/tests/task-session.sh
 ~~~
 
 这些桌面测试建立私有 Sway 和 D-Bus 会话，分别运行浅色内置索引和深色独立索引，使用临时用户目录及三张合成截图。常规测试覆盖选区接力、仅靠 OCR 的检索、完整文件名匹配、预览选取、重启撤销、手动编辑保护、定位原图、核对清单进度，以及同名替换后拒绝写入。单独的待办测试覆盖复核前取消、重启恢复、从当前清单核对及归档。关联提醒测试会创建两份手记、重启桌面、从日历打开较早的一份并定位原图。设置 `TANDEM_TEST_FOLLOWUP_DUE=1` 时还会等待真实时钟到期，核对通知点击与源任务撤销后的行为。运行结束后清除合成输入。截图输出目录由调用者管理。

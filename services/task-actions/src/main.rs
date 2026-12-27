@@ -1,4 +1,4 @@
-//! One private desktop task controller. --calendar selects a disjoint catalog.
+//! One private desktop task controller. Select its catalog once at startup.
 mod bridge;
 mod catalog;
 mod session;
@@ -48,6 +48,7 @@ async fn run(mut session: Session) -> Result<()> {
                         | Op::CreateReminder
                         | Op::UndoReminder
                         | Op::ReminderStatus
+                        | Op::CreateFollowup
                 ) {
                     Status::Unknown
                 } else {
@@ -66,6 +67,7 @@ fn start() -> Result<()> {
     let mode = match args.next() {
         None => Mode::Tasks,
         Some(arg) if arg == "--calendar" && args.next().is_none() => Mode::Calendar,
+        Some(arg) if arg == "--followup" && args.next().is_none() => Mode::Followup,
         _ => anyhow::bail!("unexpected arguments"),
     };
     let session = Session::start(mode)?;

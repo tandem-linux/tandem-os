@@ -1,7 +1,9 @@
 """End-to-end v2 checklist review in task-center's disposable Wayland session."""
 import hashlib
 import json
+import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -46,9 +48,96 @@ def trusted(path, *, directory=False):
     return bundle
 
 
+def _documents(inbox):
+    """Read the disposable desktop's synced stores without opening a second Qt writer."""
+    settings = inbox.parents[1]/"config/tandem/desktop.ini"
+    lines = settings.read_text().splitlines()
+
+    def raw(key):
+        value, = [line.partition("=")[2] for line in lines if line.startswith(key+"=")]
+        return value
+
+    # Qt 5 INI strings may wrap JSON and escape Chinese characters as \xhhhh.
+    value = re.sub(r"(?<!\\)\\x([0-9a-fA-F]{1,4})", lambda m: r"\u"+m[1].zfill(4),
+                   raw("tandem.native.wishes.v1"))
+    docs = json.loads(value)
+    return raw("tandem.files.v1"), json.loads(docs) if isinstance(docs, str) else docs
+
+
+def _save_copy(tap, find, wait, capture, inbox, before, current, changed, original_inbox):
+    notes, original = before
+    source, = [doc for doc in original.values() if doc.get("taskId")]
+    assert source["taskId"] == changed["op_id"] and source["taskStatus"] == "created"
+    label = changed["items"][0]
+
+    def additions():
+        saved_notes, saved = _documents(inbox)
+        assert saved_notes == notes and all(saved.get(k) == v for k, v in original.items())
+        assert current() == changed, "Third-party copy changed"
+        assert _local_inbox(inbox) == original_inbox, "Built-in Inbox changed"
+        return {k: v for k, v in saved.items() if k not in original}
+
+    def unselected():
+        wait(lambda: find("inbox-select-copy-0"))
+        assert not find("inbox-select-copy-1") and not find("inbox-save-copy")
+        assert not find("followup-confirm") and not additions()
+
+    def preview():
+        tap("inbox-select-copy-0")
+        wait(lambda: find("inbox-save-copy"))
+        assert not find("followup-confirm") and not additions()
+        tap("inbox-save-copy")
+        wait(lambda: find("followup-confirm") and find("followup-back"))
+        assert find("followup-item-0")[1] == label and not find("followup-item-1")
+        assert not find("inbox-save-copy") and not additions()
+        title = find("followup-title")[1]
+        assert title == "跟进 · " + source["title"]
+        return title
+
+    unselected()
+    tap("inbox-select-copy-0")
+    wait(lambda: find("inbox-save-copy"))
+    tap("inbox-select-copy-0")
+    unselected()
+    preview()
+    capture("save-copy-preview")
+    tap("followup-back")
+    unselected()
+    capture("save-copy-cancelled")
+    title = preview()
+    tap("followup-confirm")
+    wait(lambda: find("task-open-list") and find("task-undo"), 15)
+    assert not find("task-open-note") and not find("task-review-inbox")
+    assert find("task-receipt-title")[1] == title and find("task-undo")[1] == "撤销清单"
+    (key, created), = additions().items()
+    assert created["id"] == key and created["title"] == title and created["taskStatus"] == "created"
+    assert created["taskId"] and created["taskId"] != source["taskId"]
+    assert "taskInboxRequested" not in created and "taskChecklistTarget" not in created
+    check, = [c["component"]["CheckBox"] for c in created["components"] if "CheckBox" in c["component"]]
+    assert check["label"]["literalString"] == label and created["data"][check["value"]["path"]] is False
+    capture("save-copy-receipt")
+    tap("task-undo")
+    wait(lambda: find("清单已归档") and not find("task-undo"), 15)
+    (archived_key, archived), = additions().items()
+    assert archived_key == key and archived == dict(created, taskStatus="undone", modified=archived["modified"])
+    capture("save-copy-undone")
+    print("PASS copy-only selection, cancel, separate approval, exact receipt and isolated undo", flush=True)
+
+
+def _local_inbox(inbox):
+    # The first status check may have initialized an empty Inbox. Verify
+    # that the existing database stays byte-identical through this flow.
+    path = inbox/"inbox.sqlite3"
+    return path.read_bytes() if path.exists() else None
+
+
 def check_review_copy(tap, find, wait, capture, inbox, switch, draft, provider):
     db = inbox.parent/("tandem-checklist-"+APP_ID)
     title, items = draft()
+    save_copy = os.environ.get("TANDEM_TEST_SAVE_COPY") == "1"
+    if save_copy:
+        before = _documents(inbox)
+        original_inbox = _local_inbox(inbox)
     assert not find("inbox-read-copy")
     switch(APP_ID)
     assert draft() == (title, items) and not find("inbox-read-copy")
@@ -59,7 +148,10 @@ def check_review_copy(tap, find, wait, capture, inbox, switch, draft, provider):
     cmd = [sys.executable, "-IB", provider.with_name("reviewable_inbox.py")]
 
     def current():
-        return json.loads(subprocess.check_output([*cmd, "list", db], text=True, timeout=6))
+        args = [*cmd, "list", db]
+        if save_copy:
+            args.append("--all")
+        return json.loads(subprocess.check_output(args, text=True, timeout=6))
 
     def edit(row, updated):
         result = subprocess.run([*cmd, "edit", db, row["op_id"], "--if-version", str(row["version"])],
@@ -72,6 +164,8 @@ def check_review_copy(tap, find, wait, capture, inbox, switch, draft, provider):
     wait(lambda: find("inbox-copy-summary") and find("inbox-read-again"))
     assert not find("inbox-undo") and not find("inbox-create")
     assert current() == original
+    if save_copy:
+        assert not find("inbox-select-copy-0") and not find("inbox-save-copy")
     capture("review-equal")
     update = dict(title="出行报销 · 核对", items=["补交住宿明细", items[1]])
     edit(original, update)
@@ -84,6 +178,8 @@ def check_review_copy(tap, find, wait, capture, inbox, switch, draft, provider):
     assert find("inbox-local-item-0")[1] == items[0]
     assert not find("inbox-undo") and not find("inbox-create")
     capture("review-different")
+    if save_copy:
+        return _save_copy(tap, find, wait, capture, inbox, before, current, changed, original_inbox)
     tap("inbox-recheck")
     wait(lambda: find("inbox-read-copy"))
     assert not find("inbox-copy-title") and not find("inbox-undo")

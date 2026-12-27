@@ -726,7 +726,8 @@ Item {
     ControlPanel {id:controls;z:160;visible:desk.panel==="controls"}
     LocalAgent {id:localAgent;z:170;visible:desk.panel==="assistant"}
     TaskCenter {id:taskSheet;z:170;visible:desk.panel==="taskCenter"}
-    InboxSheet {z:170;visible:desk.panel==="inbox"}
+    InboxSheet {z:170;visible:desk.panel==="inbox" && !inboxRunner.followup.open}
+    CopyFollowupSheet {z:170;visible:desk.panel==="inbox" && inboxRunner.followup.open;control:inboxRunner.followup}
     RenameSheet {id:renameSheet;z:170;visible:desk.panel==="rename"}
     Finder {id:finder;z:170;visible:desk.panel==="search"||desk.panel==="launcher"}
     Overview {id:overview;z:170;visible:desk.panel==="overview"}

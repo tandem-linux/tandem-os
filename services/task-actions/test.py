@@ -14,6 +14,10 @@ CREATE, CHECK, UNDO = "notes.create_draft", "notes.get_status", "notes.undo"
 LIST_CREATE, LIST_CHECK, LIST_UNDO = "lists.create", "lists.get_status", "lists.undo"
 PREVIEW, ADD = "calendar.preview_reminder", "calendar.create_reminder"
 VERIFY, REMOVE = "calendar.get_status", "calendar.undo_reminder"
+FOLLOW_TASK = "88888888-1234-4aaa-8aaa-000000000001"
+FOLLOW_REV = "88888888-1234-4aaa-baaa-000000000002"
+FOLLOW_NEW = "88888888-1234-4aaa-9aaa-000000000003"
+ABSENT = (LIST_CHECK, "missing")
 
 REVIEW = ((SEARCH, "ok", 5), (SHOW, "ok"))
 NOTE = ((CREATE, "created", 2), (CHECK, "created", 2))
@@ -61,17 +65,18 @@ class Desktop:
         assert type(result["count"]) is int and 0 <= result["count"] <= 2**32 - 1
         return result["count"]
 
-    def disconnect(self, op, pending, *actions):
-        ids = self.dispatch(op, actions, "t1", "r1")
+    def disconnect(self, op, pending, *actions, task="t1", revision="r1"):
+        ids = self.dispatch(op, actions, task, revision)
         assert self.read() == {"type": "call", "seq": self.seq + 1, "action": pending, **ids}
         self.proc.stdin.close()
         assert self.read() == {"type": "result", "op": op, "status": "unknown", "count": 0, **ids}
 
-    def verify_log(self, calendar):
+    def verify_log(self, mode):
         # The manager must account for every completed callback, in the same order.
         logs = sorted(self.runtime.glob("td-*/aci/logs/*.jsonl"))
         events = [json.loads(line) for log in logs for line in log.read_text().splitlines()]
-        providers = {"Calendar": 4} if calendar else {"Index": 1, "Review": 1, "Notes": 3, "Lists": 3}
+        providers = {"tasks": {"Index": 1, "Review": 1, "Notes": 3, "Lists": 3},
+                     "calendar": {"Calendar": 4}, "followup": {"Lists": 2}}[mode]
         expected = {"org.tandem." + app: count for app, count in providers.items()}
         policy, = self.runtime.glob("td-*/aci/config.toml")
         assert sorted(json.loads(s[3:]) for s in policy.read_text().splitlines()
@@ -82,16 +87,16 @@ class Desktop:
         invocations = [e for e in events if e["event"] == "capability.invoke"]
         assert [e["app"].split(".")[-1].lower() + "." + e["action"] for e in invocations] == self.calls
         assert all(e["ok"] and e["client"] == "tasks" and e["transport"] == "uds" for e in invocations)
-        if calendar:
-            assert all(e["effect"] == ("read" if action in (PREVIEW, VERIFY) else "write")
-                       for e, action in zip(invocations, self.calls))
+        reads = (SEARCH, CHECK, LIST_CHECK, PREVIEW, VERIFY)
+        assert all(e["effect"] == ("read" if action in reads else "write")
+                   for e, action in zip(invocations, self.calls))
 
 
 @contextmanager
-def session(success=True, *, calendar=False):
+def session(success=True, *, mode="tasks"):
     with tempfile.TemporaryDirectory(prefix="td-test-") as runtime:
         env = {"XDG_RUNTIME_DIR": runtime}
-        command = [BINDIR / "tandem-tasks"] + (["--calendar"] if calendar else [])
+        command = [BINDIR / "tandem-tasks"] + ([] if mode == "tasks" else ["--" + mode])
         with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, env=env, bufsize=0) as proc:
             try:
@@ -99,7 +104,7 @@ def session(success=True, *, calendar=False):
                 assert not list(Path(runtime).rglob("manager.sock"))
                 yield desktop
                 if success:
-                    desktop.verify_log(calendar)
+                    desktop.verify_log(mode)
             finally:
                 proc.stdin.close()
                 try:
@@ -304,7 +309,7 @@ def calendar_tasks():
         d.run("search", "ok", *REVIEW)
         for op in ("preview_reminder", "create_reminder", "reminder_status", "undo_reminder"):
             d.run(op, "stale")
-    with session(calendar=True) as d:
+    with session(mode="calendar") as d:
         for op in ("search", "review", "create", "status", "undo", "create_list", "list_status",
                    "undo_list", "create_both", "undo_both", "resume_list", "create_reminder", "undo_reminder"):
             assert d.run(op, "stale") == 0
@@ -319,7 +324,7 @@ def calendar_tasks():
         d.run("undo_reminder", "stale", task="t2")
         assert d.run("undo_reminder", "undone", (REMOVE, "undone"), (VERIFY, "undone")) == 0
         d.run("undo_reminder", "stale")
-    with session(calendar=True) as d:
+    with session(mode="calendar") as d:
         for state, count in (("missing", 0), ("changed", 1), ("undone", 0)):
             assert d.run("reminder_status", state, (VERIFY, state, count)) == count
             d.run("undo_reminder", "stale")
@@ -330,7 +335,7 @@ def calendar_tasks():
 
 
 def calendar_interruptions():
-    with session(calendar=True) as d:
+    with session(mode="calendar") as d:
         for state in ("denied", "stale"):
             d.run("preview_reminder", state, (PREVIEW, state), task="preview-" + state)
             d.run("create_reminder", "stale", task="preview-" + state)
@@ -340,7 +345,7 @@ def calendar_interruptions():
             d.run("reminder_status", "created", (VERIFY, "created", 1))
             d.run("undo_reminder", state, (REMOVE, state))
             d.run("undo_reminder", "stale")
-    with session(calendar=True) as d:
+    with session(mode="calendar") as d:
         d.run("preview_reminder", "unknown", (PREVIEW, "ok"))
         d.run("create_reminder", "stale")
         d.run("reminder_status", "unknown", (VERIFY, "created"))
@@ -353,26 +358,125 @@ def calendar_interruptions():
         assert d.run("undo_reminder", "unknown", (REMOVE, "undone"), (VERIFY, "created", 1)) == 0
         d.run("undo_reminder", "stale")
     for outcome in (("missing", 0), ("undone", 0), ("created", 0), ("unknown", 0)):
-        with session(calendar=True) as d:
+        with session(mode="calendar") as d:
             d.run("preview_reminder", "ok", (PREVIEW, "ok", 1))
             assert d.run("create_reminder", "unknown", (ADD, "created", 1), (VERIFY, *outcome)) == 0
             d.run("create_reminder", "stale")
             d.run("undo_reminder", "stale")
-    with session(calendar=True) as d:
+    with session(mode="calendar") as d:
         d.run("preview_reminder", "ok", (PREVIEW, "ok", 1))
         d.run("create_reminder", "created", (ADD, "unknown"), (VERIFY, "created", 1))
         d.run("undo_reminder", "changed", (REMOVE, "changed", 1))
         d.run("undo_reminder", "stale")
-    with session(False, calendar=True) as d:
+    with session(False, mode="calendar") as d:
         d.run("preview_reminder", "ok", (PREVIEW, "ok", 1))
         d.disconnect("create_reminder", ADD)
-    with session(False, calendar=True) as d:
+    with session(False, mode="calendar") as d:
         d.run("preview_reminder", "ok", (PREVIEW, "ok", 1))
         d.disconnect("create_reminder", VERIFY, (ADD, "created", 1))
-    with session(False, calendar=True) as d:
+    with session(False, mode="calendar") as d:
         d.run("reminder_status", "created", (VERIFY, "created", 1))
         d.disconnect("undo_reminder", VERIFY, (REMOVE, "undone"))
     print("PASS reminder refusal, takeover, inconsistent confirmations and interrupted writes without replay")
+
+
+def follow(d, op, expected, *actions, task=FOLLOW_TASK, revision=FOLLOW_REV):
+    assert d.run(op, expected, *actions, task=task, revision=revision) == 0
+
+
+def followup_tasks():
+    with tempfile.TemporaryDirectory(prefix="td-test-") as runtime:
+        for modes in (("--followup", "--calendar"), ("--calendar", "--followup")):
+            rejected = subprocess.run([BINDIR / "tandem-tasks", *modes], input=b"", capture_output=True,
+                                      env={"XDG_RUNTIME_DIR": runtime}, timeout=5)
+            assert rejected.returncode != 0 and not rejected.stdout
+    with session(False, mode="followup") as d:
+        d.send(op="preview_followup", task=FOLLOW_TASK, revision=FOLLOW_REV, items=["test"])
+        assert d.proc.wait(timeout=5) != 0 and not d.proc.stdout.read()
+    for mode in ("tasks", "calendar"):
+        with session(mode=mode) as d:
+            follow(d, "preview_followup", "stale")
+            follow(d, "create_followup", "stale")
+    with session(mode="followup") as d:
+        for op in ("search", "review", "create", "status", "undo", "create_list", "list_status",
+                   "undo_list", "create_both", "undo_both", "resume_list", "cancel",
+                   "preview_reminder", "create_reminder", "reminder_status", "undo_reminder",
+                   "create_followup"):
+            follow(d, op, "stale")
+        for bad in ("a", FOLLOW_TASK.upper(), FOLLOW_TASK.replace("-", ""),
+                    FOLLOW_TASK.replace("-4aaa-", "-5aaa-"), FOLLOW_TASK.replace("-8aaa-", "-7aaa-")):
+            follow(d, "preview_followup", "stale", task=bad)
+            follow(d, "preview_followup", "stale", revision=bad)
+        follow(d, "preview_followup", "ok", ABSENT)
+        assert d.calls == [LIST_CHECK]
+        follow(d, "create_followup", "created", ABSENT, (LIST_CREATE, "created"), (LIST_CHECK, "created"))
+        follow(d, "create_followup", "stale")
+        follow(d, "preview_followup", "stale", task=FOLLOW_NEW)
+        follow(d, "undo_list", "stale")
+        assert d.calls == [LIST_CHECK, LIST_CHECK, LIST_CREATE, LIST_CHECK]
+    # A new follow-up process may not create over a durable receipt. Normal
+    # task-center status plus explicit undo remain available independently.
+    with session(mode="followup") as d:
+        follow(d, "preview_followup", "stale", (LIST_CHECK, "created"))
+        follow(d, "create_followup", "stale")
+    with session() as d:
+        follow(d, "list_status", "created", (LIST_CHECK, "created"))
+        follow(d, "undo_list", "undone", *REMOVE_LIST)
+    for op, change in (("preview_followup", {}), ("preview_followup", {"task": FOLLOW_NEW}),
+                       ("create_followup", {"revision": FOLLOW_NEW}), ("create_followup", {"task": FOLLOW_NEW}),
+                       ("undo_list", {}), ("cancel", {})):
+        with session(mode="followup") as d:
+            follow(d, "preview_followup", "ok", ABSENT)
+            follow(d, op, "stale", **change)
+            follow(d, "create_followup", "stale")
+            follow(d, "preview_followup", "stale")
+    print("PASS isolated follow-up policy, UUID binding, single-use confirmation and separate task-center undo")
+
+
+def followup_interruptions():
+    with session(mode="followup") as d:
+        follow(d, "preview_followup", "cancelled", (LIST_CHECK, "cancelled"))
+        follow(d, "preview_followup", "stale", task=FOLLOW_NEW)
+        follow(d, "create_followup", "stale")
+    for status, count, expected in (("created", 0, "stale"), ("changed", 0, "stale"), ("undone", 0, "stale"),
+                                    ("denied", 0, "denied"), ("cancelled", 0, "cancelled"),
+                                    ("ok", 0, "unknown"), ("missing", 1, "unknown")):
+        with session(mode="followup") as d:
+            follow(d, "preview_followup", "ok", ABSENT)
+            follow(d, "create_followup", expected, (LIST_CHECK, status, count))
+            follow(d, "create_followup", "stale")
+            assert LIST_CREATE not in d.calls
+    for refusal in ("denied", "cancelled", "stale", "failed"):
+        with session(mode="followup") as d:
+            follow(d, "preview_followup", "ok", ABSENT)
+            follow(d, "create_followup", refusal, ABSENT, (LIST_CREATE, refusal))
+            follow(d, "create_followup", "stale")
+    with session(mode="followup") as d:
+        follow(d, "preview_followup", "ok", ABSENT)
+        follow(d, "create_followup", "unknown", ABSENT, (LIST_CREATE, "created", 1))
+        follow(d, "create_followup", "stale")
+    for answer, observed, count, expected in (("unknown", "created", 0, "created"),
+                                              ("unknown", "missing", 0, "unknown"),
+                                              ("created", "created", 1, "unknown"),
+                                              ("created", "changed", 0, "unknown"),
+                                              ("created", "missing", 0, "unknown")):
+        with session(mode="followup") as d:
+            follow(d, "preview_followup", "ok", ABSENT)
+            follow(d, "create_followup", expected, ABSENT, (LIST_CREATE, answer), (LIST_CHECK, observed, count))
+            follow(d, "create_followup", "stale")
+            assert d.calls.count(LIST_CREATE) == 1
+    for pending, completed in ((LIST_CHECK, ()), (LIST_CREATE, (ABSENT,)),
+                               (LIST_CHECK, (ABSENT, (LIST_CREATE, "created")))):
+        with session(False, mode="followup") as d:
+            follow(d, "preview_followup", "ok", ABSENT)
+            d.disconnect("create_followup", pending, *completed, task=FOLLOW_TASK, revision=FOLLOW_REV)
+    with session(False, mode="followup") as d:
+        follow(d, "preview_followup", "ok", ABSENT)
+        ids = d.dispatch("create_followup", (), FOLLOW_TASK, FOLLOW_REV)
+        assert d.read() == {"type": "call", "seq": 2, "action": LIST_CHECK, **ids}
+        d.send(seq=1, status="missing", count=0)
+        assert d.read() == {"type": "result", "op": "create_followup", "status": "unknown", "count": 0, **ids}
+    print("PASS follow-up conflicts, cancelled approvals, uncertain writes, stale sequence and pipe closure")
 
 
 if __name__ == "__main__":
@@ -388,3 +492,5 @@ if __name__ == "__main__":
     list_interruptions()
     calendar_tasks()
     calendar_interruptions()
+    followup_tasks()
+    followup_interruptions()

@@ -342,9 +342,11 @@ int main(int argc,char **argv){
     actions.indexScopeChanged(index.online()?index.grantId():QString());
     auto taskImages=new TaskImages;
     TaskSession taskSession(index,*taskImages);
-    TaskSession calendarSession(index,*taskImages,&system,
-        !args.contains("--fresh") && !args.contains("--aci-windows") && !args.contains("--agent-workspace")
-        && (!inspect || isolated) && QGuiApplication::platformName().startsWith("wayland"));
+    const bool localTaskAccess=!args.contains("--fresh") && !args.contains("--aci-windows")
+        && !args.contains("--agent-workspace") && (!inspect || isolated)
+        && QGuiApplication::platformName().startsWith("wayland");
+    TaskSession calendarSession(TaskSession::Scope::Calendar,system,localTaskAccess);
+    TaskSession followupSession(TaskSession::Scope::Followup,system,localTaskAccess);
     InboxSession inboxSession(!args.contains("--fresh") && !args.contains("--aci-windows")
                               && (!inspect || isolated));
     RenameSession renameSession(system,!args.contains("--fresh") && !args.contains("--aci-windows")
@@ -361,6 +363,7 @@ int main(int argc,char **argv){
     auto ctx=view.rootContext();
     ctx->setContextProperty("taskSession",&taskSession);
     ctx->setContextProperty("calendarSession",&calendarSession);
+    ctx->setContextProperty("followupSession",&followupSession);
     ctx->setContextProperty("inboxSession",&inboxSession);
     ctx->setContextProperty("renameSession",&renameSession);
     ctx->setContextProperty("windowActions",&actions);

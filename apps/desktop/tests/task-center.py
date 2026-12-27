@@ -179,11 +179,12 @@ def exercise():
     assert run()["files"]["indexRemote"] == args.service
     original = photos()
     if env.get("TANDEM_WINDOW_TEST") == "isolated":
-        if env.get("TANDEM_TEST_FOLLOWUP_ONLY") == "1":
+        if env.get("TANDEM_TEST_FOLLOWUP_ONLY") == "1" or env.get("TANDEM_TEST_SAVE_COPY") == "1":
             assert env["DBUS_SESSION_BUS_ADDRESS"] == env["DBUS_SYSTEM_BUS_ADDRESS"]
             sp.run(["dbus-send","--session","--print-reply","--dest=org.freedesktop.login1",
                     "/session","org.tandem.Test.SetState","string:active"],
                    check=True,stdout=sp.DEVNULL,timeout=4,env=env)
+        if env.get("TANDEM_TEST_FOLLOWUP_ONLY") == "1":
             check_followup(run, tap, find, wait, capture, start, stop, search, home)
             assert photos() == original
             return
@@ -347,7 +348,8 @@ def check_recovery():
 
 try:
     if (env.get("TANDEM_WINDOW_TEST") == "isolated" and
-            env.get("TANDEM_TEST_HANDOFF_ONLY") == "1" and env.get("TANDEM_TEST_REVIEW_COPY") == "1"):
+            env.get("TANDEM_TEST_HANDOFF_ONLY") == "1" and
+            (env.get("TANDEM_TEST_REVIEW_COPY") == "1" or env.get("TANDEM_TEST_SAVE_COPY") == "1")):
         bundle = review_bundle(bundle, base, BASE.parents[1]/"services/aci/sdk/python")
     render()
     if args.service:

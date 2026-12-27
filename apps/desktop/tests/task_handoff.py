@@ -238,7 +238,7 @@ def check_handoff(run, tap, find, wait, capture, start, stop, inbox):
     tap("task-review-inbox")
     check_inbox_draft()
     capture("handoff-review")
-    if os.environ.get("TANDEM_TEST_REVIEW_COPY") == "1":
+    if os.environ.get("TANDEM_TEST_REVIEW_COPY") == "1" or os.environ.get("TANDEM_TEST_SAVE_COPY") == "1":
         check_review_copy(tap, find, wait, capture, inbox, switch, check_inbox_draft, provider)
         return
     tap("inbox-close")

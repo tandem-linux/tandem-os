@@ -5,6 +5,7 @@ use crate::{
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use uuid::{Uuid, Variant, Version};
 
 #[derive(Debug, Deserialize, Serialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -24,6 +25,8 @@ pub enum Op {
     CreateReminder,
     ReminderStatus,
     UndoReminder,
+    PreviewFollowup,
+    CreateFollowup,
     Cancel,
 }
 
@@ -52,6 +55,16 @@ impl Command {
     pub fn result(&self, reply: Outcome) -> Value {
         json!({"type":"result", "op":self.op, "task":self.task, "revision":self.revision,
             "status":reply.status, "count":reply.count})
+    }
+
+    fn followup_ids(&self) -> bool {
+        [&self.task, &self.revision].into_iter().all(|text| {
+            Uuid::parse_str(text).is_ok_and(|id| {
+                id.get_variant() == Variant::RFC4122
+                    && id.get_version() == Some(Version::Random)
+                    && id.to_string() == *text
+            })
+        })
     }
 }
 
@@ -89,6 +102,7 @@ enum Phase {
     Idle,
     Reviewed(u32),
     ReminderPreview,
+    FollowupPreview,
     // The next permitted operation for a possible write is observation.
     Check,
     Created(Step),
@@ -226,14 +240,66 @@ impl Task {
         Ok(Status::Unknown.into())
     }
 
+    /// One independent checklist per connection. Never import the original
+    /// list, copy, or preview authorization into the ordinary task workflow.
+    async fn followup(&mut self, bus: &mut Bridge, cmd: &Command) -> Result<Outcome> {
+        match cmd.op {
+            Op::PreviewFollowup if self.phase == Phase::Idle && cmd.followup_ids() => {
+                self.bind(cmd);
+            }
+            Op::CreateFollowup if self.phase == Phase::FollowupPreview && self.matches(cmd) => {}
+            _ => {
+                if self.phase == Phase::FollowupPreview {
+                    self.phase = Phase::Check;
+                }
+                return Ok(Status::Stale.into());
+            }
+        }
+
+        // Consume the preview before any asynchronous call. An existing
+        // object must never be mistaken for a successful new creation.
+        self.phase = Phase::Check;
+        let before = bus.call(Step::ListStatus, cmd).await?;
+        match (before.status, before.count) {
+            (Status::Missing, 0) => {}
+            (Status::Created | Status::Changed | Status::Undone, 0) => {
+                return Ok(Status::Stale.into());
+            }
+            (Status::Denied | Status::Stale | Status::Cancelled | Status::Failed, 0) => {
+                return Ok(before);
+            }
+            _ => return Ok(Status::Unknown.into()),
+        }
+        if cmd.op == Op::PreviewFollowup {
+            self.phase = Phase::FollowupPreview;
+            return Ok(Status::Ok.into());
+        }
+
+        let write = bus.call(Step::CreateList, cmd).await?;
+        match (write.status, write.count) {
+            (Status::Denied | Status::Stale | Status::Cancelled | Status::Failed, 0) => {
+                return Ok(write);
+            }
+            (Status::Created | Status::Unknown, 0) => {}
+            _ => return Ok(Status::Unknown.into()),
+        }
+        let after = bus.call(Step::ListStatus, cmd).await?;
+        if (after.status, after.count) == (Status::Created, 0) {
+            return Ok(after);
+        }
+        Ok(Status::Unknown.into())
+    }
+
     pub async fn execute(
         &mut self,
         bus: &mut Bridge,
         cmd: &Command,
         mode: Mode,
     ) -> Result<Outcome> {
-        if mode == Mode::Calendar {
-            return self.calendar(bus, cmd).await;
+        match mode {
+            Mode::Calendar => return self.calendar(bus, cmd).await,
+            Mode::Followup => return self.followup(bus, cmd).await,
+            Mode::Tasks => {}
         }
         match cmd.op {
             Op::Status => return self.check(bus, cmd, Step::Status).await,

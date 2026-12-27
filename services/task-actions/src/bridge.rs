@@ -77,8 +77,9 @@ impl Bridge {
         let (tx, callbacks) = channel::channel(1);
         for app in session.mode.apps() {
             let tx = tx.clone();
-            let provider =
-                Provider::with_cancellation(catalog::manifest(app)?, move |request, cancel| {
+            let provider = Provider::with_cancellation(
+                catalog::manifest(session.mode, app)?,
+                move |request, cancel| {
                     ensure!(!cancel.is_cancelled());
                     let (reply, rx) = mpsc::sync_channel(1);
                     tx.try_send(Dispatch { request, reply })
@@ -86,7 +87,8 @@ impl Bridge {
                     let result = rx.recv_timeout(Duration::from_secs(14))?;
                     ensure!(!cancel.is_cancelled());
                     Ok(result)
-                });
+                },
+            );
             tokio::spawn(provider.serve_uds());
         }
         let catalog = catalog::discover(&client, session.mode).await?;
