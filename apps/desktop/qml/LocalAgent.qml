@@ -31,6 +31,39 @@ Glass {
     property var origin: null
     property double epoch: -1
     property double renameEpoch: -1
+    property var listOrigin:null
+    property var listRecord:null
+    property string lastTask:""
+    function latest(){
+        var history=desk.tasks.history
+        return history.length?history[0].taskId:""
+    }
+    function currentList(){
+        var f=desk.active
+        if(!f || !desk.inboxEnabled || !desk.wishes.isTaskList(f.appId) || f.closing ||
+           !f.visible || f.minimized || f.parked || f.space!==desk.spaceIndex)return null
+        var row=desk.wishes.records[f.appId]
+        return row.taskStatus==="undone"?null:f
+    }
+    function continueTask(intent){
+        if(intent.kind==="resume-task"){
+            if(!desk.taskCenterEnabled || !lastTask || latest()!==lastTask){
+                feedback="没有可继续的上次任务，请打开任务中心查看保存记录。"
+                return
+            }
+            var id=lastTask
+            desk.openTasks("",[])
+            if(desk.panel==="taskCenter")desk.tasks.resumeReceipt(id)
+            return
+        }
+        if(!listOrigin || listOrigin!==currentList() ||
+           desk.wishes.records[listOrigin.appId]!==listRecord ||
+           desk.wishes.taskEditors.some(function(e){return e.id===sheet.listOrigin.appId && !!e.editor})){
+            feedback="请先打开要核对的任务清单，完成编辑后再打开助手。"
+            return
+        }
+        desk.openInbox(listOrigin.appId)
+    }
     readonly property bool renameBound: !!origin && desk.taskView===origin && origin.renameScope &&
                                         origin.renameEpoch===renameEpoch && !!origin.renameSelection.length
     readonly property bool bound: !!origin && desk.taskView===origin && origin.taskEpoch===epoch &&
@@ -42,12 +75,12 @@ Glass {
         field.forceActiveFocus()
         field.selectAll()
     }
-    function forSelection(output,review){
+    function forSelection(output,review,inbox){
         if(!bound || !origin.verifyTaskSelection()){
             feedback="请先在「文件」已建索引的目录里选中图片，再打开助手。本次没有搜索其他图片。"
             return
         }
-        desk.openTasks("",origin.taskSelection,output,review)
+        desk.openTasks("",origin.taskSelection,output,review,inbox)
     }
     function fileAction(intent){
         var moving=intent.kind==="move" || intent.kind==="move-undo"
@@ -72,10 +105,11 @@ Glass {
         if(visible && desk.panel==="assistant" && !busy && canSubmit && field.text.trim()){
             var intent=parseRequest()
             if(intent.kind==="reject"){feedback=intent.error;return}
+            if(intent.kind==="inbox-current" || intent.kind==="resume-task"){continueTask(intent);return}
             if(["rename","rename-undo","move","move-undo"].indexOf(intent.kind)>=0){fileAction(intent);return}
             if(intent.kind==="search" || intent.kind==="selection"){
                 if(!desk.taskCenterEnabled){feedback="任务中心暂不可用，请先结束其他连接";return}
-                if(intent.kind==="selection")forSelection(intent.output,true)
+                if(intent.kind==="selection")forSelection(intent.output,true,intent.inbox)
                 else desk.openTasks(intent.prompt,[],undefined,true)
                 return
             }
@@ -93,12 +127,16 @@ Glass {
     }
     onVisibleChanged: {
         if(visible){
+            listOrigin=currentList()
+            listRecord=listOrigin?desk.wishes.records[listOrigin.appId]:null
+            lastTask=latest()
             origin=desk.taskView
             epoch=origin?origin.taskEpoch:-1
             renameEpoch=origin?origin.renameEpoch:-1
             granted=false; feedback=""; field.clear()
             field.forceActiveFocus()
         }else{
+            listOrigin=null;listRecord=null;lastTask=""
             origin=null;epoch=-1;renameEpoch=-1
             if(busy && !granted)windowActions.stopHost()
             field.clear()
@@ -141,7 +179,8 @@ Glass {
             }
             var intent=sheet.parseRequest()
             if(["rename","rename-undo","move","move-undo"].indexOf(intent.kind)>=0)sheet.fileAction(intent)
-            else if(intent.kind==="selection")sheet.forSelection(intent.output,false)
+            else if(intent.kind==="selection")sheet.forSelection(intent.output,false,intent.inbox)
+            else if(intent.kind==="inbox-current" || intent.kind==="resume-task")sheet.continueTask(intent)
             else if(intent.kind==="reject")sheet.feedback=intent.error
             else desk.openTasks(intent.kind==="search"?intent.prompt:field.text.trim(),[])
         }
@@ -196,13 +235,18 @@ Glass {
                 }
             }
         }
-        Row {
+        Flow {
+            id:taskSuggestions
             x:22;y:windowSuggestions.visible?164:126;spacing:8;visible:sheet.imageReady
+            width:parent.width-44
             Repeater {
                 model:[["手记和清单","找出差旅报销截图，整理成手记和核对清单","both"],
                        ["查找上周图片","查找上周的图片","search"],
                        sheet.bound?["整理选图","把选中的图片整理成核对清单","selected"]:
                                    ["整理成清单","找出差旅报销截图，整理成核对清单","list"]]
+                    .concat(desk.inboxEnabled?[["本机待办",sheet.listOrigin?"把当前清单的未完成项加入本机待办":
+                        (sheet.bound?"把选中的图片":"找出差旅报销截图，")+"整理成手记和核对清单，再把未完成项加入本机待办","inbox"]]:[])
+                    .concat(sheet.lastTask?[["继续上次任务","继续上次任务","resume"]]:[])
                 TileButton {
                     objectName:"local-task-"+modelData[2]
                     height:31;radius:11;px:sheet.width<380?12:13;text:modelData[0];fg:sheet.blue
@@ -215,7 +259,7 @@ Glass {
         Flow {
             id:renameSuggestions
             width:parent.width-44
-            x:22;y:126+(sheet.modelReady?38:0)+(sheet.imageReady?38:0)
+            x:22;y:taskSuggestions.y+(taskSuggestions.visible?taskSuggestions.height+7:0)
             spacing:8;visible:desk.renameAvailable
             Repeater {
                 model:[["local-rename","所选文件加前缀","给选中的文件加上前缀「差旅-」"],
@@ -239,7 +283,10 @@ Glass {
             objectName:"local-assistant-hint"
             x:24;y:renameSuggestions.y+(renameSuggestions.visible?renameSuggestions.height+13:6);px:13;height:Math.max(24,implicitHeight);color:desk.muted;width:parent.width-48
             elide:Text.ElideNone;wrapMode:Text.Wrap
-            text:sheet.feedback || (desk.moveAvailable && /移[动到至]/.test(field.text)?
+            text:sheet.feedback || (/本机待办/.test(field.text)?
+                "本机待办会单独核对清单标题和未完成项，确认后才会创建。":
+                field.text==="继续上次任务"?"打开最近一次保存的任务回执。不会重新读取图片或自动执行。":
+                desk.moveAvailable && /移[动到至]/.test(field.text)?
                 "可选文稿、图片、下载、桌面或另一栏。先核对文件和两个文件夹，确认后才会移动。":
                 desk.renameAvailable && (/前缀|改名/.test(field.text) || (!sheet.imageReady && !sheet.modelReady)) ?
                 "改名只在本机处理。先核对每个文件名，确认后才会修改。":

@@ -158,7 +158,7 @@ Item {
     // the validity binding has unwound, never during its own evaluation.
     onPanelChanged:if(panel!=="taskCenter" && taskOrigin)
         Qt.callLater(function(){if(panel!=="taskCenter")taskOrigin=null})
-    function openTasks(text,selection,selectedOutput,review){
+    function openTasks(text,selection,selectedOutput,review,selectedInbox){
         if(!taskCenterEnabled)return
         var source=taskView, refs=selection || []
         if(refs.length && (!source || refs!==source.taskSelection || !source.verifyTaskSelection())){
@@ -170,7 +170,7 @@ Item {
         if(panel!=="taskCenter")return
         taskOrigin=refs.length?{view:source,epoch:source.taskEpoch}:null
         if(panel!=="taskCenter")return
-        taskRunner.prepare(prompt,refs,selectedOutput)
+        taskRunner.prepare(prompt,refs,selectedOutput,selectedInbox)
         // Only transfer an intent. Authorization always needs a second,
         // deliberate action in the foreground task center.
         if(review===true && panel==="taskCenter" && taskRunner.prompt)

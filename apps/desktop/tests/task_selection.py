@@ -68,6 +68,28 @@ def check_selection(run, tap, find, wait, home):
     assert "01.png" in find("task-body")[1] and "02.png" not in find("task-body")[1]
     tap("task-close")
     print("PASS assistant uses only the original selection, no broad search", flush=True)
+    assistant()
+    if find("local-task-inbox"):
+        tap("local-task-inbox")
+        assert find("local-assistant-input")[1] == "把选中的图片整理成手记和核对清单，再把未完成项加入本机待办"
+        tap("local-assistant-submit")
+        wait(lambda: find("允许本次读取"))
+        assert not find("允许本次查找")
+        tap("task-authorize")
+        wait(lambda: find("task-item-0"), 15)
+        assert not find("task-item-1")
+        tap("task-preview")
+        assert "01.png" in find("task-body")[1] and "02.png" not in find("task-body")[1]
+        tap("task-output-note")
+        tap("task-save")
+        wait(lambda: find("task-open-note"))
+        assert not find("task-review-inbox") and not find("task-open-list")
+        tap("task-undo")
+        wait(lambda: find("已移入废纸篓"))
+        tap("task-finish")
+        print("PASS selection handoff stays scoped; note-only switch removes the Inbox step", flush=True)
+    else:
+        tap("local-assistant-close")
     tap("fm-search")
     run("text", text="差旅报销")
     wait(lambda: run()["files"]["shown"] == 3 and not run()["files"]["reading"])

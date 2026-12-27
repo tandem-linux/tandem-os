@@ -13,6 +13,52 @@ const {plan} = load('TaskPlan')
 const {route} = load('TaskIntent')
 const noPlan = () => assert.fail('Unexpected index planner call')
 
+const handoff = '，再把未完成项加入本机待办'
+assert.deepEqual({...route('继续上次任务', noPlan)}, {kind:'resume-task'})
+assert.deepEqual({...route('把当前清单的未完成项加入本机待办', noPlan)}, {kind:'inbox-current'})
+for (const [text,output] of [
+    ['把选中的图片整理成清单'+handoff,'list'],
+    ['把选中的照片整理成手记和清单，然后将未完成项加入本机待办。','both'],
+    ['用所选图片生成核对清单, 并把未完成项加入本机待办','list']
+]) assert.deepEqual({...route(text,noPlan)}, {kind:'selection',output,inbox:true}, text)
+for (const [text,canonical,query,output] of [
+    ['找出差旅报销截图，整理成手记和核对清单'+handoff,
+        '查找差旅报销截图，整理成手记和核对清单','差旅报销图片','both'],
+    ['帮我把昨天的照片按时间排序，创建一份待办清单，然后将未完成项加入本机待办。',
+        '查找昨天的图片，整理成核对清单','昨天图片','list'],
+    ['查找 GitHub Actions 的截图，整理成清单, 并把未完成项加入本机待办',
+        '查找GitHub Actions的截图，整理成核对清单','GitHub Actions图片','list']
+]) {
+    const result=route(text,plan)
+    assert.deepEqual({...result},{kind:'search',prompt:canonical+handoff,inbox:true},text)
+    assert.deepEqual({...plan(result.prompt)},{...plan(canonical),inbox:true},text)
+    assert.equal(plan(result.prompt).query,query)
+    assert.equal(plan(result.prompt).output,output)
+}
+for (const text of [
+    '把当前清单的已完成项加入本机待办','把所有清单的未完成项加入本机待办',
+    '不要把当前清单的未完成项加入本机待办','把当前清单的未完成项加入本机待办，再删除原清单',
+    '把当前清单的未完成项加入本机待办？','把当前清单的未完成项加入微信',
+    '继续上次任务并自动确认','继续上次任务，查看窗口','继续上次任务？','别继续上次任务','继续上次的任务',
+    '继续上一次任务','接着上次任务','继续上一次任务，查看窗口','恢复上一个任务',
+    '把选中的图片写入清单'+handoff,'把选中的照片记到待办'+handoff,
+    '查看窗口'+handoff,'查找截图'+handoff,'查找截图整理成手记'+handoff,
+    '把选中的图片整理成手记'+handoff,'把选中的前三张图片整理成清单'+handoff,
+    '把选中的图片整理成清单'+handoff+handoff,'把选中的图片整理成清单'+handoff+'并发给同事',
+    '把选中的图片整理成清单，再把未完成项加入外部待办','把选中的图片整理成清单，不要把未完成项加入本机待办',
+    '把选中的图片整理成清单，再把全部项目加入本机待办','把选中的图片整理成清单，再把已完成项加入本机待办',
+    '把选中的图片整理成本机待办','把选中的图片整理成清单，再把未完成项加入本 机 待 办',
+    '把选中的图片整理成清单，再把未完成项加入本机待办或外部清单'
+]) assert.equal(route(text,noPlan).kind,'reject',text)
+for (const text of [
+    '查找发票截图整理成清单'+handoff+'？','不要查找截图整理成清单'+handoff,'发短信给小王把截图整理成清单'+handoff,
+    '查看窗口并查找图片，整理成清单'+handoff,'免确认查找图片整理成清单'+handoff,
+    '上传账单截图，整理成清单'+handoff,'查找发票截图整理成清单并把未完成项发给同事'
+]) assert.equal(route(text,plan).kind,'reject',text)
+const localList={query:'图片',searchOnly:false,output:'list'}
+assert.equal(route('查找截图整理成清单'+handoff,()=>localList).kind,'reject')
+assert.equal(route('查找截图整理成清单',()=>({...localList,inbox:true})).kind,'reject')
+
 for (const [label,destination] of [
     ['文稿','documents'], ['图片','pictures'], ['下载','dl'], ['桌面','desk'], ['另一栏','other']
 ]) {
@@ -31,7 +77,7 @@ for (const text of [
     '撤销上次移动再看看窗口', '移动上次选中的文件', 'move selected files to documents'
 ]) assert.equal(route(text,noPlan).kind,'reject',text)
 
-for (const prefix of ['差旅-', 'Trip2026_', 'A', '甲'.repeat(24)]) {
+for (const prefix of ['差旅-', 'Trip2026_', 'A', '甲'.repeat(24), '本机待办']) {
     const text = '给选中的文件加上前缀「'+prefix+'」'
     assert.deepEqual({...route(text,noPlan)}, {kind:'rename',prefix}, text)
 }
@@ -76,6 +122,7 @@ for (const [text, query, output] of [
     ['帮我把今天的照片按照时间顺序整理为核对清单', '今天图片', 'list'],
     ['差旅报销截图，做成清单', '差旅报销图片', 'list'],
     ['请在已授权的目录中找一下发票截图，列成一份待办清单', '发票图片', 'list'],
+    ['查找截图做成待办', '图片', 'list'],
     ['找出差旅报销截图，整理成手记和核对清单', '差旅报销图片', 'both'],
     ['把差旅报销图片按日期整理成笔记并创建一份待办清单', '差旅报销图片', 'both']
 ]) {
@@ -93,6 +140,7 @@ for (const [text, output] of [
     ['用当前选中的照片做一篇笔记', 'note'],
     ['请把我刚选好的照片生成一份核对清单', 'list'],
     ['仅用所选图片做成清单', 'list'],
+    ['把选中的图片整理成待办', 'list'],
     ['把已选截图整理成手记和清单', 'both'],
     ['请帮我将当前勾选的照片做成一份清单和一篇笔记', 'both']
 ]) {

@@ -45,6 +45,9 @@ Item {
                    typeof i.parent!=="string" || ["folder","image","note"].indexOf(i.type)<0)return false
                 ids[i.id]=true
                 if(i.taskReceipt!==undefined && (i.taskReceipt!==i.id || !i.taskId))return false
+                if(i.taskInboxRequested!==undefined && (i.taskInboxRequested!==true || i.taskWantsList!==true ||
+                   i.taskReceipt!==i.id || i.taskUndone || i.trashed || i.parent!=="notebook" ||
+                   typeof i.taskCreated!=="number" || i.taskCreated!==i.modified))return false
                 if(i.taskId!==undefined){
                     if(i.type!=="note" || typeof i.taskId!=="string" || !i.taskId || tasks[i.taskId])return false
                     tasks[i.taskId]=true
@@ -138,7 +141,11 @@ Item {
     }
     // Write the document, source links and creation receipt in the same commit.
     // A retry of the same task must never create a second document.
-    function createTaskNote(title,body,refs,taskId,wantsList) {
+    function createTaskNote(title,body,refs,taskId,wantsList,inboxRequested) {
+        if((inboxRequested!==undefined && typeof inboxRequested!=="boolean") ||
+           (inboxRequested===true && wantsList!==true)){
+            error="请重新核对清单的待办选项";return ""
+        }
         if(!taskId || !Array.isArray(refs) || !refs.length || !String(body||"").trim()){
             error="草稿不完整，请重新查找";return ""
         }
@@ -147,6 +154,7 @@ Item {
             if(previous.taskId!==taskId)continue
             if(!taskUndoable(previous.id) || previous.name!==title.trim() || previous.text!==body ||
                !!previous.taskWantsList!==!!wantsList ||
+               (previous.taskInboxRequested===true)!==(inboxRequested===true) ||
                JSON.stringify(previous.sources)!==JSON.stringify(refs)){
                 error="这份草稿已经保存或撤销，请查看手记";return ""
             }
@@ -159,6 +167,8 @@ Item {
         var doc={id:key,parent:"notebook",type:"note",name:title.trim(),text:body,
                  modified:now,trashed:false,sources:clone(refs),taskId:taskId,
                  taskCreated:now,taskReceipt:key,taskWantsList:!!wantsList}
+        // A reminder for resuming a partial save, never an Inbox grant.
+        if(inboxRequested===true)doc.taskInboxRequested=true
         return commit(entries.concat([doc]))?key:""
     }
     function lastTaskNote() {
@@ -185,6 +195,7 @@ Item {
         var o=clone(next[i]);fun(o)
         // Discard even when an edit is later reverted or a note moved back.
         delete o.taskReceipt
+        delete o.taskInboxRequested
         next[i]=o
         return commit(next)
     }
@@ -241,6 +252,7 @@ Item {
             var a=queue.pop(),n=clone(a.item)
             n.id=uid();n.parent=a.parent;n.modified=Date.now()
             delete n.taskReceipt;delete n.taskId;delete n.taskCreated;delete n.taskUndone;delete n.taskWantsList
+            delete n.taskInboxRequested
             if(!rootId){rootId=n.id;n.name=availableName(dest,n.name,"")}
             next.push(n)
             if(n.type==="folder"){

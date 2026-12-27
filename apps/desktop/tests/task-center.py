@@ -16,6 +16,7 @@ from task_outputs import check_outputs
 from task_selection import check_selection
 from task_rename import check_rename
 from task_move import check_move
+from task_handoff import check_handoff
 
 BASE = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
@@ -173,6 +174,10 @@ def exercise():
     assert run()["files"]["indexRemote"] == args.service
     original = photos()
     if env.get("TANDEM_WINDOW_TEST") == "isolated":
+        if os.environ.get("TANDEM_TEST_HANDOFF_ONLY") == "1":
+            check_handoff(run, tap, find, wait, capture, start, stop, base/"data"/"tandem-inbox")
+            assert photos() == original
+            return
         check_rename(run, tap, find, wait, home, capture, sleep_fixture)
         check_move(run, tap, find, wait, home, capture)
         if os.environ.get("TANDEM_TEST_RENAME_ONLY") == "1":
@@ -297,7 +302,8 @@ def check_recovery():
     path = base / "config" / "tandem" / "desktop.ini"
     key = b"tandem.native.wishes.v1="
     previous, = [line for line in path.read_bytes().splitlines(True) if line.startswith(key)]
-    search("找出差旅报销截图，整理成手记和核对清单")
+    handoff = env.get("TANDEM_WINDOW_TEST") == "isolated"
+    search("找出差旅报销截图，整理成手记和核对清单" + ("，再把未完成项加入本机待办" if handoff else ""))
     tap("task-preview")
     tap("task-save")
     wait(lambda: find("task-open-list") and find("task-open-note"), 15)
@@ -316,6 +322,8 @@ def check_recovery():
     tap("task-save")
     wait(lambda: find("撤销手记和清单"), 15)
     assert find("task-open-list") and find("task-open-note")
+    if handoff:
+        assert find("task-review-inbox") and not find("inbox-create")
     tap("task-undo")
     wait(lambda: find("已撤销手记和清单"), 15)
     tap("task-finish")

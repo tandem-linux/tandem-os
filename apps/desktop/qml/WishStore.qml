@@ -85,6 +85,9 @@ Item {
                     var d=data[id]
                     if(!(controlled(id)||/^generated:[\w-]+$/.test(id)) || !d || !Array.isArray(d.components) || !d.data ||
                        d.components.some(function(p){return !p || !p.component}))throw Error("invalid surface")
+                    if(d.taskInboxRequested!==undefined && (d.taskInboxRequested!==true || !d.taskId ||
+                       d.taskStatus!=="created" || typeof d.taskCreated!=="number" ||
+                       d.taskCreated!==d.modified))throw Error("invalid task reminder")
                     if(d.taskId!==undefined){
                         if(controlled(id) || d.id!==id || typeof d.taskId!=="string" || !d.taskId || tasks[d.taskId] ||
                            ["created","changed","undone"].indexOf(d.taskStatus)<0)throw Error("invalid task")
@@ -192,6 +195,7 @@ Item {
     function changedList(doc){
         var next=JSON.parse(JSON.stringify(doc))
         // Taking over is permanent, even if every check and title is reverted.
+        delete next.taskInboxRequested
         next.taskStatus="changed";next.modified=Date.now()
         return next
     }
@@ -207,9 +211,12 @@ Item {
             return true
         } finally {writingTask=false}
     }
-    function createTaskList(taskId,title,labels){
+    function createTaskList(taskId,title,labels,inboxRequested){
         taskListError=""
         if(!savedPayload){taskListError="清单资料无法读取，已停止写入";return ""}
+        if(inboxRequested!==undefined && typeof inboxRequested!=="boolean"){
+            taskListError="请重新核对清单的待办选项";return ""
+        }
         title=listText(title,72)
         if(!listText(taskId,128) || !title || !Array.isArray(labels) || !labels.length || labels.length>150){
             taskListError="请提供标题和 1 至 150 项清单内容";return ""
@@ -224,6 +231,7 @@ Item {
         if(previous){
             var old=records[previous.id]
             if(previous.status==="created" && previous.title===title && items.length===progress(previous.id).total &&
+               (old.taskInboxRequested===true)===(inboxRequested===true) &&
                items.every(function(label,n){return old.components[n+1].component.CheckBox.label.literalString===label}))
                 return previous.id
             taskListError="这次任务已有清单记录，请到许愿画室查看";return ""
@@ -243,6 +251,7 @@ Item {
         var now=Date.now()
         var doc={id:id,title:title,taskId:taskId,taskStatus:"created",taskCreated:now,modified:now,
                  components:parts,data:data,root:"root"}
+        if(inboxRequested===true)doc.taskInboxRequested=true
         return commitList(doc)?id:""
     }
     function trackTaskEdit(editor,id,active){
@@ -261,6 +270,7 @@ Item {
             taskListError="清单正在编辑，请先完成或取消编辑";return false
         }
         var next=Object.assign({},records[id],{taskStatus:"undone",modified:Date.now()})
+        delete next.taskInboxRequested
         if(!commitList(next))return false
         var frame=desk.lookup(id)
         if(frame)desk.close(frame)
@@ -290,6 +300,7 @@ Item {
                 var doc=store.records[id]
                 if(!doc || doc.taskStatus!=="created")return
                 if(!store.commitList(store.changedList(doc))){
+                    delete doc.taskInboxRequested
                     doc.taskStatus="changed"
                     store.publish()
                     desk.toast(store.taskListError)

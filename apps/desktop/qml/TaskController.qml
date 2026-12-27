@@ -14,8 +14,12 @@ Item {
     property string prompt: ""
     property var selection: []
     property string selectedOutput: "note"
+    property bool selectedInbox:false
+    property bool inboxPlanned:false
+    readonly property bool inboxStep: inboxPlanned && !searchOnly && output!=="note"
     readonly property string selectionPrompt: "把选中的图片按日期整理成"+
-        (selectedOutput==="both"?"手记和核对清单":selectedOutput==="list"?"核对清单":"手记")
+        (selectedOutput==="both"?"手记和核对清单":selectedOutput==="list"?"核对清单":"手记")+
+        (selectedInbox?"，再把未完成项加入本机待办":"")
     property string query: ""
     property string rootName: ""
     property string error: ""
@@ -53,18 +57,19 @@ Item {
         }
         permit="";grant="";indexRevision="";directoryKey="";rootName=""
         searchTag="";references=[];items=[];reviewed=false;skipped=0
-        task="";revision="";body="";query="";labels=[];noteBody="";resuming=false
+        task="";revision="";body="";query="";labels=[];noteBody="";resuming=false;inboxPlanned=false
     }
     function cancel(){
         phase="idle";reset()
         noteId="";receiptId="";output="note";error="";prompt="";title=""
-        if(desk.panel!=="taskCenter")selection=[]
+        if(desk.panel!=="taskCenter"){selection=[];selectedInbox=false}
     }
-    function prepare(text,sources,wanted){
+    function prepare(text,sources,wanted,wantsInbox){
         if(!foreground)return
         cancel()
         selection=Array.isArray(sources)?JSON.parse(JSON.stringify(sources)):[]
         selectedOutput=selection.length && (wanted==="list" || wanted==="both")?wanted:"note"
+        selectedInbox=selectedOutput!=="note" && wantsInbox===true
         prompt=selection.length?selectionPrompt:String(text || "")
     }
     function fail(message){
@@ -86,14 +91,17 @@ Item {
         if(!foreground || busy)return
         cancel()
         prompt=text
-        var plan=selection.length ? {query:"仅所选 "+selection.length+" 张图片",output:selectedOutput,
+        var plan=selection.length ? {query:"仅所选 "+selection.length+" 张图片",output:selectedOutput,inbox:selectedInbox,
                                       title:selectedOutput==="list"?"所选图片 · 核对清单":"所选图片 · 整理手记",searchOnly:false}
                                   : Plan.plan(text)
         if(plan.error)return fail(plan.error)
         if(!available)return fail("任务服务尚未安装")
+        if(plan.inbox===true && !desk.inboxEnabled)
+            return fail("本机待办暂不可用。可以去掉待办这一步，只整理图片。")
         if(!fileIndex.online || !fileIndex.root || !fileIndex.grantId)
             return fail("请先在文件中设置搜索索引")
         query=plan.query;searchOnly=plan.searchOnly;output=plan.output || "note"
+        inboxPlanned=plan.inbox===true
         title=desk.library.availableName("notebook",plan.title.slice(0,64),"")
         rootName=fileIndex.root
         grant=fileIndex.grantId
@@ -158,6 +166,41 @@ Item {
         if(phase==="saved")phase="idle"
         receiptId=id
     }
+    function resumeReceipt(id){
+        // Resume at the receipt. A persisted intent never restores an index
+        // grant or starts the Inbox provider, even on a partially saved pair.
+        if(!foreground || busy || !id)return
+        var entry=history.find(function(row){return row.taskId===id})
+        if(!entry)return fail("上次任务已变化，请从历史记录重新选择")
+        cancel()
+        selection=[];selectedInbox=false
+        receiptId=id;output=entry.output;phase="saved"
+    }
+    function reviewInbox(){
+        var item=recent
+        if(!foreground || phase!=="saved" || !item || !item.listId ||
+           item.inboxRequested!==true || !desk.inboxEnabled)return
+        var store=desk.wishes, list=store.taskList(item.taskId)
+        if(!list || list.id!==item.listId || list.status!=="created" ||
+           store.taskEditors.some(function(e){return e.id===item.listId && !!e.editor}))
+            return fail("原清单已变化或正在编辑，请先打开清单核对")
+        // Showing the exact A2UI document closes this sheet and revokes the
+        // search grant. A new foreground session checks live Inbox state.
+        var id=list.id, previousSpace=desk.spaceIndex, record=store.records[id]
+        var existing=desk.lookup(id)
+        if(existing && (existing.closing || existing.space!==previousSpace)){
+            desk.toast("请在清单所在的桌面打开本机待办，重新核对未完成项")
+            return
+        }
+        var window=desk.showApp(id)
+        if(!window || window!==desk.active || window.closing || !window.visible || window.minimized ||
+           previousSpace!==desk.spaceIndex || store.records[id]!==record || !desk.inboxEnabled ||
+           desk.panel || !control.Window.window || !control.Window.window.active){
+            desk.toast("请在当前清单中打开本机待办，重新核对未完成项")
+            return
+        }
+        desk.openInbox(id)
+    }
     function openList(){
         var item=recent
         if(!foreground || !item || !item.listId || busy)return
@@ -173,6 +216,7 @@ Item {
         // Only the saved names and dates are needed. Never revive a file grant.
         reset()
         resuming=true;task=entry.taskId;noteId=entry.id;receiptId=task
+        inboxPlanned=entry.inboxRequested===true
         revision=taskSession.newId();output="list";title=note.name.slice(0,72)
         searchOnly=false;reviewed=true;error="";labels=Plan.labels(note.sources)
         formatPreview();expiry.restart();phase="draft"
@@ -259,7 +303,7 @@ Item {
             permit=""
             if(!validProposal() || (output==="both" && status()!=="created") || listStatus()!=="missing")
                 return taskSession.answer("stale",0)
-            var listId=desk.wishes.createTaskList(task,title,labels)
+            var listId=desk.wishes.createTaskList(task,title,labels,inboxStep)
             if(!listId)error=desk.wishes.taskListError
             return taskSession.answer(listId?"created":"failed",0)
         }
@@ -294,7 +338,7 @@ Item {
            phase==="saving" && output!=="list" && permit===name){
             permit=""
             if(!validProposal())return taskSession.answer("stale",0)
-            noteId=desk.library.createTaskNote(title,noteBody,references,task,output==="both")
+            noteId=desk.library.createTaskNote(title,noteBody,references,task,output==="both",inboxStep)
             if(noteId && output==="both")permit="lists.create"
             if(!noteId)error=desk.library.error
             return taskSession.answer(noteId?"created":"failed",0)

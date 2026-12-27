@@ -3,6 +3,7 @@
 import QtQuick 2.15
 import QtTest 1.2
 import "../qml"
+import "../qml/TaskReceipts.js" as Receipts
 
 Item {
     id: desk
@@ -14,7 +15,7 @@ Item {
     function toast(message){}
     property QtObject widgets: QtObject {
         property var shown: []
-        function isPinned(id){return false}
+        function isPinned(id){return shown.indexOf(id)>=0}
     }
     property QtObject bridge: QtObject {
         property var blobs: ({})
@@ -63,6 +64,7 @@ Item {
             bridge.blobs=({})
             bridge.attempts=0
             bridge.writable=true
+            widgets.shown=[]
             loadStores()
         }
         function cleanup(){closeStores()}
@@ -71,6 +73,18 @@ Item {
         }
         function list(id){
             return wishes.createTaskList(id,"核对 "+id,["票据","车次"])
+        }
+        function requestNote(id,requested){
+            return library.createTaskNote("出差 "+id,"待整理的票据",refs,id,true,requested)
+        }
+        function requestList(id,requested){
+            return wishes.createTaskList(id,"核对 "+id,["票据","车次"],requested)
+        }
+        function receipt(id){
+            return Receipts.collect(library,wishes,widgets).find(function(row){return row.taskId===id})
+        }
+        function absent(doc,key){
+            verify(!Object.prototype.hasOwnProperty.call(doc,key),"Unexpected field "+key)
         }
         function createPair(id){
             var noteId=note(id),listId=list(id)
@@ -117,6 +131,157 @@ Item {
             compare(library.get(ids.note).text,"手动修改")
             compare(wishes.progress(ids.list).done,1)
         }
+        function test_legacy_and_declined_reminders_are_absent(){
+            var ids=createPair(task)
+            var second=requestList("declined",false)
+            verify(!!second)
+            reload()
+            var writes=bridge.attempts
+            compare(note(task),ids.note)
+            compare(list(task),ids.list)
+            compare(requestNote(task,false),ids.note)
+            compare(requestList(task,false),ids.list)
+            compare(list("declined"),second)
+            compare(requestNote(task,true),"")
+            compare(requestList(task,true),"")
+            absent(library.get(ids.note),"taskInboxRequested")
+            absent(wishes.records[ids.list],"taskInboxRequested")
+            absent(wishes.records[second],"taskInboxRequested")
+            absent(receipt(task),"inboxRequested")
+            absent(receipt("declined"),"inboxRequested")
+            compare(bridge.attempts,writes)
+        }
+        function test_opted_in_standalone_list_is_only_a_reminder(){
+            var id=requestList(task,true)
+            verify(!!id)
+            var stored=JSON.parse(bridge.blobs[listsKey])[id],writes=bridge.attempts
+            verify(stored.taskInboxRequested===true)
+            absent(stored.data,"taskInboxRequested")
+            verify(JSON.stringify(stored.components).indexOf("taskInboxRequested")<0)
+            reload()
+            var entry=receipt(task)
+            compare(entry.output,"list")
+            compare(entry.listId,id)
+            verify(entry.inboxRequested===true)
+            compare(Object.keys(entry).sort().join(","),
+                    "created,id,inboxRequested,listId,modified,name,output,pendingList,taskId")
+            compare(requestList(task,true),id)
+            compare(requestList(task,false),"")
+            compare(list(task),"")
+            compare(bridge.attempts,writes)
+            // A failed edit must not publish an in-memory change of intent.
+            bridge.writable=false
+            wishes.setValue(id,"/task_0",true)
+            verify(receipt(task).inboxRequested===true)
+            bridge.writable=true
+            widgets.shown=[id]
+            absent(receipt(task),"inboxRequested")
+            widgets.shown=[]
+            reload()
+            absent(receipt(task),"inboxRequested")
+            absent(wishes.records[id],"taskInboxRequested")
+        }
+        function test_continuation_prefers_last_completed_pair_after_restart(){
+            verify(!!requestNote("old",true))
+            wait(5)
+            verify(!!list("between"))
+            compare(Receipts.collect(library,wishes,widgets)[0].taskId,"between")
+            wait(5)
+            verify(!!requestList("old",true))
+            reload()
+            var latest=Receipts.collect(library,wishes,widgets)[0]
+            compare(latest.taskId,"old")
+            compare(latest.output,"both")
+            compare(latest.inboxRequested,true)
+        }
+        function test_opted_in_partial_save_resumes_after_restart(){
+            var key=requestNote(task,true)
+            verify(!!key)
+            bridge.writable=false
+            compare(requestList(task,true),"")
+            verify(!wishes.taskList(task))
+            bridge.writable=true
+            reload()
+            var writes=bridge.attempts,entry=receipt(task)
+            compare(entry.output,"note")
+            verify(entry.pendingList && !entry.modified && entry.inboxRequested===true)
+            verify(library.get(key).taskInboxRequested===true)
+            compare(requestNote(task,true),key)
+            compare(requestNote(task,false),"")
+            compare(note(task),"")
+            compare(bridge.attempts,writes)
+            var id=requestList(task,entry.inboxRequested===true)
+            verify(!!id)
+            reload()
+            entry=receipt(task)
+            compare(entry.output,"both")
+            compare(entry.id,key)
+            compare(entry.listId,id)
+            verify(!entry.pendingList && entry.inboxRequested===true)
+            // The checklist now owns the choice independently of the note.
+            verify(library.saveNote(key,"接管手记"))
+            reload()
+            absent(library.get(key),"taskInboxRequested")
+            verify(receipt(task).inboxRequested===true)
+            wishes.setValue(id,"/task_0",true)
+            wishes.setValue(id,"/task_0",false)
+            reload()
+            verify(receipt(task).modified)
+            absent(receipt(task),"inboxRequested")
+            absent(wishes.records[id],"taskInboxRequested")
+        }
+        function test_list_choice_and_undo_supersede_partial_note_data(){
+            return [{tag:"accept",requested:true},{tag:"decline",requested:false}]
+        }
+        function test_list_choice_and_undo_supersede_partial_note(row){
+            var key=requestNote(task,true)
+            verify(!!key)
+            reload()
+            verify(receipt(task).pendingList && receipt(task).inboxRequested===true)
+            var id=requestList(task,row.requested)
+            verify(!!id)
+            reload()
+            compare(receipt(task).inboxRequested===true,row.requested)
+            verify(wishes.undoTaskList(task))
+            reload()
+            verify(!receipt(task).pendingList)
+            absent(receipt(task),"inboxRequested")
+            absent(wishes.records[id],"taskInboxRequested")
+            verify(wishes.restoreTaskList(id))
+            reload()
+            absent(receipt(task),"inboxRequested")
+        }
+        function test_partial_note_takeover_or_copy_cannot_reuse_request(){
+            var key=requestNote(task,true)
+            verify(!!key)
+            verify(library.copy(key,"copy"))
+            var copy=library.paste("home")
+            verify(!!copy)
+            absent(library.get(copy),"taskInboxRequested")
+            absent(library.get(copy),"taskId")
+            verify(receipt(task).inboxRequested===true)
+            verify(library.saveNote(key,"接管"))
+            verify(library.saveNote(key,"待整理的票据"))
+            reload()
+            verify(receipt(task).modified)
+            absent(receipt(task),"inboxRequested")
+            absent(library.get(key),"taskInboxRequested")
+            var other=requestNote("undone",true)
+            verify(!!other && library.undoTaskNote(other))
+            reload()
+            verify(!receipt("undone"))
+            absent(library.get(other),"taskInboxRequested")
+        }
+        function test_invalid_reminder_parameters_do_not_write(){
+            var writes=bridge.attempts
+            compare(library.createTaskNote("手记","内容",refs,task,false,true),"")
+            for(var bad of ["true",1,null,{}]){
+                compare(requestNote(task,bad),"")
+                compare(requestList(task,bad),"")
+            }
+            compare(bridge.attempts,writes)
+            verify(!receipt(task))
+        }
         function test_write_failure_does_not_publish(){
             var before=JSON.stringify(bridge.blobs)
             bridge.writable=false
@@ -130,7 +295,8 @@ Item {
         }
         function test_invalid_storage_data(){
             return [{tag:"empty string"},{tag:"truncated JSON"},{tag:"wrong container"},
-                    {tag:"one damaged entry"},{tag:"duplicate task IDs"},{tag:"mismatched object IDs"}]
+                    {tag:"one damaged entry"},{tag:"duplicate task IDs"},{tag:"mismatched object IDs"},
+                    {tag:"malformed reminder"},{tag:"inconsistent reminder"}]
         }
         function test_invalid_storage(row){
             var ids=createPair(task)
@@ -146,6 +312,14 @@ Item {
             }else if(row.tag==="mismatched object IDs"){
                 saved.taskReceipt="other-note"
                 lists[ids.list].id="generated:other"
+            }else if(row.tag==="malformed reminder"){
+                saved.taskInboxRequested="true"
+                lists[ids.list].taskInboxRequested=1
+            }else if(row.tag==="inconsistent reminder"){
+                saved.taskInboxRequested=true
+                saved.taskWantsList=false
+                lists[ids.list].taskInboxRequested=true
+                lists[ids.list].taskStatus="changed"
             }
             var rawNotes=JSON.stringify(notes),rawLists=JSON.stringify(lists)
             if(row.tag==="empty string")rawNotes=rawLists=""
@@ -155,6 +329,7 @@ Item {
             bridge.blobs[listsKey]=rawLists
             var writes=bridge.attempts
             loadStores()
+            verify(!receipt(task))
             compare(bridge.blobs[notesKey],rawNotes)
             compare(bridge.blobs[listsKey],rawLists)
             // Use a different task to distinguish a read-only store from a duplicate check.

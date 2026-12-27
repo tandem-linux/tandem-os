@@ -22,6 +22,7 @@ Glass {
     readonly property bool hasList: !!recent && !!recent.listId
     readonly property bool paired: hasNote && hasList
     readonly property bool partial: !!recent && !!recent.pendingList && !recent.modified
+    readonly property bool handoff: hasList && recent.inboxRequested===true && phase==="saved"
     readonly property bool shortError: phase==="error" && desk.height<370
     readonly property bool showReceipt: !historyOpen && !!recent && (phase==="saved" ||
         inputStage && !boundCount && (!shortError || partial))
@@ -74,13 +75,14 @@ Glass {
         }else if(phase==="grant")approve.forceActiveFocus()
         else if(picking){results.currentIndex=0;results.forceActiveFocus()}
         else if(drafting){if(task.resuming || !title.text)title.text=task.title;title.forceActiveFocus()}
-        else if(phase==="saved" && showReceipt)(partial?resumeList:hasNote?openNote:openList).forceActiveFocus()
+        else if(phase==="saved" && showReceipt)(partial?resumeList:reviewInbox.visible&&reviewInbox.enabled?reviewInbox:hasNote?openNote:openList).forceActiveFocus()
         else closeButton.forceActiveFocus()
     }
     function receiptState(item){
         if(!item)return ""
         if(item.pendingList && !item.modified)return "手记已保存 · 清单待确认"
         var kind=item.id&&item.listId?"手记和清单":item.listId?"清单":"手记"
+        if(item.inboxRequested && item.listId)return kind+" · 可核对本机待办"
         return item.modified?"已修改 · 保留"+kind:kind+" · 可撤销创建"
     }
     function showHistory(){
@@ -94,13 +96,15 @@ Glass {
         var item=task.history[index]
         if(!historyOpen || !item)return
         if(phase==="error")task.cancel()
-        task.selectReceipt(item.taskId)
+        if(item.inboxRequested)task.resumeReceipt(item.taskId)
+        else task.selectReceipt(item.taskId)
         historyOpen=false
         Qt.callLater(initialFocus)
     }
     function run(){
         if(visible && inputStage && task.available && configured && request.text.trim()){
             title.clear()
+            if(request.text.length>200){task.fail("请将请求缩短到 200 字以内");return}
             task.submit(request.text.trim())
         }
     }
@@ -198,7 +202,7 @@ Glass {
             anchors.left:heading.right;anchors.leftMargin:13;anchors.right:historyButton.visible?historyButton.left:closeButton.left
             height:parent.height;px:12;color:desk.muted
             text:sheet.historyOpen?"保存记录":sheet.previewing?"查看原图 · "+(sheet.pictureIndex+1)+" / "+sheet.task.items.length:
-                 sheet.inputStage?"本机检索":sheet.done?"已完成":sheet.phase==="grant"?"确认范围":
+                 sheet.inputStage?"本机检索":sheet.handoff?"本机待办 · 需单独核对":sheet.done?"已完成":sheet.phase==="grant"?"确认范围":
                  sheet.drafting?"确认"+sheet.outputName:sheet.picking?"复核原图":"处理中"
         }
         TaskButton {
@@ -217,13 +221,13 @@ Glass {
         id:steps
         x:sheet.inset;y:header.y+header.height+(sheet.compact?5:11)
         width:parent.width-2*x;height:3;spacing:5
-        property int count:sheet.historyOpen?1:sheet.task.searchOnly&&!sheet.inputStage?2:3
+        property int count:sheet.historyOpen?1:sheet.task.inboxStep||sheet.handoff?4:sheet.task.searchOnly&&!sheet.inputStage&&!sheet.done?2:3
         property int position:sheet.done?3:sheet.drafting||sheet.phase==="saving"?2:sheet.picking?1:0
         Repeater {
             model:steps.count
             Rectangle {
                 width:(steps.width-(steps.count-1)*steps.spacing)/steps.count
-                height:3;radius:2;color:index<=steps.position?desk.accent:desk.line
+                height:3;radius:2;color:index<=steps.position && !(index===3 && sheet.handoff)?desk.accent:desk.line
             }
         }
     }
@@ -304,7 +308,7 @@ Glass {
                     id:request;objectName:"task-prompt";width:parent.width;height:sheet.compact?42:50
                     readOnly:!!sheet.boundCount
                     leftPadding:12;rightPadding:12;verticalAlignment:Text.AlignVCenter
-                    font.pixelSize:15;color:desk.ink;selectByMouse:true;maximumLength:200
+                    font.pixelSize:15;color:desk.ink;selectByMouse:true;maximumLength:201
                     placeholderText:"描述要查找的图片，或整理成手记、清单"
                     placeholderTextColor:desk.muted;Accessible.name:"要完成的任务"
                     background:Rectangle {radius:13;color:sheet.field;border.color:request.activeFocus?desk.accent:desk.line}
@@ -355,7 +359,9 @@ Glass {
                 Caption {
                     width:parent.width;color:desk.muted;px:sheet.compact?13:14;lineHeight:1.12;wrapMode:Text.Wrap;elide:Text.ElideNone
                     text:(sheet.boundCount?"不会搜索选区以外的图片。":"仅读取索引和匹配图片，最多 150 条。")+"\n"+
-                        (sheet.task.searchOnly?"仅在本机查看搜索结果。":
+                        (sheet.task.searchOnly?"仅在本机查看搜索结果。":sheet.task.inboxStep?
+                         "计划保存"+sheet.outputName+"。"+(sheet.output==="both"?"手记保留原图路径。":"")+
+                         "另行确认后，只有清单标题和未完成项会写入本机待办。":
                          "准备整理成"+sheet.outputName+"，预览时可切换。手记保存原图本机路径，不复制图片。清单只在本机编辑，不发送给模型。")
                 }
             }
@@ -492,7 +498,10 @@ Glass {
             Caption {
                 width:parent.width;px:13;color:desk.muted;visible:parent.height>125
                 wrapMode:Text.Wrap;elide:Text.ElideNone
-                text:sheet.task.resuming?"手记已保存。本次仅补建清单，不会重复创建手记。":
+                text:sheet.task.inboxStep?(sheet.task.resuming?"仅补建清单。":sheet.output==="both"?
+                     "保存手记和清单，手记保留原图路径。":"本次只保存清单。")+
+                     "本机待办只接收标题和未完成项，下一步另行确认。":
+                     sheet.task.resuming?"手记已保存。本次仅补建清单，不会重复创建手记。":
                      sheet.output==="both"?"同名保存 1 篇手记和 1 份核对清单。手记保留原图路径，清单只在本机编辑。":
                      sheet.output==="list"?"保存到许愿画室，可在本机勾选和编辑，不会发送给模型。":
                      "可编辑标题 · 保存原图的本机路径，不复制图片"
@@ -544,6 +553,8 @@ Glass {
                         (sheet.undoOutput==="both"?"可在手记废纸篓中还原手记，在许愿画室中恢复清单。":
                          sheet.undoOutput==="list"?"可在许愿画室中恢复清单，原图未改动。":"原图未改动。你可以在手记废纸篓中还原。"):
                      sheet.phase==="saved"?(sheet.partial?"可以继续预览并确认补建清单。":
+                        sheet.handoff?(desk.inboxEnabled?"可按原任务编号核对待办状态。首次创建前会逐项预览。":
+                        "本机待办暂不可用。可稍后从助手继续上次任务。"):
                         sheet.hasList?"清单仅在本机编辑，手动修改后会保留。":"在手记底部点按原图名称，即可在文件中定位。"):
                      "原图保留在原位置。"
             }
@@ -588,13 +599,13 @@ Glass {
             }
             TaskButton {
                 id:openNote;objectName:"task-open-note";visible:sheet.hasNote
-                height:sheet.compact?31:36;primary:sheet.phase==="saved"&&!sheet.partial
+                height:sheet.compact?31:36;primary:sheet.phase==="saved"&&!sheet.partial&&!sheet.handoff
                 text:sheet.compact?"看手记":"查看手记"
                 onClicked:if(sheet.recent)desk.showApp("notes",sheet.recent.id)
             }
             TaskButton {
                 id:openList;objectName:"task-open-list";visible:sheet.hasList
-                height:sheet.compact?31:36;primary:sheet.phase==="saved"&&!sheet.hasNote
+                height:sheet.compact?31:36;primary:sheet.phase==="saved"&&!sheet.hasNote&&!sheet.handoff
                 text:sheet.compact?"看清单":"打开清单"
                 onClicked:sheet.task.openList()
             }
@@ -608,6 +619,13 @@ Glass {
     Item {
         id:bottom;anchors.left:header.left;anchors.right:header.right;visible:!sheet.previewing && !sheet.historyOpen
         anchors.bottom:parent.bottom;anchors.bottomMargin:sheet.compact?12:20;height:36
+        TaskButton {
+            objectName:"task-continue";anchors.horizontalCenter:parent.horizontalCenter
+            visible:sheet.inputStage && sheet.showReceipt && sheet.hasList &&
+                    sheet.recent.inboxRequested===true && bottom.width>=398
+            text:"继续核对待办";foreground:sheet.blue
+            onClicked:if(sheet.recent)sheet.task.resumeReceipt(sheet.recent.taskId)
+        }
         TaskButton {
             id:settings;objectName:"task-configure";visible:sheet.inputStage
             text:sheet.boundCount?"重新选图":"搜索与索引…";subtle:sheet.configured;primary:!sheet.configured
@@ -651,6 +669,12 @@ Glass {
                 id:save;objectName:"task-save";visible:sheet.drafting
                 text:sheet.task.resuming?"确认补建清单":"确认保存"+sheet.outputName
                 enabled:!!title.text.trim();primary:true;onClicked:sheet.task.save(title.text.trim())
+            }
+            TaskButton {
+                id:reviewInbox;objectName:"task-review-inbox"
+                text:bottom.width<332?"核对待办":"核对本机待办"
+                visible:sheet.handoff;enabled:visible && desk.inboxEnabled
+                primary:true;onClicked:sheet.task.reviewInbox()
             }
             TaskButton {
                 objectName:"task-finish";text:"完成";visible:sheet.done||sheet.picking&&sheet.task.searchOnly

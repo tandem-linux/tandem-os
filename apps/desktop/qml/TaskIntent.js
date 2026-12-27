@@ -66,6 +66,24 @@ function route(text,plan) {
     }
     if(/移\s*(?:动|到|至|入|往)|挪\s*(?:到|至)|另\s*一\s*栏|\bmove\b/i.test(text))
         return reject("请单独说“把选中的文件移到文稿”或“撤销上次移动”。可选文稿、图片、下载、桌面或另一栏。")
+
+    // These commands use existing app state. Do not normalise an incomplete
+    // request into one of them, or pass it through to the window model.
+    var raw=text.trim()
+    if(raw==="继续上次任务")return {kind:"resume-task"}
+    if(raw==="把当前清单的未完成项加入本机待办")return {kind:"inbox-current"}
+    // The task center independently checks the same final clause. A normal
+    // list (including 待办) never requests a handoff by itself.
+    var inbox=/[，,] *(?:再|然后|并)[把将]未完成项加入本机待办。?$/.exec(raw)
+    if(inbox)text=raw.slice(0,inbox.index).trim()
+    var request=text.replace(/\s/g,"")
+    if(/(?:继续|接着|恢复)上(?:一)?(?:次|回|个)的?任务/.test(request))return reject("请单独说“继续上次任务”")
+    var handoffError="请明确要求新建清单，再在句末加上“，再把未完成项加入本机待办”"
+    if(/本机待办|未完成项.*(?:加入|添加|发送|导入)/.test(request) ||
+       (inbox && (!/(?:清单|待办)/.test(text) || !/(?:清单|待办|手记|笔记)$/.test(text) ||
+                  /写入|记到|放进|添加到|存到/.test(request))))
+        return reject(handoffError)
+
     var s=text.trim().replace(/ +/g," ").replace(/([\u3000-\u9fff]) /g,"$1").replace(/ ([\u3000-\u9fff])/g,"$1")
         .replace(/[。！!.]+$/,"").replace(/^(?:请|麻烦)?(?:帮我|给我|帮忙)?/,"").replace(/[吧呗]$/,"")
     var compact=s.replace(/\s/g,"")
@@ -101,11 +119,14 @@ function route(text,plan) {
         if(!end.verb)return reject(unclear)
         s=end.source.replace(/[，,]?(?:并且|然后|同时|顺便|帮我|给我|再|并)?$/,"")
     }
+    if(inbox && output!=="list" && output!=="both")return reject(handoffError)
     s=s.replace(/[，,]?按照?(?:修改)?(?:日期|时间)(?:先后|顺序|从早到晚)?(?:整理|排列|排序|排好序)?$/,"")
     if(selection){
         if(!output || !/^(?:只|仅)?(?:把|将|用|使用|拿|根据|基于|针对|给|为|限)?(?:在文件(?:管理器|窗口)?(?:里|中))?我?(?:当前|现在|刚刚?|刚才|已经|已)?(?:所选|选中|选好|勾选|选定|挑选|挑好|选择|选)的?(?:这些)?(?:图片|照片|相片|图像|截图|截屏|图)$/.test(s))
             return reject("选区任务只能使用当前选中的全部图片，请明确整理成手记、清单或两者")
-        return {kind:"selection",output:output}
+        var chosen={kind:"selection",output:output}
+        if(inbox)chosen.inbox=true
+        return chosen
     }
 
     var folder=/^(?:在|从)?(?:这个|当前|已授权的?|索引)?(?:文件夹|目录|索引)(?:里|内|中|下)?的?/
@@ -118,9 +139,12 @@ function route(text,plan) {
        /[，,、：:]|目录|文件夹|索引|桌面|磁盘|云端|网络|全盘|选|挑|勾|窗口|应用|相册|手记|笔记|清单|待办|先|再|然后|同时|顺便|并|只|仅|打开|查找|搜索|生成|创建|写入|确认|保存|整理成|其他|其余|部分|前几|[一二两三四五六七八九十\d]+张/.test(s))
         return reject(unclear)
     var suffix=output==="both"?"，整理成手记和核对清单":output==="list"?"，整理成核对清单":output==="note"?"，整理成手记":""
-    var prompt="查找"+s+suffix
+    var prompt="查找"+s+suffix+(inbox?"，再把未完成项加入本机待办":"")
     var parsed=typeof plan==="function"?plan(prompt):null
-    if(!parsed || parsed.error || !parsed.query || parsed.searchOnly!==!output || (output && parsed.output!==output))
+    if(!parsed || parsed.error || !parsed.query || parsed.searchOnly!==!output ||
+       (output && parsed.output!==output) || (inbox?parsed.inbox!==true:!!parsed.inbox))
         return reject(unclear)
-    return {kind:"search",prompt:prompt}
+    var search={kind:"search",prompt:prompt}
+    if(inbox)search.inbox=true
+    return search
 }
