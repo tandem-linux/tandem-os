@@ -2,6 +2,55 @@
 
 本次在 Windows 的 Ubuntu WSL2 环境使用 QEMU 10.2.1 和 KVM，客体为 Debian 13.8 amd64、Linux 6.12.117。虚拟机从 QCOW2 自带的 EXTLINUX、内核及 initramfs 启动。默认没有网卡，未把宿主个人目录映射进虚拟机。测试使用 Qt 生成的示例图和独立写入层。
 
+## 2026-12-28 登录版交接
+
+本次构建使用 `tandem-os` 的桌面代码 `9b904b5` 和会话改动 `e504eb2`，内嵌 ACI 与独立仓库 `346afcb` 的树相同。下列记录都位于构建机 `H:\tandem-linux\vm-tests`。仅代码、构建说明与验收记录进入 Git。开发机上的两个版本分别对应以下[构建步骤](DEVELOPMENT.md#构建与复验)。
+
+| 项目 | 完整版 | 不带模型 |
+| --- | --- | --- |
+| 构建号 | `debian13-20261228-053026-JjfEF9` | `debian13-20261228-053222-8UVffq` |
+| 构建日志 | `build-isolated-20261228-053024-EsfnMMBC` | `build-isolated-20261228-053221-7iBEUY6a` |
+| QCOW2 SHA-256 | `95e612139de75f57b83efcc6f3aea06df02717b1722a684aa4d49c195ae0fcdc` | `961855ea7cc1e9042eb6248ecf373a84d1f6f6a9c39342b488f36d2150f2d425` |
+| 桌面 deb SHA-256 | `79cc1ee759e7ff8c3d55b5ae6baae11d60b6bccc38fc9c2514ba6e821ff2031d` | `cbeac1d1e2445409936da3ec8db3dea8dad3636bd3998a6fd9e131ee21a4bf7b` |
+
+两份基盘和安装包均由 WSL 与 Windows 核对。另比对 `payload.sha256` 中 `/opt/tandem` 的 366 个文件，内容相同。模型在此目录之外。无模型验收额外检查 `/etc/tandem-ai.env`、`/opt/tandem-ai` 和桌面模型环境变量不存在。默认启动不提供网卡，使用 WSL 的专有构建记录核对基盘。运行中的写入层不会因更新脚本而替换。
+
+| 新构建中的实测项目 | 日志目录 |
+| --- | --- |
+| 完整版，GPU 登录页明暗与大写状态、直接锁屏、logind 锁屏、注销重登、查看器重连 | `login-gpu-20261228-053940-70KA8JSa` |
+| 完整版，Firefox 从本机 RSS 打开文章，按 Ctrl+Alt+Shift+L 锁屏，解锁后切到原桌面再返回，窗口与文章相同 | `browser-login-gpu-20261228-053445-EAb8r72Z` |
+| 完整版，真实 Firefox ESR 播放本地测试页，卡片显示正确标题，读回同一进程的播放 → 暂停 → 继续 → 暂停，退出后返回原桌面 | `browser-login-gpu-20261228-054630-wMkbtklM` |
+| 完整版，分别从启动器和搜索打开 foot。切换工作区后终端 PID 未变，退出后回到同一桌面 | `terminal-login-gpu-20261228-053604-N5cy1xnM` |
+| 不带模型，GPU 两次登录、原生锁、logind 锁、持久化和查看器重连 | `login-gpu-20261228-054519-8XyQHg4U` |
+| 不带模型，第三方清单应用的单独授权、只读核对、按清单查交付记录 | `review-login-gpu-20261228-054336-iZbB0jUP` |
+| 不带模型，软件渲染版日历提醒经过单独确认写入，注销、重新登录和撤销 | `reminder-login-20261228-054232-marW9tTm` |
+
+无模型 GPU 版的 `manual-login-gpu-20261228-054049-g2A49X1T` 已完成手选、取消和保存，但注销时 SDDM 登录页进程退出，35 秒内未重新显示登录页。日志有 `sddm-helper exited with 63`。此轮计为失败，原因尚未定位。未改动常用会话。
+
+[媒体测试](DEVELOPMENT.md#用桌面卡片控制-firefox)早期使用全静音文件时未得到预期的 MPRIS 状态。改用空输出上的低电平信号后，首次检查截偏了标题行。修正 OCR 位置并通过后，才将结果计入上表。
+
+### 相邻构建的对照
+
+`debian13-20261228-052404-MjShZj` 与最终完整版在 `/opt/tandem` 中只有 `session/sway.conf` 不同。以下为这一版的独立验证。每组均重新创建临时写入层，结束后关机、清理并复查基盘摘要。
+
+| 结果 | 日志目录 |
+| --- | --- |
+| GPU 登录、锁屏、注销、重登、重新连接 | `login-gpu-20261228-052821-E5mk8RP9` |
+| 手选三张中的两张，点「手记和清单」后核对，取消、另存清单、重登后撤销，未建立索引 | `manual-login-gpu-20261228-052652-mdUi0To8` |
+| 文件管理器定位 16 项、拒绝 17 项，文件与文件夹只读属性，锁屏拒绝和恢复 | `files-login-gpu-20261228-052930-k1BpIbin` |
+| 「下周一早上九点」预览、取消、单独授权、重登与撤销 | `reminder-login-gpu-20261228-053111-DQFNBAaB` |
+| 询问当前清单的交付去向，主动核对第三方副本，发现等量修改，原件和副本均未改写 | `review-login-gpu-20261228-053234-cUlzwY7O` |
+
+早期无模型构建 `debian13-20261228-051932-w4jgKa` 已通过登录和查看器重连，目录为 `login-gpu-20261228-052533-43w9gk7X`。前一份完整版 `debian13-20261228-050930-VL6zXC` 实测分屏、音量及 RSS 原文，日志分别为 `layout-login-gpu-20261228-052136-W2H9gU0H`、`audio-login-gpu-20261228-052348-RKQPfbMI`、`browser-login-gpu-20261228-052233-gxrbpHdt`。与 `debian13-20261228-052404-MjShZj` 对照，桌面目录内仅 `qml/LocalAgent.qml` 有变化。
+
+### 本机编译和回归
+
+- `build-locker-20261228-052236-CJ1uxm8v` 走真实 Debian 13 依赖缓存和 swaylock 1.8.2 构建，二进制和许可清单通过，原生构建根的 dpkg 状态文件摘要不变。
+- `release-final-20261228-053950-MSQEpXn9` 用本次源码和客体原生二进制验证内嵌和独立 ACI、Qt 只读提供方、UDS 和 MCP。`review-capability-20261228-051932-0LvkDD3U` 核对单独授权与撤销。
+- `manual-pair-20261228-052143-cYh6GBw0` 与 `task-selected-pair-20261228-052208-3OEV9Yan` 在私有 Wayland 会话测试有无索引时的选图、改名移动、回执、接管及中断恢复。Qt Quick 自动用例共 179 项通过，无跳过。
+- `host-check-20261228-053318-mFYDIjLA` 通过十组宿主离线测试。Windows 另通过 29 个查看器单元测试和缩放、局部绘制的像素对照。
+- `stage-agent-20261228-053231-DRbcjyX6` 从源码归档离线重建 Rust、Go、Python 附加组件，工作流、取消、重放保护和版本变化测试通过。更换源码和依赖目录后 Rust 产物包含不同的路径，不能把这次结果当作逐字节可复现的证明。另在原始目录和依赖路径执行 `stage-same-path-20261228-053715-ayJiyNO1`，24 项 SHA-256 与镜像所用附加组件全部一致。
+
 ## 2026-12-28 来宾公开源
 
 [公开源复验](DEVELOPMENT.md#在来宾核对真实天气和新闻)使用 `debian13-20261228-050930-VL6zXC`。独立 Debian 13 来宾经过 NetworkManager 取得 DHCP 地址和 IPv4 路由。Qt TLS 成功取得上海连续五日天气并向测试内存写入一次。新闻组件只传输一次，解析到 7 个 Debian 新闻标题与 7 条同源 HTTPS 链接，随后取消订阅。没有打开公开文章或使用任何已有会话。条目数量会随日期变化。

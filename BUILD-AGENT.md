@@ -18,6 +18,10 @@ export CARGO_HOME="$HOME/tandem-build/offline/cargo"
 export CARGO_NET_OFFLINE=true
 ~~~
 
+## 独立登录版
+
+登录镜像使用[单独的构建目录和命令](DEVELOPMENT.md#构建与复验)。新机器先用 `dev.sh bootstrap` 准备 Debian 开发环境，再编译登录版桌面和定制锁屏。无需模型时，显式传入 `TANDEM_LOGIN_NO_MODELS=1`，并省略三个模型路径。下方 `build.sh` 仅描述普通自动登录镜像。
+
 ## 放进镜像
 
 按 [README](README.md) 先准备好 Debian 构建环境。以下命令使用专用 Linux 构建目录，需在同一终端执行，使变量 `out` 保留上一步的值。此处的模型目录是本次 WSL 环境中准备好的离线副本，其他机器请使用各自的解包位置。省略 `TANDEM_AI_DIR` 仍可用任务中心。

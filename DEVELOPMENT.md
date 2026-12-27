@@ -42,34 +42,87 @@ $version = 'debian13-20261227-232001-hvGilc'
 
 ### 构建与复验
 
-按 [构建指引](BUILD-AGENT.md) 准备附加组件 `$out`、本地 Qwen3、[中文模型](#后台索引与中文语义检索)和[定制锁屏](#锁屏与系统时间)。下面的命令在 Ubuntu WSL 中运行。单独使用 `/var/tmp/tandem-login-build`，防止 SDDM 与自动登录单元同时占用同一座席。用于重建的专用目录可放置已生成的 `locker`，也可传入 `TANDEM_LOCK_DIR`。
+#### 新机器首次准备
+
+需要 x86_64 主机、名为 `Ubuntu` 的 WSL2 发行版和普通默认用户。本机用户 UID 为 1000。WSL 需要可用的 KVM、loop 设备、挂载命名空间和 OverlayFS。先确认 `/mnt/h` 真的是 H 盘挂载点，镜像会写入 `H:\tandem-linux\vm-login`，原生构建目录和初始密码留在 WSL。Windows 查看器使用 PowerShell 7、带 Tk 和 Pillow 的 Python。GPU 运行还需要 WSLg 和支持 VirGL 的 QEMU。
+
+将 `tandem-distro` 与 `tandem-os` 放在同一级。在 WSL 中进入 `tandem-distro`，安装[基础构建依赖](README.md#在-ubuntu-或-debian-重新构建)中列出的软件包，另需近期 Rust 稳定版、Go 1.22 以上、Python 3.11 以上、编译工具和带 JPEG 的 Pillow。首次准备要从 Debian 和 Cargo 下载依赖，已备好缓存时可按[附加组件说明](BUILD-AGENT.md)离线编译。在同一个 Bash 终端执行以下步骤。
 
 ```bash
+set -euo pipefail
+mountpoint -q /mnt/h
+test -c /dev/kvm
+sudo apt-get install --no-install-recommends build-essential pkg-config python3-pil curl
+out="$HOME/tandem-build/agent-$(date +%Y%m%d-%H%M%S)"
+bash stage-agent.sh "$out"
+
+# 只有首次缺少开发根目录时才运行 bootstrap。普通 build.sh bootstrap 使用另一目录。
+if ! sudo test -f /var/tmp/tandem-distro-dev/root/etc/debian_version; then
+    sudo bash dev.sh bootstrap
+fi
 sudo bash tests/lab-native.sh login
-sudo env TANDEM_VM_TIMEZONE=Asia/Shanghai TANDEM_EXTRAS="$out" \
+
+tmp=$(mktemp -d)
+src="$tmp/swaylock_1.8.2.orig.tar.gz"
+curl -fL https://deb.debian.org/debian/pool/main/s/swaylock/swaylock_1.8.2.orig.tar.gz -o "$src"
+sudo bash build-locker.sh "$src" | tee "$tmp/locker.log"
+locker=$(sed -n 's/^TANDEM_LOCK_DIR=//p' "$tmp/locker.log")
+[[ $locker =~ ^/var/tmp/tandem-login-build/locker-[[:alnum:]]{8}$ ]]
+common=(TANDEM_EXTRAS="$out" TANDEM_LOCK_DIR="$locker" TANDEM_VM_TIMEZONE=Asia/Shanghai
+        TANDEM_TRAVEL_DEMO=1 TANDEM_WIFI_AGENT=1 TANDEM_BROWSER=1)
+```
+
+[锁屏构建脚本](build-locker.sh)在临时叠加层安装开发依赖。桌面源码内的构建脚本先验证 swaylock 1.8.2 的 SHA-256，再在无网络的 Debian 环境以普通权限编译。可直接使用已保存的源码压缩包。若有与当前 Debian 索引匹配的完整依赖缓存，在 `sudo` 后加 `env TANDEM_LOCK_CACHE=/绝对路径/archives`。传入专用目录，脚本将逐个核对其中的 deb 文件并禁止补下载。默认构建不会自动选择上次新生成的 `locker-XXXXXXXX`，请传入当前的 `TANDEM_LOCK_DIR`。
+
+#### 选择镜像
+
+以下两种构建任选其一，沿用上一步的变量。它们都保留 SDDM、定制锁屏、中文输入、ACI、本机提醒、示例清单应用、浏览器和系统服务。普通启动没有网卡。
+
+**不带模型**时无需准备模型权重。手选图片、本机规划规则和普通索引仍可用。通过语言模型控制窗口、BGE 和 CLIP 语义检索不可用。此选项只供 `login` 使用，同时传入任意模型目录或压缩包会报错。
+
+```bash
+sudo env "${common[@]}" TANDEM_LOGIN_NO_MODELS=1 bash build-inbox.sh login
+```
+
+**完整版**需要另行准备 [Qwen3 运行目录](model/README.md#从固定版本重建)及[中文语义组件](#后台索引与中文语义检索)。以下是本机路径。
+
+```bash
+sudo env "${common[@]}" \
   TANDEM_AI_DIR="$HOME/tandem-qwen-test/debian13" \
   TANDEM_CLIP_DIR=/mnt/h/tandem-linux/models/chinese-clip-f2690486-int8 \
   TANDEM_BGE_ARCHIVE=/mnt/h/tandem-linux/models/bge-small-zh-v1.5-int8-1.0.0.tgz \
   bash build-inbox.sh login
-
-# 以下为已验收的版本。重建后需替换为新镜像路径和独立核对的摘要。
-disk=/mnt/h/tandem-linux/vm-login/debian13-20261227-230730-KkofoU/tandem.qcow2
-digest=706bb9dee1f85e413bf9d6fe1ad83c50c01c00986c010f8f9c1bc76d9a5d9987
-sudo bash tests/lab-lock.sh "$disk" "$digest"
-
-# GPU 测试需要 WSL 的 Python 3 能加载带 JPEG 支持的 Pillow。
-sudo bash tests/lab-lock.sh "$disk" "$digest" gpu
-sudo env TANDEM_QA_WAIT_LOGOUT=1 bash tests/lab-lock.sh "$disk" "$digest" gpu
 ```
 
-验收只在新写入层内生成临时测试密码。测试会确认登录前没有用户桌面，再验证登录页明暗切换、大小写提示、用户登录、输入法、音频和索引服务、锁屏、注销、再次登录和桌面设置持久性。不会读构建时的初始密码。
+#### 验证登录和任务
+
+从 `Built` 行复制自己的绝对路径，并核对 WSL 构建记录。以下示例指向本机的完整版。若用了无模型版，需要将 `qa=()` 换成 `qa=(TANDEM_QA_NO_MODELS=1)`，测试将检查模型目录和环境覆盖都不存在。不要在有模型的构建中启用它。
+
+```bash
+disk=/mnt/h/tandem-linux/vm-login/debian13-20261228-053026-JjfEF9/tandem.qcow2
+folder=$(dirname "$disk")
+version=$(basename "$folder")
+digest=$(sudo cut -d' ' -f1 "/var/tmp/tandem-login-build/$version.sha256")
+(cd "$folder" && sha256sum -c SHA256SUMS)
+qa=()
+check_login() {
+    sudo env TANDEM_DEV_UID="$(id -u)" "${qa[@]}" "$@" bash tests/lab-lock.sh "$disk" "$digest" gpu
+}
+check_login
+check_login TANDEM_QA_DESKTOP=manual TANDEM_QA_PICK_BOTH=1
+check_login TANDEM_QA_DESKTOP=reminder TANDEM_QA_WEEK=1
+check_login TANDEM_QA_DESKTOP=files TANDEM_QA_FILE_DETAILS=1
+check_login TANDEM_QA_REVIEW=1 TANDEM_QA_LIST_HISTORY=1 TANDEM_QA_DELIVERIES=1
+```
+
+可去掉函数末尾的 `gpu` 复验软件渲染版。不同用例分别创建临时写入层，登录前核实没有用户桌面，使用一次性测试账户密码，完成后核对基盘。只运行 `check_login` 会测试明暗切换、大小写提示、登录、输入法、音频、网络管理和索引服务、锁屏、注销、重新登录及设置持久性。不会读构建时的初始密码。手选用例在未授权索引的目录验证「手记和清单」只使用手选图片，提醒用例使用下周一上午九点，交付用例验证询问「这份清单交给了哪些应用？」后仍须单独核对副本。
 
 ### 按次联网
 
 普通 `open` 冷启动或恢复时不创建网卡。需要联网时，先保存文件并正常关闭**同一个构建、同一种图形模式**的虚拟机。然后显式使用 `open-online`，一次启动有效。命令要求完整构建号，不接受默认镜像。
 
 ~~~powershell
-$version = 'debian13-20261228-041725-1UkGLN'
+$version = 'debian13-20261228-053026-JjfEF9'
 .\login.ps1 gpu build $version open-online
 .\login.ps1 gpu build $version info
 .\login.ps1 gpu build $version view
@@ -85,8 +138,8 @@ $version = 'debian13-20261228-041725-1UkGLN'
 在 WSL 的工程目录中，`python3 -IB tests/test-login-network.py` 可离线检查命令分派和拒绝条件。下方的真实启动复验在单独的 Linux 网络命名空间中执行，只有回环设备和一次性网页。不会向外部网络发送测试请求。
 
 ~~~bash
-sudo bash tests/lab-network.sh /mnt/h/tandem-linux/vm-login/debian13-20261228-041725-1UkGLN/tandem.qcow2 \
-  2f1b3e647df80e79e0a70179ee4351410c0018b58dd5176ea23181f1c685f3e0
+sudo bash tests/lab-network.sh /mnt/h/tandem-linux/vm-login/debian13-20261228-053026-JjfEF9/tandem.qcow2 \
+  95e612139de75f57b83efcc6f3aea06df02717b1722a684aa4d49c195ae0fcdc
 ~~~
 
 ### 在来宾核对真实天气和新闻
@@ -109,19 +162,31 @@ sudo python3 -IB tests/lab-public-cards.py --live \
 
 按 **Ctrl+K** 输入 `Firefox`，按回车进入单独的工作区。浏览器资料在客体账户的 `~/.local/share/tandem/firefox-esr`。从「控制中心 → 更多 → 小组件」添加「新闻订阅」，点击新闻卡片，订阅公开 HTTPS 源，点标题在浏览器查看。天气页也能点开数据来源。关闭最后一页后会回到原窗口。此入口不会授权助手使用浏览器。
 
-以下两项测试都使用 `-nic none` 和独立写入层。第一项从搜索打开空白页，再访问一次性的回环网页。第二项通过卡片订阅合成 RSS，再点击一条使用相对地址的文章。两项均检查进程、Sway 焦点、网页渲染和关闭后的原桌面。新构建请替换路径和摘要。
+在本版本中可用 **Ctrl+Alt+Page Up** 与 **Ctrl+Alt+Page Down** 来回切换桌面、浏览器和终端，保留应用进程。桌面的内部工作区仍用 **Ctrl+Alt+左/右** 切换。按 **Ctrl+Alt+Shift+L** 可直接锁定浏览器或终端所在的会话。解锁后仍需自行切换到想看的应用。
+
+以下测试均使用 `-nic none` 和独立写入层。前两项从搜索或新闻卡片启动浏览器，检查进程、Sway 焦点、网页渲染和关闭后的原桌面。加上 `TANDEM_QA_WORKSPACES=1` 还会验证外部应用中的锁屏、解锁与工作区切换。终端用例核对来回切换时进程是否保留。新构建请替换路径和摘要。
 
 ~~~bash
-disk=/mnt/h/tandem-linux/vm-login/debian13-20261228-041725-1UkGLN/tandem.qcow2
-digest=2f1b3e647df80e79e0a70179ee4351410c0018b58dd5176ea23181f1c685f3e0
+disk=/mnt/h/tandem-linux/vm-login/debian13-20261228-053026-JjfEF9/tandem.qcow2
+digest=95e612139de75f57b83efcc6f3aea06df02717b1722a684aa4d49c195ae0fcdc
 sudo env TANDEM_QA_DESKTOP=browser bash tests/lab-lock.sh "$disk" "$digest" gpu
-sudo env TANDEM_QA_DESKTOP=browser TANDEM_QA_BROWSER_RSS=1 \
-    bash tests/lab-lock.sh "$disk" "$digest"
+sudo env TANDEM_QA_DESKTOP=browser TANDEM_QA_BROWSER_MEDIA=1 \
+    bash tests/lab-lock.sh "$disk" "$digest" gpu
+sudo env TANDEM_QA_DESKTOP=browser TANDEM_QA_BROWSER_RSS=1 TANDEM_QA_WORKSPACES=1 \
+    bash tests/lab-lock.sh "$disk" "$digest" gpu
+sudo env TANDEM_QA_DESKTOP=terminal TANDEM_QA_WORKSPACES=1 \
+    bash tests/lab-lock.sh "$disk" "$digest" gpu
 sudo env TANDEM_QA_DESKTOP=wireless TANDEM_QA_WIFI_PERSONAL=1 TANDEM_QA_WIFI_LONG_LOCK=1 \
     bash tests/lab-lock.sh "$disk" "$digest"
 ~~~
 
 最后一项在隔离的虚拟无线网络中打断系统密码框，保持同一把锁 110 秒，解锁后检查原全屏桌面、焦点、无密码框和无线断开状态。普通测试省略 `TANDEM_QA_WIFI_LONG_LOCK`。
+
+### 用桌面卡片控制 Firefox
+
+在「控制中心 → 更多 → 小组件」开启「正在播放」。让 Firefox 播放媒体，按 **Ctrl+Alt+Page Up** 切回桌面，卡片应显示播放器提供的标题。点「暂停」和「播放」控制同一播放器。播放器没有提供的动作会呈灰色。
+
+上面的 `TANDEM_QA_BROWSER_MEDIA=1` 用例通过真实 Firefox ESR 和 MPRIS 会话总线验证。它只在一次性无网卡来宾中播放内嵌的低电平测试信号，要求默认输出为 PipeWire 的 `auto_null`，不接宿主扬声器或麦克风。每次点击后按 Firefox PID 重新核对播放器、标题和播放状态。不同网站能否显示曲名取决于播放器和页面。
 
 ### 交付记录和无线网络
 
@@ -206,6 +271,8 @@ sudo env TANDEM_QA_DESKTOP=account bash tests/lab-lock.sh "$disk" "$digest" gpu
 
 在「文件」里进入个人目录下的普通文件夹，按住 Ctrl 选择几张图片。按 **Ctrl+Shift+K**，输入「把选中的图片整理成核对清单」。确认张数和目录，只允许读取本次选图。查看缩略图后预览，给清单命名，单独确认保存。可以按 **Ctrl+Shift+J** 查看回执，重登后未修改的结果仍能撤销。
 
+在当前版本也可直接点「手记和清单」填入选图指令，核对后保存所需结果。没有选图时，这个按钮使用需要索引的差旅截图例句。
+
 在未配置索引的新会话里，测试选中三张样图中的首尾两张。第一次预览后取消，第二次确认保存。核对持久化内容和后台索引服务状态，注销、登录、打开回执、撤销，再核对三张原图的摘要。
 
 ```bash
@@ -222,6 +289,8 @@ sudo env TANDEM_QA_DESKTOP=manual bash tests/lab-lock.sh "$disk" "$digest" gpu
 1. 登录后，打开「文件」中的「图片」，点左下角「设置搜索索引」，确认目录为 `/home/tandem/Pictures`，开启「图片文字」并建立索引。
 2. 按 **Ctrl+Shift+K** 输入「把差旅报销截图交给出行备忘」。核对应用编号 `net.example.Travel` 后选择方案，确认仅在图片目录查找。检查交通和住宿两张图片，确认保存原清单。
 3. 点「核对应用」。确认标题、两条未完成项和应用编号。只有点「确认创建副本」后才交给应用。另点「核对副本」才会读取该副本。此页面只做本机对照，不会把修改同步到另一边。
+
+4. 重新打开原清单，按 **Ctrl+Shift+K** 输入「这份清单交给了哪些应用？」。可以查看已保存的交付记录。应用里的内容可能已变化，请点「核对副本」再判断。
 
 独立复验使用带图形登录、后台索引、图片文字和 JPEG 支持的测试环境。在 WSL 中从本仓库运行以下命令。测试会在临时客体中调用示例应用自己的编辑接口，保持项目总数不变，只改第一项，再从桌面读回。测试后删除临时写入层。
 
@@ -346,9 +415,9 @@ sudo env TANDEM_QA_DESKTOP=intent TANDEM_QA_INTENT_THREADS=3,4,3,4 TANDEM_QA_INT
 
 ### 在文件中显示
 
-专用会话的文件管理器支持前台单项定位。打开 Markdown 清单的创建或归档回执，点「在文件中显示」。外部应用可以在登录用户的会话总线上调用 `org.freedesktop.FileManager1` 的 `ShowItems` 或 `ShowFolders`。只接受家目录所在本地文件系统内的可见普通文件和目录。短暂描边不会产生选区。当前手选文件、打开任务中心、显示欢迎页或锁屏时不会排队切换。
+专用会话的文件管理器支持在前台定位同一目录里的 1 至 16 个项目。打开 Markdown 清单的创建或归档回执，点「在文件中显示」。外部应用可以在登录用户的会话总线上调用 `org.freedesktop.FileManager1` 的 `ShowItems` 或 `ShowFolders`。只接受家目录所在本地文件系统内的可见普通文件和目录。多项请求中有重复、超限、跨目录或无效项目时，整次请求都会被拒绝。短暂描边不会产生选区。通过 `ShowItemProperties` 可打开单个文件或文件夹的只读属性，按 Esc 关闭。当前手选文件、打开任务中心、显示欢迎页或锁屏时不会排队切换。
 
-在与 GPU 登录验收相同的 Pillow 和 OCR 环境中复验。两轮各自使用临时写入层，在新客体的家目录创建中文带空格路径及测试用的普通文件与链接。每轮都在真正的 SDDM 登录会话中通过独立的 gdbus 进程发起请求。
+在[新登录版测试](#验证登录和任务)中加入 `TANDEM_QA_FILE_DETAILS=1` 会额外核对 16 项和 17 项的边界、描边、Delete 无影响、只读属性、锁屏拒绝与授权不变。以下为早期单项定位测试，在与 GPU 登录验收相同的 Pillow 和 OCR 环境中复验。两轮各自使用临时写入层，在新客体的家目录创建中文带空格路径及测试用的普通文件与链接。每轮都在真正的 SDDM 登录会话中通过独立的 gdbus 进程发起请求。
 
 ```bash
 disk=/mnt/h/tandem-linux/vm-login/debian13-20261228-013747-3NCm8e/tandem.qcow2
