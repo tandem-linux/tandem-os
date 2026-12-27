@@ -62,16 +62,17 @@ FocusScope {
             !first.pending && !first.locating && (manual || (!first.selected.length &&
             !first.query && !first.probe && !first.category))
     }
-    function showLocation(path,item){
+    function showLocation(directory,marks,detail){
         activate(first)
-        first.locate(item?fileOps.parent(path):path,item?path:"")
+        first.locate(directory,marks)
+        if(detail && detail.path)sheets.showProperties(detail)
     }
     readonly property bool allow:front&&!archive&&!desk.panel&&!desk.inWelcome&&!desk.requestedPower&&!desk.widgets.modalOpen
     readonly property string locationId:archive&&older.item?older.item.locationId:trash?"":first.place
     readonly property bool extension:!archive&&!trash&&desk.wishes&&desk.wishes.extensionVisible("files")
     function testState(){
         return {folder:view.place,folder2:second.place,split:split,tab:tab,tabs:tabs.length,current:secondActive?1:0,
-            selected:view.selected,located:view.located,taskRefs:view.taskSelection.length,renameRefs:view.renameSelection.length,
+            selected:view.selected,located:view.located,marks:view.marks,taskRefs:view.taskSelection.length,renameRefs:view.renameSelection.length,
             shown:view.shown.length,overlay:overlay,indexed:fileIndex.count,indexRoot:fileIndex.root,indexStatus:fileIndex.status,indexBusy:fileIndex.busy,indexRemote:fileIndex.remote,indexOnline:fileIndex.online,ocr:fileIndex.ocr,ocrReady:fileIndex.ocrAvailable,query:view.query,reference:!!view.reference,category:view.category,reading:view.loading,working:fileOps.busy,error:view.error}
     }
     function networkAddress(p){

@@ -11,10 +11,11 @@ FocusScope {
     property var selected:[]
     // A location is visual feedback only. No selection, anchor, task
     // reference or file operation can be derived from this path.
-    property string located:""
+    property var marks:[]
+    readonly property string located:marks.length?marks[0]:""
     property var locating:null
-    Timer{id:fadeLocation;interval:6500;onTriggered:v.located=""}
-    onRequestChanged:{locating=null;located=""}
+    Timer{id:fadeLocation;interval:6500;onTriggered:v.marks=[]}
+    onRequestChanged:{locating=null;marks=[]}
     // In-memory only. Reloading a directory or restoring navigation history
     // must not grant access to a replacement at an old selection's path.
     property var photoIds:({})
@@ -62,7 +63,7 @@ FocusScope {
         function onTaskSessionInvalidated(){v.forgetRename();v.forgetManualSelection()}
     }
     onSelectedChanged:{
-        if(selected.length){locating=null;located=""}
+        if(selected.length){locating=null;marks=[]}
         if(renameSelection.length && (selected.length!==renameSelection.length ||
             renameSelection.some(function(ref,i){return ref.path!==v.selected[i]})))forgetRename()
         if(!selected.length){photoIds=({});selectionGrant="";selectedProbe=null}
@@ -160,10 +161,10 @@ FocusScope {
         openState({place:p,selection:focusPath||""})
         forceActiveFocus()
     }
-    function locate(directory,path){
+    function locate(directory,paths){
         rows=[];rowsGrant=""
         go(directory)
-        if(loading)locating={request:request,directory:directory,path:path}
+        if(loading)locating={request:request,directory:directory,paths:paths}
     }
     function history(forward){
         var list=forward?future:past
@@ -418,11 +419,17 @@ FocusScope {
             v.manualRequestKey=""
             v.apply(entries,err,"",!err && path===v.place && v.manualFolder && key &&
                     fileIndex.directoryKey(path)===key ? key : "")
-            if(!marker || marker.request!==tag || !marker.path || err || path!==marker.directory ||
+            if(!marker || marker.request!==tag || !marker.paths.length || err || path!==marker.directory ||
                v.place!==path || !v.current || !v.host.front || v.selected.length)return
-            var i=v.shown.findIndex(function(r){return r.path===marker.path && !r.link})
-            if(i<0){desk.toast("文件位置已变化");return}
-            v.located=marker.path
+            var i=-1,found=0
+            for(var j=0;j<v.shown.length;j++){
+                var row=v.shown[j]
+                if(row.link || marker.paths.indexOf(row.path)<0)continue
+                if(row.path===marker.paths[0])i=j
+                if(++found===marker.paths.length)break
+            }
+            if(i<0 || found!==marker.paths.length){desk.toast("文件位置已变化");return}
+            v.marks=marker.paths
             fadeLocation.restart()
             v.revealIndex(i)
         }
@@ -576,7 +583,7 @@ FocusScope {
             readonly property bool hoverDrop:host.dropPath===row.path&&dest
             Rectangle{anchors.fill:parent;anchors.margins:3;radius:12
                 color:entry.chosen||entry.hoverDrop?(desk.dark?"#374968":"#dceaff"):hit.containsMouse?desk.hover:"transparent"
-                border.color:entry.hoverDrop||v.located===entry.row.path?desk.accent:"transparent";border.width:2}
+                border.color:entry.hoverDrop||v.marks.indexOf(entry.row.path)>=0?desk.accent:"transparent";border.width:2}
             FilePicture{
                 id:pic;entry:entry.row
                 height:v.listing?(v.hits?46:34):80;width:v.listing?(v.hits?59:44):104

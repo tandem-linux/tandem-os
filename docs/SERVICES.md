@@ -23,7 +23,20 @@
 
 从清单应用把内容存为 Markdown 后，在创建、已修改或已归档的回执中点「在文件中显示」。桌面重新检查本机路径，打开所在目录并短暂描边。实际选取、删除和交给助手都需要另行操作。清单移到归档目录后会定位归档文件。原文件已移走时可返回状态页重新核对。
 
-专用的 Tandem Wayland 会话由 `platform/session/desktop.sh` 传入 `--file-manager`，尝试注册会话总线的 [FileManager1](https://wiki.freedesktop.org/Specifications/file-manager-interface/)。已有服务时不替换它。桌面本身的定位按钮独立工作。当前只支持 `ShowItems`、`ShowFolders` 单个本地 `file:` URI，忽略启动标识。尚不支持批量定位或属性窗口。
+专用的 Tandem Wayland 会话由 `platform/session/desktop.sh` 传入 `--file-manager`，尝试注册会话总线的 [FileManager1](https://wiki.freedesktop.org/Specifications/file-manager-interface/)。已有服务时不替换它。桌面本身的定位按钮独立工作。只接收本地 `file:` URI，忽略启动标识。
+
+- `ShowItems` 一次可传 1 至 16 项，同一父目录下的文件与子目录均可。窗口滚到第一项，符合条件的全部描边约 6.5 秒。若有重复、跨目录或不支持的路径，整批拒绝。为避免外部应用创建可操作的选区，此桌面以短时描边表示定位。
+- `ShowFolders` 只接收一个目录并显示其内容。
+- `ShowItemProperties` 只接收一个文件或子目录。只读面板显示请求时的名称、路径、类型、文件大小、修改时间、权限、UID 与 GID。属性取自已核验的文件描述符。按 Esc 或点「关闭」返回。需要改权限时，请自行选中文件按 **Ctrl+I**。
+
+可在专用登录会话中用下列命令查看文稿文件夹的属性。先确认目录存在、桌面在前台且没有其他操作。
+
+```sh
+gdbus call --session --dest org.freedesktop.FileManager1 \
+  --object-path /org/freedesktop/FileManager1 \
+  --method org.freedesktop.FileManager1.ShowItemProperties \
+  "['file://$HOME/Documents']" ''
+```
 
 范围为用户家目录所在本地文件系统内的可见、可读目录或普通文件。拒绝隐藏路径、链接、挂载边界、远端地址与特殊文件。外部定位需要用户处于活动且已解锁的会话，Tandem 桌面处于前台，未显示审批、欢迎页或其他面板。文件窗口有手选项、搜索或对话框，或位于其他工作区时不会切换过去。拒绝后不排队。正常的目录导航会更新窗口布局和返回历史。定位不会代用户打开文件、生成选区或授予助手访问权限。
 

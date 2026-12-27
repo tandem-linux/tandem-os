@@ -4,6 +4,7 @@
 #include <QDBusMessage>
 #include <QDBusReply>
 #include <QDir>
+#include <QDateTime>
 #include <QFile>
 #include <QPointer>
 #include <QScopedValueRollback>
@@ -18,7 +19,7 @@
 #include <unistd.h>
 #include <utility>
 
-// A single visible location in the current user's home. A request neither
+// One visible directory in the current user's home. A request neither
 // opens the file nor conveys an application/agent grant or a startup token.
 class FileManagerService final : public QObject, protected QDBusContext {
     Q_OBJECT
@@ -44,7 +45,7 @@ class FileManagerService final : public QObject, protected QDBusContext {
     static bool readable(int fd,bool folder) {
         return fd>=0 && ::faccessat(fd,"",R_OK|(folder?X_OK:0),AT_EMPTY_PATH)==0;
     }
-    static QString location(const QString &uri,bool item) {
+    static QString location(const QString &uri,bool item,QVariantMap *detail=nullptr) {
         if(uri.size()>16384 || !uri.startsWith("file:/",Qt::CaseInsensitive) ||
            uri.contains("%2f",Qt::CaseInsensitive))return {};
         const QUrl url(uri,QUrl::StrictMode);
@@ -84,12 +85,23 @@ class FileManagerService final : public QObject, protected QDBusContext {
         if(target.value<0 || ::fstat(target.value,&st))return {};
         const bool folder=S_ISDIR(st.st_mode);
         if(!folder && (!item || slash || !S_ISREG(st.st_mode)))return {};
-        return readable(target.value,folder)?file:QString();
+        if(!readable(target.value,folder))return {};
+        if(detail){
+            // Show the metadata of the descriptor we just validated. Never
+            // reopen a pathname for preview or invoke the permission editor.
+            *detail={{"path",file},{"name",file.mid(file.lastIndexOf('/')+1)},
+                     {"folder",folder},{"size",qlonglong(st.st_size)},
+                     {"permissions",QString::number(st.st_mode&07777,8).rightJustified(4,'0')},
+                     {"uid",st.st_uid},{"gid",st.st_gid},
+                     {"modified",QDateTime::fromSecsSinceEpoch(st.st_mtime).toString("yyyy-MM-dd HH:mm:ss")}};
+        }
+        return file;
     }
-    void request(const QStringList &uris,bool item) {
+    enum class Request { Items, Folder, Properties };
+    void request(const QStringList &uris,Request type) {
         if(!calledFromDBus())return;
-        if(uris.size()!=1) {
-            sendErrorReply(QDBusError::InvalidArgs,"Expected one local file URI");
+        if(uris.isEmpty() || uris.size()>(type==Request::Items?16:1)) {
+            sendErrorReply(QDBusError::InvalidArgs,"Unsupported number of local file URIs");
             return;
         }
         const auto owner=connection().interface()->serviceUid(message().service());
@@ -98,17 +110,28 @@ class FileManagerService final : public QObject, protected QDBusContext {
             sendErrorReply(QDBusError::AccessDenied,"File manager unavailable");
             return;
         }
-        const auto file=location(uris.first(),item);
-        if(file.isEmpty()){
-            sendErrorReply(QDBusError::InvalidArgs,"Unsupported file location");
-            return;
+        // Validate the whole batch before allowing any navigation. There
+        // is one visible pane, so every marked item must share its parent.
+        QString directory;
+        QStringList marks;
+        QVariantMap detail;
+        for(const auto &uri:uris){
+            const bool item=type!=Request::Folder;
+            const auto file=location(uri,item,type==Request::Properties?&detail:nullptr);
+            const auto parent=item?file.left(file.lastIndexOf('/')):file;
+            if(file.isEmpty() || (!directory.isEmpty() && parent!=directory) || marks.contains(file)){
+                sendErrorReply(QDBusError::InvalidArgs,"Unsupported file location");
+                return;
+            }
+            directory=parent;
+            if(item)marks.append(file);
         }
         QScopedValueRollback<bool> busy(dispatching,true);
         QVariant result;
-        if(root->metaObject()->indexOfMethod("showFileRequest(QVariant,QVariant)")<0 ||
-           !QMetaObject::invokeMethod(root,"showFileRequest",Qt::DirectConnection,
-                                      Q_RETURN_ARG(QVariant,result),Q_ARG(QVariant,QVariant(file)),
-                                      Q_ARG(QVariant,QVariant(item))) ||
+        if(root->metaObject()->indexOfMethod("showFileLocations(QVariant,QVariant,QVariant)")<0 ||
+           !QMetaObject::invokeMethod(root,"showFileLocations",Qt::DirectConnection,
+                                      Q_RETURN_ARG(QVariant,result),Q_ARG(QVariant,QVariant(directory)),
+                                      Q_ARG(QVariant,QVariant(marks)),Q_ARG(QVariant,QVariant(detail))) ||
            result.userType()!=QMetaType::Bool || !result.toBool())
             sendErrorReply(QDBusError::AccessDenied,"Desktop declined request");
     }
@@ -135,6 +158,7 @@ public:
     }
     void attach(QObject *desktop){root=desktop;}
 public slots:
-    Q_SCRIPTABLE void ShowItems(const QStringList &uris,const QString &){request(uris,true);}
-    Q_SCRIPTABLE void ShowFolders(const QStringList &uris,const QString &){request(uris,false);}
+    Q_SCRIPTABLE void ShowItems(const QStringList &uris,const QString &){request(uris,Request::Items);}
+    Q_SCRIPTABLE void ShowFolders(const QStringList &uris,const QString &){request(uris,Request::Folder);}
+    Q_SCRIPTABLE void ShowItemProperties(const QStringList &uris,const QString &){request(uris,Request::Properties);}
 };

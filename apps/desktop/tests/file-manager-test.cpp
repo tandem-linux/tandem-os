@@ -52,10 +52,18 @@ int main(int argc,char **argv) {
             property int calls: 0
             property string target: ""
             property bool item: false
-            function showFileRequest(file, isItem) {
+            property string directory: ""
+            property string locations: ""
+            property string properties: ""
+            function showFileLocations(folder,marks,detail) {
                 calls++
-                target=file
-                item=isItem
+                directory=folder
+                var paths=Array.prototype.slice.call(marks)
+                locations=paths.join("\n")
+                target=paths.length?paths[0]:folder
+                item=!!paths.length
+                properties=detail.path ? [detail.path,detail.name,detail.folder,detail.size,
+                         detail.permissions,detail.uid,detail.gid,detail.modified].join("|") : ""
                 return answer
             }
         })",QUrl());
@@ -110,11 +118,44 @@ int main(int argc,char **argv) {
         CHECK(gate->property("target")==dir && !gate->property("item").toBool());
         invoke("ShowFolders",{uri(home)});
         CHECK(gate->property("target")==home && !gate->property("item").toBool());
+        CHECK(gate->property("locations").toString().isEmpty());
+        QStringList batch{uri(file)},paths{file};
+        for(int i=1;i<=16;i++){
+            auto another=dir+"/"+QString::number(i)+".txt";
+            touch(another);
+            paths.append(another);
+            batch.append(uri(another));
+        }
+        invoke("ShowItems",batch.mid(0,16));
+        CHECK(gate->property("directory")==dir && gate->property("locations")==paths.mid(0,16).join('\n'));
+        invoke("ShowItems",batch,invalid);
+        invoke("ShowItems",{uri(file),uri(file)},invalid);
+        invoke("ShowItems",{uri(file),uri(dir+"/.hidden")},invalid);
+        invoke("ShowItems",{uri(file),uri(dir+"/alias")},invalid);
+        invoke("ShowFolders",{uri(home),uri(dir)},invalid);
+        invoke("ShowItemProperties",{},invalid);
+        invoke("ShowItemProperties",{uri(file),batch.last()},invalid);
+        invoke("ShowItemProperties",{uri(dir+"/alias")},invalid);
+        invoke("ShowItemProperties",{uri(dir+"/.hidden")},invalid);
+        invoke("ShowItemProperties",{uri(home)},invalid);
+        CHECK(!::chmod(QFile::encodeName(file).constData(),0640));
+        invoke("ShowItemProperties",{uri(file)});
+        CHECK(gate->property("directory")==dir && gate->property("locations")==file);
+        auto meta=gate->property("properties").toString().split('|');
+        CHECK(meta.size()==8 && meta[0]==file && meta[1]=="清单 #1%.md" && meta[2]=="false" &&
+              meta[3]=="4" && meta[4]=="0640" && meta[5]==QString::number(::getuid()) &&
+              meta[6]==QString::number(::getgid()) && meta[7].size()==19);
+        invoke("ShowItemProperties",{uri(dir)+"/"});
+        CHECK(gate->property("properties").toString().startsWith(dir+"|旅行 记录|true|"));
+        available=false;
+        invoke("ShowItemProperties",{uri(file)},denied);
+        invoke("ShowItems",batch.mid(0,2),denied);
+        available=true;
         gate->setProperty("answer",false);
         invoke("ShowItems",{uri(file)},denied);
         gate->setProperty("answer","true");
         invoke("ShowFolders",{uri(dir)},denied);
-        CHECK(gate->property("calls").toInt()==6);
+        CHECK(gate->property("calls").toInt()==9);
         gate->setProperty("answer",true);
         invoke("ShowItems",{},invalid);
         invoke("ShowItems",{uri(file),uri(dir)},invalid);
@@ -129,7 +170,7 @@ int main(int argc,char **argv) {
                 "file://remote.invalid"+uri(file).mid(7),"smb://remote.invalid/share","https://remote.invalid/",
                 "file:///"+QString(16384,'a')})
             invoke("ShowItems",{value},invalid);
-        CHECK(gate->property("calls").toInt()==6);
+        CHECK(gate->property("calls").toInt()==9);
         gate.reset();
         invoke("ShowFolders",{uri(dir)},denied);
     }

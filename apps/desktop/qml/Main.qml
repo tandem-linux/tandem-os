@@ -473,8 +473,8 @@ Item {
     }
     // FileManager1 is synchronous. Check every refusal before showApp()
     // can dismiss a prompt, restore a frame or change workspaces.
-    function showFileRequest(path,item){
-        return locateInFiles(path,item,false)
+    function showFileLocations(directory,marks,detail){
+        return locateInFiles(directory,Array.prototype.slice.call(marks),false,detail)
     }
     function revealMarkdown(){
         var path=inboxRunner.filePath
@@ -484,9 +484,9 @@ Item {
             toast("找不到这份清单，请重新核对")
             return
         }
-        if(!locateInFiles(path,true,true))toast("请先完成文件窗口中的操作，再试一次")
+        if(!locateInFiles(fileOps.parent(path),[path],true))toast("请先完成文件窗口中的操作，再试一次")
     }
-    function locateInFiles(path,item,manual){
+    function locateInFiles(directory,marks,manual,detail){
         if(!ready || !Window.active || !canActivatePreview || entry.visible ||
            panel!==(manual?"inbox":"") || menu.visible || tiles.modalOpen ||
            windowReview.visible || recovery.visible || recovery.deciding ||
@@ -504,7 +504,7 @@ Item {
                  !f.content.acceptsLocation(manual)))return false
         f=showApp("files")
         if(!f || !f.content || !f.content.ready)return false
-        f.content.showLocation(path,item)
+        f.content.showLocation(directory,marks,detail)
         return true
     }
     function showApp(id,arg,state){
