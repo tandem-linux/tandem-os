@@ -4,7 +4,7 @@ import re
 import time
 
 
-def exercise(vm, frame, save, click, chord):
+def desktop_checks(vm, frame, save, click, chord, prefix):
     def run(program, *args):
         rc, out, err = vm["execute"](["/bin/bash", "-euc", program, "--", *args])
         if rc:
@@ -13,7 +13,7 @@ def exercise(vm, frame, save, click, chord):
 
     def capture(name, pause=.6):
         time.sleep(pause)
-        save("review-" + name, frame())
+        save(prefix+"-" + name, frame())
 
     def verify_text(rect, text, lang="eng", psm=6):
         for scale in ("3", "5"):
@@ -53,6 +53,29 @@ PY
         x, y = map(int, result.split())
         print("Visible action", x, y, flush=True)
         return x, y
+
+    def setup_index():
+        chord("ctrl", "shift", "j")
+        capture("01-search", 1)
+        click(455, 536)
+        time.sleep(1.1)
+        click(837, 599)
+        time.sleep(.7)
+        click(238, 661)
+        verify_text("465,64 180x44", "Pictures", psm=7)
+        click(258, 743)
+        click(547, 482)
+        capture("02-index")
+        verify_text("500,342 271x32", "Pictures", psm=7)
+        click(906, 599)
+        time.sleep(6)
+        run("for i in {1..8}; do pgrep -xu tandem tesseract >/dev/null || break; sleep 1; done")
+
+    return run, capture, verify_text, button, setup_index
+
+
+def exercise(vm, frame, save, click, chord):
+    run, capture, verify_text, button, setup_index = desktop_checks(vm, frame, save, click, chord, "review")
 
     def verify(phase):
         return json.loads(run(r"""
@@ -123,21 +146,7 @@ PY
 
     run('test "$(ls /sys/class/net)" = lo; test "$(id -un)" = tandem')
     verify("empty")
-    chord("ctrl", "shift", "j")
-    capture("01-search", 1)
-    click(455, 536)
-    time.sleep(1.1)
-    click(837, 599)
-    time.sleep(.7)
-    click(238, 661)
-    verify_text("465,64 180x44", "Pictures", psm=7)
-    click(258, 743)
-    click(547, 482)
-    capture("02-index")
-    verify_text("500,342 271x32", "Pictures", psm=7)
-    click(906, 599)
-    time.sleep(6)
-    run("for i in {1..8}; do pgrep -xu tandem tesseract >/dev/null || break; sleep 1; done")
+    setup_index()
     chord("ctrl", "shift", "k")
     time.sleep(1)
     prompt = "把差旅报销截图交给出行备忘"

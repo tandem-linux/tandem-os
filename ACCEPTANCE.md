@@ -2,6 +2,25 @@
 
 本次在 Windows 的 Ubuntu WSL2 环境使用 QEMU 10.2.1 和 KVM，客体为 Debian 13.8 amd64、Linux 6.12.117。虚拟机从 QCOW2 自带的 EXTLINUX、内核及 initramfs 启动。默认没有网卡，未把宿主个人目录映射进虚拟机。测试使用 Qt 生成的示例图和独立写入层。
 
+## 2026-12-28 提醒与同名清单
+
+[复测步骤](DEVELOPMENT.md#从提醒继续原任务)使用 `H:\tandem-linux\vm-login\debian13-20261228-010116-KkrEFL`，桌面版本 `4.1.0~preview21+vm20261227170128`。对应桌面 `7a2e5d9` 的功能，镜像构建后为回执标题补了测试控件名。Windows 和 WSL 分别核对了以下摘要。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| tandem.qcow2 | `07456c41ee6985164f6dfd676b3bfc6655e877aa0add0fab8f9dc0a1fb69081f` |
+| tandem-desktop-vm.deb | `176f5f6cef89172ab39cbd92b0ea43a54bbd41e56f13cb687ab999dfa0246fe6` |
+
+以下记录均在 `H:\tandem-linux\vm-tests`。两轮登录虚拟机均已正常关机，临时写入层移除，基盘摘要不变。
+
+| 项目 | 证据目录 |
+| --- | --- |
+| 软件渲染 | `followup-login-20261228-010626-5Dlm1IfA` |
+| VirGL | `followup-login-gpu-20261228-010337-xWz61Ef1` |
+| Sway 浅色与深色，原手记与原图、重启、通知与源任务撤销 | `task-delivery-20261228-010238-WhFGFBXT` |
+
+登录版在客体的「图片」目录建索引，先生成一份含两张差旅凭证的清单，输入「2分钟后提醒我继续上次任务」。预览阶段日历无写入，确认后记录第一份清单的任务及应用编号。随后再次保存同名清单。等待实际时钟到期，点击通知横幅，再点「打开清单」。持久化的前台窗口编号属于第一份，两个清单的内容摘要均未变化，通知已读。记录见 `followup-04-review.png`、`followup-07-notification.png` 和 `followup-09-opened.png`。
+
 ## 2026-12-28 局部刷新对照
 
 [两轮测试](DEVELOPMENT.md#测量客体局部刷新)均在独立 Debian 13 KVM 写入层使用 SDDM、VirGL 和 1440 × 900 全屏 Foot。旧版 `004123-Ng2Om4` 和新版 `004635-HpwihA` 的日志依次位于 `H:\tandem-linux\vm-tests\refresh-login-gpu-20261228-005604-MF3wjsIx`、`refresh-login-gpu-20261228-005655-r9uACiBm`。每轮 36 次按键全部还原了预期颜色。两次关机后已清理写入层，基盘摘要不变。

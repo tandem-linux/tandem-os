@@ -110,6 +110,19 @@ sudo env TANDEM_QA_DESKTOP=reminder bash tests/lab-lock.sh "$disk" "$digest"
 sudo env TANDEM_QA_DESKTOP=reminder bash tests/lab-lock.sh "$disk" "$digest" gpu
 ```
 
+### 从提醒继续原任务
+
+任务中心保存手记、清单或两者后，可点「稍后提醒」，编辑日期与时间，保留「提醒我继续这项任务」。也可以从助手指定上次的结果。先核对标题，再确认保存提醒。通知会显示标题。点到期通知或在日历点「继续」可查看原来的回执，需再点一次才打开内容。原任务撤销后不会打开其他同名结果。
+
+以下测试需要支持任务中心与 OCR 的登录版，使用真实客体时钟和临时写入层。两次检索都要取得前台读取许可，保存两个同名清单，在第一个清单的提醒到期后点击横幅，检查打开的窗口编号及两份清单。每轮需等待提醒实际到期。
+
+```bash
+disk=/mnt/h/tandem-linux/vm-login/debian13-20261228-010116-KkrEFL/tandem.qcow2
+digest=07456c41ee6985164f6dfd676b3bfc6655e877aa0add0fab8f9dc0a1fb69081f
+sudo env TANDEM_QA_DESKTOP=followup bash tests/lab-lock.sh "$disk" "$digest"
+sudo env TANDEM_QA_DESKTOP=followup bash tests/lab-lock.sh "$disk" "$digest" gpu
+```
+
 ### 测量客体局部刷新
 
 在 WSL 中使用与 GPU 登录测试相同的 Pillow 环境。下面两轮在独立写入层的 Sway 工作区运行全屏 Foot 测试终端，不向已有窗口发送按键。终端接收一个按键就改变色块，WSL 查看器验证三个位置都符合预期后再发下一个键。每组 12 次，记录每次的包数、含包头字节数和从发键到还原预期画面的毫秒数。见[验收记录](ACCEPTANCE.md#2026-12-28-局部刷新对照)。
