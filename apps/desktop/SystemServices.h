@@ -33,6 +33,7 @@ public:
     TD_BOOL(wifiAvailable)
     TD_BOOL(wifi)
     TD_TEXT(wifiStatus)
+    TD_TEXT(wiredStatus)
     TD_BOOL(bluetoothAvailable)
     TD_BOOL(bluetooth)
     TD_TEXT(bluetoothStatus)
@@ -45,6 +46,7 @@ public:
     TD_INT(volume)
     TD_BOOL(muted)
     TD_TEXT(volumeStatus)
+    TD_TEXT(outputName)
     TD_BOOL(brightnessAvailable)
     TD_INT(brightness)
     TD_TEXT(brightnessStatus)
@@ -95,6 +97,7 @@ public:
         debounce(lightDelay,[this]{ writeLight(); },75);
         debounce(mediaDelay,[this]{ readPlayers(); },100);
         debounce(radioDelay,[this]{ readWifi(); readBluetooth(); },180);
+        debounce(batteryDelay,[this]{ readBattery(); },200);
         debounce(sessionDelay,[this]{ readSession(); readLocker(); },180);
         system.connect(timedate,timedatePath,properties,"PropertiesChanged",this,
                        SLOT(timePropertiesChanged(QString,QVariantMap,QStringList)));
@@ -185,6 +188,7 @@ public:
         desiredVolume=qBound(0,percent,100);
         volumeDelay.start(80);
     }
+    Q_INVOKABLE void refreshAudio() { if (!locked()) readAudio(); }
     Q_INVOKABLE void setMuted(bool mute) {
         if (!volumeAvailable()) return fail(volumeStatus());
         desiredMute=mute?1:0;
@@ -289,6 +293,7 @@ private slots:
         if (iface==playerIface && (fields.isEmpty() || fields.size()!=1 || !fields.contains("Position")))
             queue(mediaDelay);
         else if (iface.startsWith(nm) || iface.startsWith("org.bluez.")) queue(radioDelay);
+        else if (iface==upower || iface==upower+".Device") queue(batteryDelay);
         else if (iface==loginSession || (iface==manager &&
                  (fields.contains("PreparingForSleep") || fields.contains("PreparingForShutdown") ||
                   invalidated.contains("PreparingForSleep") || invalidated.contains("PreparingForShutdown"))))
@@ -300,6 +305,7 @@ private slots:
             releaseDevices();
         if (name.startsWith(playerPrefix)) queue(mediaDelay);
         else if (name==nm || name=="org.bluez") queue(radioDelay);
+        else if (name==upower) queue(batteryDelay);
         else if (name.endsWith("ScreenSaver")) invalidateSession();
     }
     void prepareSleep(bool active) { transitionPower(Sleep,active); }
@@ -328,13 +334,14 @@ private:
     Bus session=Bus::sessionBus(),system=Bus::systemBus();
     const QString properties="org.freedesktop.DBus.Properties";
     const QString timedate="org.freedesktop.timedate1",timedatePath="/org/freedesktop/timedate1";
+    const QString upower="org.freedesktop.UPower",powerPath="/org/freedesktop/UPower";
     const QString nm="org.freedesktop.NetworkManager",nmPath="/org/freedesktop/NetworkManager";
     const QString playerPrefix="org.mpris.MediaPlayer2.",playerPath="/org/mpris/MediaPlayer2",
                   playerIface="org.mpris.MediaPlayer2.Player";
     const QString login="org.freedesktop.login1",loginPath="/org/freedesktop/login1",
                   manager="org.freedesktop.login1.Manager",loginSession="org.freedesktop.login1.Session";
     QVariantMap state;
-    QTimer poll,notify,volumeDelay,lightDelay,mediaDelay,radioDelay,sessionDelay;
+    QTimer poll,notify,volumeDelay,lightDelay,mediaDelay,radioDelay,sessionDelay,batteryDelay;
     void put(const QString &key,const QVariant &v) {
         if (!state.contains(key) || state.value(key)!=v) { state[key]=v; queue(notify); }
     }
@@ -445,35 +452,68 @@ private:
         all(system,nm,nmPath,nm,[this,gen](Reply r){
             if (gen!=wifiGeneration) return;
             auto m=map(r);
-            if (!m.contains("WirelessEnabled")) return wifiState(false,false,"网络服务不可用");
-            if (!m.value("NetworkingEnabled",true).toBool()) return wifiState(false,false,"系统联网已停用");
+            if (!m.contains("WirelessEnabled") || !m.value("NetworkingEnabled",true).toBool()) {
+                put("wiredStatus",QString());
+                return wifiState(false,false,m.contains("WirelessEnabled")?"系统联网已停用":"网络服务不可用");
+            }
             const bool hardware=m.value("WirelessHardwareEnabled",true).toBool();
             auto devices=decode<QList<QDBusObjectPath>>(m.value("Devices"));
-            findWifi(gen,devices,hardware,m.value("WirelessEnabled").toBool());
+            readAdapters(gen,devices,hardware,m.value("WirelessEnabled").toBool());
         });
     }
-    void findWifi(int gen,QList<QDBusObjectPath> devices,bool hardware,bool enabled) {
-        if (devices.isEmpty()) return wifiState(false,false,"未检测到无线网卡");
-        QString path=devices.takeFirst().path();
-        all(system,nm,path,nm+".Device",[this,gen,devices,path,hardware,enabled](Reply r){
+    struct Adapters {
+        QString wirelessPath,ethernet;
+        QVariantMap wireless;
+        int rank=-1;
+    };
+    // Walk the list once, including Ethernet devices following a Wi-Fi device.
+    // An activated link does not establish internet access.
+    void readAdapters(int gen,QList<QDBusObjectPath> devices,bool hardware,bool enabled,
+                      std::shared_ptr<Adapters> found=std::make_shared<Adapters>()) {
+        if (devices.isEmpty()) {
+            put("wiredStatus",found->ethernet);
+            return showWifi(gen,found->wirelessPath,found->wireless,hardware,enabled);
+        }
+        const QString path=devices.takeFirst().path();
+        all(system,nm,path,nm+".Device",[this,gen,devices,path,hardware,enabled,found](Reply r){
             if (gen!=wifiGeneration) return;
-            auto dev=map(r);
-            if (dev.value("DeviceType").toInt()!=2) return findWifi(gen,devices,hardware,enabled);
-            if (!hardware) return wifiState(false,false,"硬件开关已关闭");
-            if (!dev.value("Managed",true).toBool()) return wifiState(false,false,"网卡未受管理");
-            if (!enabled) return wifiState(true,false,"已关闭");
-            wifiDevice=path;
-            const int s=dev.value("State").toInt();
-            if (s!=100) return wifiState(true,true,s>=40 && s<100?"正在连接":"已开启 · 未连接");
-            call(system,nm,path,properties,"Get",{nm+".Device.Wireless","ActiveAccessPoint"},[this,gen](Reply ap){
+            const auto dev=map(r);
+            const int type=dev.value("DeviceType").toInt();
+            if (type==2 && found->wirelessPath.isEmpty()) {
+                found->wirelessPath=path;
+                found->wireless=dev;
+            } else if (type==1) {
+                const int s=dev.value("State").toInt();
+                const bool managed=dev.value("Managed",true).toBool();
+                const int rank=!managed?0:s==100?3:s>=40 && s<100?2:1;
+                if (rank>found->rank) {
+                    found->rank=rank;
+                    QString name=dev.value("Interface").toString();
+                    if (!QRegularExpression("^[A-Za-z0-9_.:-]{1,15}$").match(name).hasMatch()) name.clear();
+                    found->ethernet=(name.isEmpty()?QString():name+"  ·  ")+
+                        (rank==3?"链路已连接":rank==2?"正在连接":rank==0?"未受管理":
+                         s==120?"连接失败":s==0?"状态未知":"未连接");
+                }
+            }
+            readAdapters(gen,devices,hardware,enabled,found);
+        });
+    }
+    void showWifi(int gen,QString path,const QVariantMap &dev,bool hardware,bool enabled) {
+        if (path.isEmpty()) return wifiState(false,false,"未检测到无线网卡");
+        if (!hardware) return wifiState(false,false,"硬件开关已关闭");
+        if (!dev.value("Managed",true).toBool()) return wifiState(false,false,"网卡未受管理");
+        if (!enabled) return wifiState(true,false,"已关闭");
+        wifiDevice=path;
+        const int s=dev.value("State").toInt();
+        if (s!=100) return wifiState(true,true,s>=40 && s<100?"正在连接":"已开启 · 未连接");
+        call(system,nm,path,properties,"Get",{nm+".Device.Wireless","ActiveAccessPoint"},[this,gen](Reply ap){
+            if (gen!=wifiGeneration) return;
+            QString apPath=first(ap).value<QDBusObjectPath>().path();
+            if (apPath.size()<2) return wifiState(true,true,"已连接");
+            call(system,nm,apPath,properties,"Get",{nm+".AccessPoint","Ssid"},[this,gen](Reply ssid){
                 if (gen!=wifiGeneration) return;
-                QString apPath=first(ap).value<QDBusObjectPath>().path();
-                if (apPath.size()<2) return wifiState(true,true,"已连接");
-                call(system,nm,apPath,properties,"Get",{nm+".AccessPoint","Ssid"},[this,gen](Reply ssid){
-                    if (gen!=wifiGeneration) return;
-                    QString name=QString::fromUtf8(first(ssid).toByteArray()).simplified();
-                    wifiState(true,true,name.isEmpty()?QString("已连接"):name);
-                });
+                QString name=QString::fromUtf8(first(ssid).toByteArray()).simplified();
+                wifiState(true,true,name.isEmpty()?QString("已连接"):name);
             });
         });
     }
@@ -501,8 +541,19 @@ private:
     }
 
     using Output=std::function<void(bool,QString)>;
-    QString audioTool;
-    int audioGeneration=0,desiredVolume=-1,desiredMute=-1;
+    struct Sink {
+        QString tool,id,name,serial,label;
+        bool pipewire=false;
+        bool dummy() const {
+            return name=="auto_null" || name.startsWith("auto_null.") ||
+                   name=="support.null-audio-sink" || label.compare("Dummy Output",Qt::CaseInsensitive)==0;
+        }
+        bool same(const Sink &other) const {
+            return !id.isEmpty() && !other.dummy() && tool==other.tool && pipewire==other.pipewire &&
+                   id==other.id && name==other.name && serial==other.serial;
+        }
+    } sink;
+    int desiredVolume=-1,desiredMute=-1;
     bool audioBusy=false;
     void toolCommand(QString executable,QStringList args,Output done,int timeout=2000) {
         auto p=new QProcess(this);
@@ -789,65 +840,138 @@ private:
         },6000);
     }
 
-    void audioState(QString tool,int level,bool mute) {
-        audioTool=tool;
-        put("volumeAvailable",!tool.isEmpty());
+    // Resolve the default once and use the concrete node for all reads.
+    // A null sink also answers get-volume, even without an output device.
+    void defaultSink(bool wp,std::function<void(Sink)> done) {
+        const auto tool=program(wp?"wpctl":"pactl");
+        if (tool.isEmpty()) return done({});
+        const QStringList args=wp?QStringList{"inspect","@DEFAULT_AUDIO_SINK@"}:QStringList{"get-default-sink"};
+        toolCommand(tool,args,[wp,tool,done](bool success,QString text){
+            if (!success) return done({});
+            Sink output;
+            output.tool=tool;
+            output.pipewire=wp;
+            if (wp) {
+                const auto match=QRegularExpression(R"(^id\s+(\d+),\s+type\s+PipeWire:Interface:Node\b)").match(text);
+                if (!match.hasMatch()) return done({});
+                output.id=match.captured(1);
+                QVariantMap props;
+                const QRegularExpression entry("^\\s*\\*?\\s*([\\w.-]+)\\s*=\\s*\"([^\"]*)\"\\s*$");
+                for (const auto &line:text.split('\n')) {
+                    const auto field=entry.match(line);
+                    if (field.hasMatch()) props.insert(field.captured(1),field.captured(2));
+                }
+                if (props.value("media.class")!="Audio/Sink") return done({});
+                output.name=props.value("node.name").toString();
+                output.label=props.value("node.description").toString().simplified().left(100);
+                output.serial=props.value("object.serial").toString();
+            } else {
+                if (!QRegularExpression("^[A-Za-z0-9_][A-Za-z0-9_.-]*$").match(text).hasMatch()) return done({});
+                output.id=output.name=text;
+            }
+            if (output.name.isEmpty()) return done({});
+            if (output.label.isEmpty()) output.label=output.name.left(100);
+            done(output);
+        });
+    }
+    void audioState(Sink output,int level,bool mute) {
+        audioBusy=false;
+        if (output.id.isEmpty() || output.dummy()) {
+            level=-1;mute=false;
+            put("volumeStatus",output.dummy()?"未检测到输出设备":"音频输出不可用");
+            output={};
+        } else put("volumeStatus",mute?QString("静音"):QString::number(level)+"%");
+        if ((desiredMute>=0 || desiredVolume>=0) && !sink.same(output)) {
+            desiredMute=desiredVolume=-1;
+            fail("音频输出已变化，请重新调节");
+        }
+        sink=output;
+        put("outputName",sink.label);
+        put("volumeAvailable",!sink.id.isEmpty());
         put("volume",level); put("muted",mute);
-        put("volumeStatus",tool.isEmpty()?QString("音频输出不可用"):mute?QString("静音"):
-            QString::number(level)+"%");
+        if (!volumeDelay.isActive()) writeVolume();
     }
     void readAudio() {
         if (audioBusy) return;
-        int gen=++audioGeneration;
-        QString wp=program("wpctl");
-        if (wp.isEmpty()) return readPulse(gen);
-        toolCommand(wp,{"get-volume","@DEFAULT_AUDIO_SINK@"},[this,gen,wp](bool success,QString text){
-            if (gen!=audioGeneration) return;
-            auto m=QRegularExpression(R"(Volume:\s*([\d.]+))").match(text);
-            bool valid=false;
-            double level=m.captured(1).toDouble(&valid);
-            if (!success || !valid || level>100) return readPulse(gen);
-            audioState(wp,qRound(level*100),text.contains("[MUTED]"));
+        audioBusy=true;
+        defaultSink(true,[this](Sink output){
+            if (output.id.isEmpty()) return readPulse();
+            if (output.dummy()) return audioState(output,-1,false);
+            toolCommand(output.tool,{"get-volume",output.id},[this,output](bool success,QString text){
+                const auto m=QRegularExpression(R"(^Volume:\s*(\d+(?:\.\d+)?)\s*(\[MUTED\])?$)").match(text);
+                bool valid=false;
+                double level=m.captured(1).toDouble(&valid);
+                if (!success || !valid || level>100) return readPulse();
+                audioState(output,qRound(level*100),!m.captured(2).isEmpty());
+            });
         });
     }
-    void readPulse(int gen) {
-        QString pa=program("pactl");
-        if (pa.isEmpty()) return audioState({},-1,false);
-        toolCommand(pa,{"get-sink-volume","@DEFAULT_SINK@"},[this,gen,pa](bool success,QString text){
-            if (gen!=audioGeneration) return;
-            auto m=QRegularExpression(R"((\d{1,4})%)").match(text);
-            if (!success || !m.hasMatch()) return audioState({},-1,false);
-            int level=m.captured(1).toInt();
-            toolCommand(pa,{"get-sink-mute","@DEFAULT_SINK@"},[this,gen,pa,level](bool success,QString text){
-                if (gen!=audioGeneration) return;
-                if (!success || (!text.endsWith("yes") && !text.endsWith("no")))
-                    return audioState({},-1,false);
-                audioState(pa,level,text.endsWith("yes"));
+    void readPulse() {
+        defaultSink(false,[this](Sink output){
+            if (output.id.isEmpty() || output.dummy()) return audioState(output,-1,false);
+            toolCommand(output.tool,{"get-sink-volume",output.id},[this,output](bool success,QString text){
+                auto m=QRegularExpression(R"((\d{1,4})%)").match(text);
+                if (!success || !m.hasMatch()) return audioState({},-1,false);
+                int level=m.captured(1).toInt();
+                toolCommand(output.tool,{"get-sink-mute",output.id},[this,output,level](bool success,QString text){
+                    if (!success || (text!="Mute: yes" && text!="Mute: no"))
+                        return audioState({},-1,false);
+                    audioState(output,level,text.endsWith("yes"));
+                });
             });
         });
     }
     void writeVolume() {
         if (audioBusy) return;
         if (desiredMute<0 && desiredVolume<0) return;
-        if (audioTool.isEmpty()) {
-            desiredVolume=desiredMute=-1;
-            return fail("音频输出不可用");
-        }
-        ++audioGeneration;
         audioBusy=true;
-        bool mute=desiredMute>=0;
-        QString arg=mute?QString::number(desiredMute):QString::number(desiredVolume)+"%";
-        if (mute) desiredMute=-1; else desiredVolume=-1;
-        const bool wp=audioTool==program("wpctl");
-        const QString verb=wp?(mute?"set-mute":"set-volume"):(mute?"set-sink-mute":"set-sink-volume");
-        const QString sink=wp?"@DEFAULT_AUDIO_SINK@":"@DEFAULT_SINK@";
-        toolCommand(audioTool,{verb,sink,arg},[this](bool success,QString){
-            audioBusy=false;
-            if (!success) fail("音量设置失败，请检查输出设备与权限");
-            if (desiredVolume>=0 || desiredMute>=0) writeVolume(); else readAudio();
+        defaultSink(sink.pipewire,[this](Sink output){
+            // A hotplug or external default change invalidates the old slider.
+            if (!sink.same(output)) {
+                desiredVolume=desiredMute=-1;
+                audioBusy=false;
+                fail("音频输出已变化，请重新调节");
+                return readAudio();
+            }
+            const bool mute=desiredMute>=0;
+            QString arg=mute?QString::number(desiredMute):QString::number(desiredVolume)+"%";
+            if (mute) desiredMute=-1; else desiredVolume=-1;
+            const QString verb=output.pipewire?(mute?"set-mute":"set-volume"):(mute?"set-sink-mute":"set-sink-volume");
+            toolCommand(output.tool,{verb,output.id,arg},[this](bool success,QString){
+                audioBusy=false;
+                if (!success) fail("音量设置失败，请检查输出设备与权限");
+                readAudio();
+            });
         });
     }
+    int batteryGeneration=0;
     void readBattery() {
+        // The display device aggregates power packs. It excludes peripheral
+        // batteries, e.g. the keyboard. No charger or power policy is changed.
+        const int gen=++batteryGeneration;
+        call(system,upower,powerPath+"/devices/DisplayDevice",properties,"GetAll",{upower+".Device"},
+             [this,gen](Reply reply){
+            if (gen!=batteryGeneration) return;
+            const auto data=map(reply);
+            const auto level=data.value("Percentage");
+            const int kind=data.value("Type").toInt();
+            if (data.value("IsPresent").toBool() && (kind==2 || kind==3) &&
+                level.type()==QVariant::Double && level.toDouble()>=0 && level.toDouble()<=100) {
+                const int percent=qRound(level.toDouble());
+                const int mode=data.value("State").toInt();
+                put("batteryAvailable",true);put("batteryPercent",percent);put("charging",mode==1);
+                put("batteryStatus",(kind==3?QString("UPS · "):QString())+
+                    (mode==1?QString("充电中 · "):mode==4?QString("已充满 · "):QString())+
+                    QString::number(percent)+"%");
+                return;
+            }
+            if (!ok(reply)) return readBatteryFiles({});
+            call(system,upower,powerPath,properties,"GetAll",{upower},[this,gen](Reply root){
+                if (gen==batteryGeneration) readBatteryFiles(map(root).value("OnBattery"));
+            });
+        },2400,false,true);
+    }
+    void readBatteryFiles(QVariant onBattery) {
         QDir supplies(rootPath("/sys/class/power_supply"));
         int count=0,sum=0;
         bool mains=false,full=true;
@@ -868,7 +992,9 @@ private:
         }
         int percent=count?qRound(double(sum)/count):-1;
         put("batteryAvailable",count>0); put("batteryPercent",percent); put("charging",mains);
-        put("batteryStatus",!count?QString("未检测到电池"):
+        const QString supply=onBattery.type()!=QVariant::Bool?"未检测到电池":
+            onBattery.toBool()?"电池供电":"未使用电池供电";
+        put("batteryStatus",!count?supply:
             (mains?QString("充电中 · "):full?QString("已充满 · "):QString())+QString::number(percent)+"%");
     }
     QString backlight;

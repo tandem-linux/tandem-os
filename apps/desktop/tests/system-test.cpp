@@ -18,10 +18,14 @@
 
 struct Fixture : QDBusVirtualObject {
     bool playing=true,wifi=true,bluetooth=true,locked=false;
+    bool wired=false;
+    int ethernetState=100;
     int next=0,saver=0,power=0;
     int sessionReads=0;
     int timeReads=0;
     QVariantMap timeProperties;
+    QVariantMap displayPower;
+    bool onBattery=false;
     bool holdManager=false;
     QList<QDBusMessage> held;
     QVariantMap idle{{"PreparingForSleep",false},{"PreparingForShutdown",false}};
@@ -44,6 +48,15 @@ struct Fixture : QDBusVirtualObject {
         auto send=[&](QVariant v){return bus.send(m.createReply(v));};
         auto prop=[&](QVariant v){return send(QVariant::fromValue(QDBusVariant(v)));};
         auto done=[&](){return bus.send(m.createReply());};
+        if (m.path().startsWith("/org/freedesktop/UPower")) {
+            VERIFY(method=="GetAll" && !m.isInteractiveAuthorizationAllowed());
+            if (iface=="org.freedesktop.UPower.Device") {
+                VERIFY(m.path()=="/org/freedesktop/UPower/devices/DisplayDevice");
+                return send(displayPower);
+            }
+            VERIFY(iface=="org.freedesktop.UPower");
+            return send(QVariantMap{{"OnBattery",onBattery}});
+        }
         if (m.path()=="/org/freedesktop/timedate1") {
             VERIFY(m.interface()=="org.freedesktop.DBus.Properties" && method=="GetAll");
             VERIFY(iface=="org.freedesktop.timedate1" && m.signature()=="s");
@@ -88,9 +101,14 @@ struct Fixture : QDBusVirtualObject {
             }
             if (iface=="org.freedesktop.NetworkManager") {
                 QList<QDBusObjectPath> devices{QDBusObjectPath("/devices/wlan")};
+                if (wired) devices<<QDBusObjectPath("/devices/other")<<QDBusObjectPath("/devices/wired");
                 return send(QVariantMap{{"WirelessEnabled",wifi},{"WirelessHardwareEnabled",true},
                         {"Devices",QVariant::fromValue(devices)}});
             }
+            if (iface=="org.freedesktop.NetworkManager.Device" && m.path()=="/devices/other")
+                return send(QVariantMap{{"DeviceType",uint(1)},{"State",uint(20)},{"Managed",false}});
+            if (iface=="org.freedesktop.NetworkManager.Device" && m.path()=="/devices/wired")
+                return send(QVariantMap{{"DeviceType",uint(1)},{"State",uint(ethernetState)},{"Interface","enp0s4"}});
             if (iface=="org.freedesktop.NetworkManager.Device")
                 return send(QVariantMap{{"DeviceType",uint(2)},{"State",uint(100)}});
             if (iface=="org.freedesktop.NetworkManager.Device.Wireless") {
@@ -390,6 +408,24 @@ int main(int argc,char **argv) {
             return 1;
         }
         QFile level(root.filePath("level")),mute(root.filePath("mute"));
+        const auto audio=qgetenv("TANDEM_TEST_AUDIO");
+        if (args[1]=="inspect") {
+            if (args.value(2)!="@DEFAULT_AUDIO_SINK@" || audio=="missing") return 1;
+            printf("id 42, type PipeWire:Interface:Node\n"
+                   "  * media.class = \"Audio/Sink\"\n"
+                   "  * node.name = \"%s\"\n"
+                   "    node.description = \"%s\"\n"
+                   "  * object.serial = \"%s\"\n",
+                   audio=="dummy"?"auto_null":"alsa_output.test",
+                   audio=="dummy-label"?"Dummy Output":audio=="switched"?"Headphones":"Test speakers",
+                   audio=="switched"?"301":"300");
+            return 0;
+        }
+        if (args[1]=="get-default-sink") {
+            puts(audio=="dummy"?"auto_null":"alsa_output.pulse");
+            return 0;
+        }
+        if (args.value(2)!=(args[1].contains("-sink-")?"alsa_output.pulse":"42")) return 1;
         if (args[1]=="get-sink-volume") {
             if (!level.open(QIODevice::ReadOnly)) return 1;
             printf("Volume: front-left: 12345 / %d%% / -1.00 dB\n",level.readAll().toInt());
@@ -408,9 +444,11 @@ int main(int argc,char **argv) {
         }
         if (args[1]!="set-volume" && args[1]!="set-mute") return 1;
         QFile &f=args[1]=="set-volume"?level:mute;
+        if (audio=="adjusted" && args[1]=="set-volume") args[3]="49%";
         return f.open(QIODevice::WriteOnly) && f.write(args.value(3).remove('%').toLatin1())>0 ? 0 : 1;
     }
     qunsetenv("TANDEM_TEST_TOOLS");
+    qunsetenv("TANDEM_TEST_AUDIO");
     qunsetenv("TANDEM_TEST_LOCK_FAIL");
     auto address=qgetenv("DBUS_SESSION_BUS_ADDRESS");
     VERIFY(!address.isEmpty() && address==qgetenv("DBUS_SYSTEM_BUS_ADDRESS"));
@@ -441,6 +479,24 @@ int main(int argc,char **argv) {
     api.lock();VERIFY(rejected==1 && failed==5);
     qInfo()<<"Unavailable state: OK";
     verifyTime(api,backend,bus);
+    VERIFY(bus.registerService("org.freedesktop.UPower"));
+    api.refresh();
+    WAIT(!api.batteryAvailable() && api.batteryStatus()=="未使用电池供电");
+    backend.displayPower={{"Type",uint(2)},{"IsPresent",true},{"Percentage",64.7},{"State",uint(1)}};
+    api.refresh();
+    WAIT(api.batteryAvailable() && api.batteryPercent()==65 && api.charging());
+    backend.displayPower["Type"]=uint(3);
+    backend.displayPower["State"]=uint(2);
+    api.refresh();
+    WAIT(!api.charging() && api.batteryStatus()=="UPS · 65%");
+    backend.displayPower["Percentage"]=145.0;
+    backend.onBattery=true;
+    api.refresh();
+    WAIT(!api.batteryAvailable() && api.batteryStatus()=="电池供电");
+    VERIFY(bus.unregisterService("org.freedesktop.UPower"));
+    api.refresh();
+    WAIT(api.batteryStatus()=="未检测到电池");
+    qInfo()<<"UPower: display battery, UPS, invalid value, external supply and service loss: OK";
     for (QString service : {"org.mpris.MediaPlayer2.test","org.freedesktop.NetworkManager","org.bluez",
                             "org.freedesktop.ScreenSaver","org.freedesktop.login1"})
         VERIFY(bus.registerService(service));
@@ -461,16 +517,46 @@ int main(int argc,char **argv) {
     WAIT(!api.mediaAvailable() && api.mediaTitle().isEmpty() && api.mediaPlayer().isEmpty());
     qInfo()<<"MPRIS metadata, playback, skip, no remote artwork, player exit: OK";
     WAIT(api.volumeAvailable() && api.volume()==53);
+    VERIFY(api.outputName()=="Test speakers" && !api.muted());
     api.setVolume(10);api.setVolume(67);api.setMuted(true);
     WAIT(api.volume()==67 && api.muted());
     api.setMuted(false);WAIT(!api.muted());
+    write("level","28");write("mute","1");
+    api.refreshAudio();
+    WAIT(api.volume()==28 && api.muted());
+    qputenv("TANDEM_TEST_AUDIO","adjusted");
+    api.setVolume(50);
+    WAIT(api.volume()==49 && api.muted());
+    for (const auto &mode:{"dummy","dummy-label","missing"}) {
+        qputenv("TANDEM_TEST_AUDIO",mode);
+        api.refreshAudio();
+        WAIT(!api.volumeAvailable() && api.volume()==-1 && api.outputName().isEmpty());
+        VERIFY(!api.muted());
+        qunsetenv("TANDEM_TEST_AUDIO");
+        api.refreshAudio();
+        WAIT(api.volumeAvailable() && api.volume()==49 && api.muted());
+    }
     VERIFY(api.brightnessAvailable() && api.brightness()==50);api.setBrightness(40);WAIT(api.brightness()==40);
     VERIFY(api.batteryAvailable() && api.charging() && api.batteryPercent()==79);
     qputenv("TANDEM_TEST_TOOLS","pactl");
     write("level","38");api.refresh();WAIT(api.volume()==38);
+    VERIFY(api.outputName()=="alsa_output.pulse");
     api.setVolume(56);api.setMuted(true);WAIT(api.volume()==56 && api.muted());
+    api.setMuted(false);WAIT(!api.muted());
+    qputenv("TANDEM_TEST_AUDIO","dummy");
+    api.refreshAudio();WAIT(!api.volumeAvailable());
+    qunsetenv("TANDEM_TEST_AUDIO");
+    api.refreshAudio();WAIT(api.volumeAvailable() && api.volume()==56);
     qInfo()<<"PipeWire, PulseAudio, mute, brightness, battery: OK";
     WAIT(api.wifiStatus()=="Test Wi-Fi" && api.bluetooth() && api.wifi());
+    VERIFY(api.wiredStatus().isEmpty());
+    backend.wired=true;api.refresh();
+    WAIT(api.wiredStatus()=="enp0s4  ·  链路已连接" && api.wifi());
+    backend.ethernetState=30;api.refresh();
+    WAIT(api.wiredStatus()=="enp0s4  ·  未连接" && api.wifi());
+    backend.wired=false;api.refresh();
+    WAIT(api.wiredStatus().isEmpty());
+    qInfo()<<"NetworkManager: independent Ethernet and Wi-Fi, unplug, removal: OK";
     auto generation=[&](){return api.deviceRows().first().toMap().value("generation").toInt();};
     auto scan=[&](const QString &kind){
         api.browseDevices(kind);
@@ -531,4 +617,12 @@ int main(int argc,char **argv) {
     qputenv("TANDEM_TEST_LOCK_FAIL","1");
     api.lock();WAIT(rejected==2 && !api.locked());
     qInfo()<<"swaylock readiness, exit and failure: OK";
+    qputenv("TANDEM_TEST_TOOLS","wpctl");
+    api.refreshAudio();WAIT(api.outputName()=="Test speakers");
+    const int before=failed;
+    qputenv("TANDEM_TEST_AUDIO","switched");
+    api.setVolume(9);
+    WAIT(failed==before+1 && api.outputName()=="Headphones");
+    VERIFY(api.volume()==56);
+    qInfo()<<"Audio external changes, adjusted readback, missing and dummy sinks, reused node ID: OK";
 }

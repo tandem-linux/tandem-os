@@ -31,6 +31,11 @@ Item {
         id:settings
         Column {
             Component.onCompleted:systemServices.refresh()
+            Timer {
+                interval:2000;repeat:true
+                running:parent.visible && desk.panel!=="controls" && !systemServices.locked
+                onTriggered:systemServices.refreshAudio()
+            }
             spacing:12
             Caption{text:"外观";px:15;strong:true}
             RowLayout {
@@ -64,6 +69,14 @@ Item {
                 WishButton {
                     objectName:"settingsAction_datetime";text:"查看详情";implicitHeight:29
                     Accessible.name:"查看日期与时间";onClicked:pane.dateOpen=true
+                }
+            }
+            RowLayout {
+                width:parent.width;spacing:12;visible:!!systemServices.wiredStatus
+                Caption {text:"有线网络";strong:true;px:15;Layout.fillWidth:true}
+                Caption {
+                    objectName:"settings-wired-status";text:systemServices.wiredStatus || ""
+                    color:desk.muted;px:13;Layout.maximumWidth:parent.width*.74
                 }
             }
             Column {
@@ -151,7 +164,16 @@ Item {
                         readonly property string status:key==="wifi"?systemServices.wifiStatus:key==="bluetooth"?systemServices.bluetoothStatus:
                             key==="brightness"?systemServices.brightnessStatus:key==="volume"||key==="mute"?systemServices.volumeStatus:
                             key==="battery"?systemServices.batteryStatus:""
-                        Caption{x:0;anchors.verticalCenter:parent.verticalCenter;width:parent.width*.4;px:14;text:row.label}
+                        Column {
+                            anchors.verticalCenter:parent.verticalCenter;width:parent.width*.4
+                            Caption{width:parent.width;px:14;text:row.label}
+                            Caption{
+                                objectName:"settingsDevice_"+row.key
+                                visible:row.key==="volume"&&row.available
+                                text:visible?systemServices.outputName:"";width:parent.width
+                                px:11;color:desk.muted
+                            }
+                        }
                         Row {
                             visible:row.isRange&&row.available;anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter;spacing:10
                             Slider {
@@ -163,7 +185,7 @@ Item {
                                     value:Math.max(slider.from,row.key==="brightness"?systemServices.brightness:systemServices.volume)
                                 }
                                 Timer {id:releaseDelay;interval:230}
-                                Accessible.name:row.label
+                                Accessible.name:row.label+(row.key==="volume"?" "+systemServices.outputName:"")
                                 onMoved:{
                                     releaseDelay.restart()
                                     if(row.key==="brightness")systemServices.setBrightness(Math.round(value))

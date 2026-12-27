@@ -49,6 +49,11 @@ Item {
     Behavior on height { enabled: panel.visible && !reduceMotion;NumberAnimation{duration:160;easing.type:Easing.OutCubic} }
 
     property real progress: 1
+    Timer {
+        interval:2000;repeat:true
+        running:panel.visible && !panel.detail && !systemServices.locked
+        onTriggered:systemServices.refreshAudio()
+    }
     onVisibleChanged: {
         enter.stop()
         if (visible) systemServices.refresh()
@@ -193,7 +198,7 @@ Item {
                 }
                 activeFocusOnTab:true
                 Accessible.role:Accessible.Slider
-                Accessible.name:sliderLabel.text+" "+status
+                Accessible.name:sliderLabel.text+" "+(index===1?systemServices.outputName+" ":"")+status
                 Accessible.onIncreaseAction:update(value+1)
                 Accessible.onDecreaseAction:update(value-1)
                 Keys.onLeftPressed:update(value-1)
@@ -224,6 +229,7 @@ Item {
                 }
                 Item {
                     id: rail
+                    visible:index===0 || slider.available
                     x:Math.round(panel.width*.263);width:parent.width-x-61;height:parent.height
                     opacity: slider.available ? 1 : .46
                     Rectangle {
@@ -256,7 +262,8 @@ Item {
                 }
                 Caption {
                     anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter
-                    text:slider.available?(index===1&&systemServices.muted?"静音":slider.value+"%"):"—"
+                    text:slider.available?(index===1&&systemServices.muted?"静音":slider.value+"%"):
+                         index===1?slider.status:"—"
                     Accessible.name:slider.status
                     color:desk.dark?"#cfd7e6":"#435368";px:panel.detailSize
                 }
