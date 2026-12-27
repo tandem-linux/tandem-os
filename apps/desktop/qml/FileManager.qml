@@ -45,7 +45,7 @@ FocusScope {
             if(d.path==="/"||!d.name)return
             var name=d.name.replace(/[\r\n\t]/g," ")
             if(d.removable && d.device==="/dev/"+name)name="移动卷 "+name
-            var row={id:"drive"+i,label:name,icon:"drive",path:d.mounted?d.path:"",device:d}
+            var row={id:"drive"+i,label:name,icon:d.uri?"server":"drive",path:d.mounted?d.path:"",device:d}
             if(d.removable)mobile.push(row)
             else others.push(row)
         })
@@ -59,12 +59,26 @@ FocusScope {
     function testState(){
         return {folder:view.place,folder2:second.place,split:split,tab:tab,tabs:tabs.length,current:secondActive?1:0,selected:view.selected,shown:view.shown.length,overlay:overlay,indexed:fileIndex.count,indexRoot:fileIndex.root,indexStatus:fileIndex.status,indexBusy:fileIndex.busy,indexRemote:fileIndex.remote,indexOnline:fileIndex.online,ocr:fileIndex.ocr,ocrReady:fileIndex.ocrAvailable,query:view.query,reference:!!view.reference,category:view.category,reading:view.loading,working:fileOps.busy,error:view.error}
     }
+    function networkAddress(p){
+        if(!p||p[0]!=="/")return ""
+        for(var i=0;i<volumes.length;i++){
+            var row=volumes[i]
+            if(!row.device.uri||!row.path||(p!==row.path&&p.indexOf(row.path+"/")!==0))continue
+            var suffix=p.slice(row.path.length).split("/").map(function(s){return encodeURIComponent(s)}).join("/")
+            return row.device.uri+suffix
+        }
+        return ""
+    }
     function name(p){
         if(historyStore.names[p])return historyStore.names[p]
         if(p==="/")return "文件系统"
         if(p==="@recent")return "最近修改"
         if(p==="trash:///")return "废纸篓"
         if(p===fileOps.home())return "个人文件"
+        for(var i=0;i<volumes.length;i++){
+            var row=volumes[i]
+            if(row.device.uri&&row.path===p)return row.label
+        }
         return p?p.split("/").pop():"文件"
     }
     function kindName(k){return ({folder:"文件夹",doc:"文稿",photo:"图片",archive:"压缩包",audio:"音频",video:"视频",other:"文件"})[k]||"文件"}
@@ -124,7 +138,7 @@ FocusScope {
         mountAction=detach?d.path:d.device
         mountIdentity=d.uri?"":d.identity||""
         mountShare=d.uri||""
-        mountLabel=row.label+(d.readOnly?"（只读）":"")+"  ·  "+(d.device||"网络卷")
+        mountLabel=d.uri||row.label+(d.readOnly?"（只读）":"")+"  ·  "+d.device
         dialog(detach?"unmount":"mount")
     }
     function sameVolume(){
@@ -143,6 +157,7 @@ FocusScope {
             })
         })
         knownMounts=current
+        if(!notes&&!archive&&!trash&&networkAddress(view.place))desk.setTitle("files",name(view.place))
         if(!lost.length||notes||trash)return
         function removed(path){
             return !!path&&lost.some(function(d){return path===d.path||path.startsWith(d.path+"/")})

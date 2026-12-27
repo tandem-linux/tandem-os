@@ -406,9 +406,10 @@ FocusScope {
             FileButton{objectName:"fm-up-"+v.side;iconName:"arrowup";tip:"上一级";visible:!v.collection;enabled:!v.virtualPlace&&v.place!=="/";onClicked:{host.activate(v);host.command("up")}}
         }
         FileButton {
-            objectName:"fm-path-"+v.side;leading:true;prominent:v.current&&host.split;tip:v.place+"  ·  输入路径"
+            readonly property string remoteAddress:host.networkAddress(v.place)
+            objectName:"fm-path-"+v.side;leading:true;prominent:v.current&&host.split;tip:(remoteAddress||v.place)+"  ·  输入路径"
             anchors.verticalCenter:parent.verticalCenter;anchors.left:nav.right;anchors.right:folderTools.left;pixels:12
-            text:v.collection?v.header:v.recent?(v.reference?"以图搜图":v.query?"全部索引":"最近修改"):v.trash?"系统废纸篓":v.place===fileOps.home()?"个人文件":v.place.indexOf(fileOps.home()+"/")===0?"~"+v.place.slice(fileOps.home().length):v.place
+            text:v.collection?v.header:v.recent?(v.reference?"以图搜图":v.query?"全部索引":"最近修改"):v.trash?"系统废纸篓":v.place===fileOps.home()?"个人文件":v.place.indexOf(fileOps.home()+"/")===0?"~"+v.place.slice(fileOps.home().length):remoteAddress||v.place
             onClicked:{host.activate(v);host.dialog("location")}
         }
         Row {

@@ -14,6 +14,7 @@ FocusScope{
     property bool saveVisits:true
     property bool clearMarks:false
     readonly property bool input:["new-folder","rename","connect","location"].indexOf(key)!==-1
+    readonly property bool guestOption:(key==="connect"||key==="location")&&/^smb:\/\/[^\/@]+\/[^\/]/i.test(nameInput.text)
     readonly property var entry:host.view.item
     property var detail:({})
     property string content:""
@@ -84,18 +85,19 @@ FocusScope{
         if(history){saveVisits=host.historyStore.recording;clearMarks=false}
         if(k==="index")loadIndex(true)
         if(quick||info)read()
-        nameInput.text=k==="rename"&&entry?entry.name:k==="location"?host.view.place:k==="new-folder"?"未命名文件夹":""
+        nameInput.text=k==="rename"&&entry?entry.name:k==="location"?(host.networkAddress(host.view.place)||host.view.place):k==="new-folder"?"未命名文件夹":""
         if(input){nameInput.forceActiveFocus();nameInput.selectAll()}else sheet.forceActiveFocus()
     }
     function shut(){
         if(quick)fileSupport.stopRead()
         host.overlay="";content="";detail={};host.view.forceActiveFocus()
     }
-    function accept(){
+    function accept(guest){
         var k=key,value=nameInput.text
         if(input&&!value.trim()){message="请填写内容";return}
         if((k==="new-folder"||k==="rename")&&(value.indexOf("/")>=0||value==="."||value==="..")){message="名称无效";return}
-        if(k==="location"&&value!=="~"&&!value.startsWith("~/")&&!value.startsWith("/")){message="路径需以 / 或 ~/ 开始";return}
+        if(k==="location"&&/^(smb|sftp):\/\//i.test(value))k="connect"
+        if(k==="location"&&value!=="~"&&!value.startsWith("~/")&&!value.startsWith("/")){message="请输入本机目录或共享地址";return}
         if(k==="connect"&&!/^(smb|sftp):\/\//i.test(value)){message="请输入 smb:// 或 sftp:// 地址";return}
         if(k==="new-folder")fileOps.mkdir(host.view.place,value)
         else if(k==="rename"){host.renameFrom=pending[0];fileOps.rename(pending[0],value)}
@@ -113,7 +115,7 @@ FocusScope{
             if(k==="mount"){host.mountOpen=true;fileOps.mount(host.mountAction,host.mountIdentity)}
             else fileOps.unmount(host.mountAction,host.mountIdentity)
         }
-        else if(k==="connect"){host.mountOpen=true;fileOps.connectShare(value)}
+        else if(k==="connect"){host.mountOpen=true;fileOps.connectShare(value,guest===true)}
         else if(k==="index"){
             if(!canApply)return
             if(confirmClear||explicitSelection||pendingOcr!==fileIndex.ocr){
@@ -178,9 +180,9 @@ FocusScope{
                     objectName:sheet.volume?"fm-volume-info":""
                     visible:!sheet.info&&!sheet.settings&&!sheet.history&&(!sheet.devices||!host.volumes.length);width:parent.width;wrapMode:Text.Wrap;elide:Text.ElideNone;px:13;color:desk.muted
                     text:sheet.key==="connect"?"使用系统已有凭据或认证代理。请勿在地址中填写密码。":
-                        sheet.key==="location"?"输入绝对路径，或使用 ~/ 访问个人目录。":
-                        sheet.key==="new-folder"?"创建于 "+host.view.place:sheet.key==="rename"?sheet.pending[0]||"":
-                        sheet.key==="transfer"?host.transferPaths.length+" 项  →  "+host.destination+"\n同名项目将跳过或报告冲突。":
+                        sheet.key==="location"?"输入本机目录、~/、sftp:// 或 smb:// 地址。请勿填写密码。":
+                        sheet.key==="new-folder"?"创建于 "+(host.networkAddress(host.view.place)||host.view.place):sheet.key==="rename"?host.networkAddress(sheet.pending[0])||sheet.pending[0]||"":
+                        sheet.key==="transfer"?host.transferPaths.length+" 项  →  "+(host.networkAddress(host.destination)||host.destination)+"\n同名项目将跳过或报告冲突。":
                         sheet.devices?"当前没有可用设备。":
                         sheet.volume?host.mountLabel+"\n"+(!sheet.volumeReady?"设备已变化或无法确认身份。请刷新后重新选择。":
                             sheet.key==="mount"?"挂载后，可在「文件」中浏览设备内容。":"请先保存并关闭设备上的文件，等待卸载完成。"):
@@ -275,8 +277,15 @@ FocusScope{
                 Caption{visible:!!sheet.message;width:parent.width;text:sheet.message;color:desk.dark?"#ffc3bd":"#a0352e";px:12}
             }
         }
+        FileButton{
+            objectName:"fm-guest";visible:sheet.guestOption;enabled:!fileOps.busy
+            x:14;anchors.verticalCenter:buttons.verticalCenter;quiet:true;prominent:true
+            text:buttons.x<160?"访客连接":"以访客身份连接"
+            tip:"仅用于允许访客访问的 SMB 共享"
+            onClicked:sheet.accept(true)
+        }
         Row{
-            anchors.right:parent.right;anchors.rightMargin:14;anchors.bottom:parent.bottom;anchors.bottomMargin:13;spacing:7
+            id:buttons;anchors.right:parent.right;anchors.rightMargin:14;anchors.bottom:parent.bottom;anchors.bottomMargin:13;spacing:7
             FileButton{visible:sheet.quick&&!host.view.trash&&!!sheet.entry&&sheet.entry.kind==="photo"&&box.width>=387;text:"查找相似";onClicked:{sheet.shut();host.command("similar")}}
             FileButton{visible:sheet.quick&&!host.view.trash;objectName:"fm-origin";text:"所在文件夹";onClicked:{sheet.shut();host.command("reveal")}}
             FileButton{visible:!sheet.quick;objectName:"fm-cancel";text:sheet.devices||sheet.settings&&!sheet.indexOnline?"关闭":"取消";onClicked:sheet.shut()}

@@ -54,7 +54,7 @@ Item{
             FileButton{
                 objectName:"fm-side-"+modelData.id
                 visible:!modelData.title;text:modelData.label||"";iconName:modelData.icon||"";leading:true
-                tip:modelData.device?text+(modelData.device.readOnly?"（只读）":"")+" · "+(modelData.path||"点击挂载"):
+                tip:modelData.device?modelData.device.uri||text+(modelData.device.readOnly?"（只读）":"")+" · "+(modelData.path||"点击挂载"):
                     modelData.path&&modelData.path.startsWith("/")?modelData.path:text
                 leftPadding:modelData.dot?34:0
                 Rectangle{visible:!!modelData.dot;color:modelData.dot||"transparent";width:9;height:9;radius:5;x:16;anchors.verticalCenter:parent.verticalCenter}
