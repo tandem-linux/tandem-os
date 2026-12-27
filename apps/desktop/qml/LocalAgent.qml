@@ -486,32 +486,24 @@ Glass {
         Caption {
             x:24;y:95;width:parent.width-48;height:46
             elide:Text.ElideNone;wrapMode:Text.Wrap;color:desk.muted;px:14;lineHeight:1.15
-            text:!sheet.task ? "正在识别你的请求。你可以随时取消。" :
+            text:!sheet.task ? "首次加载模型需要几秒钟。你可以随时取消。" :
                  sheet.task==="status" ? "仅读取自有窗口的应用名、布局和当前焦点，查询后断开。" :
                  sheet.photos ? "助手只读窗口布局和选图数量。照片仅在本机预览。\n确认后才会应用，断开即移除相册。" :
                  "助手可查看自有窗口布局。稍后会显示分屏预览，确认后才会调整窗口。"
         }
-        Row {
-            id:dots
-            x:24;y:170;spacing:5
-            visible:sheet.busy && !sheet.task
-            Repeater {
-                model:3
-                Rectangle {
-                    width:6;height:6;radius:3;color:sheet.blue
-                    SequentialAnimation on opacity {
-                        running:dots.visible && !reduceMotion;loops:Animation.Infinite
-                        PauseAnimation {duration:index*140}
-                        NumberAnimation {from:.35;to:1;duration:360;easing.type:Easing.InOutSine}
-                        NumberAnimation {from:1;to:.35;duration:360;easing.type:Easing.InOutSine}
-                        PauseAnimation {duration:500-index*140}
-                    }
-                }
-            }
+        // Leave the compositor idle between ticks while the CPU runs inference.
+        Timer {
+            id:elapsed
+            property int seconds:0
+            running:sheet.visible && sheet.busy && !sheet.task
+            interval:1000;repeat:true
+            onRunningChanged:seconds=0
+            onTriggered:seconds++
         }
         Caption {
-            x:dots.visible?65:24;y:155;height:36;px:13;color:sheet.blue;width:parent.width-242
-            text:sheet.pid>0 ? "本机进程  " + sheet.pid + "  ·  已核对" : sheet.task ? "正在核对进程…" : "模型未访问桌面"
+            x:24;y:155;height:36;px:13;color:sheet.blue;width:parent.width-(sheet.pid>0 ? 252 : 136)
+            text:sheet.pid>0 ? "本机进程  " + sheet.pid + "  ·  已核对" : sheet.task ? "正在核对进程…" :
+                 "模型只读取这句话" + (elapsed.seconds>0 ? "  ·  已等待 " + elapsed.seconds + " 秒" : "")
         }
         TileButton {
             x:parent.width-(sheet.pid>0 ? 220 : 104);y:155;height:36;width:80;radius:12
