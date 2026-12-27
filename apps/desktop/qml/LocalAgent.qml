@@ -1,7 +1,9 @@
 import QtQuick 2.15
 import QtQuick.Controls 2.15
+import QtQuick.Window 2.15
 import "TaskIntent.js" as Intent
 import "TaskPlan.js" as Plan
+import "TaskGoal.js" as Goal
 
 Glass {
     id: sheet
@@ -9,7 +11,7 @@ Glass {
     anchors.horizontalCenter: parent.horizontalCenter
     y: desk.barH + Math.round(desk.clamp(desk.height*.072, 16, 72))
     width: Math.min(556, desk.width-32)
-    height: busy ? 214 : hint.y + hint.height + 20
+    height: busy ? 214 : proposal ? options.y + options.height + 18 : hint.y + hint.height + 20
     radius: 26
     blur: 28
     shade: 1.4
@@ -34,6 +36,69 @@ Glass {
     property var listOrigin:null
     property var listRecord:null
     property string lastTask:""
+    property var proposal:null
+    readonly property bool indexReady: typeof fileIndex!=="undefined" && !!fileIndex &&
+        fileIndex.online && !!fileIndex.root && !!fileIndex.grantId
+    function sameList(){
+        return !!listOrigin && listOrigin===currentList() &&
+           desk.wishes.records[listOrigin.appId]===listRecord &&
+           !desk.wishes.taskEditors.some(function(e){return e.id===sheet.listOrigin.appId && !!e.editor})
+    }
+    // No paths, OCR results or task contents enter the planner. Only a live
+    // view can provide the references, after the user has picked an output.
+    function propose(){
+        return Goal.propose(field.text,{
+            images:desk.taskCenterEnabled,index:indexReady,inbox:desk.inboxEnabled,
+            selected:bound && origin.taskScopeCurrent()?origin.taskSelection.length:0,
+            hasSelection:!!origin && !!origin.selected.length,currentList:sameList()
+        },Intent.route,Plan.plan)
+    }
+    function offerGoal(){
+        if(!visible || busy || desk.panel!=="assistant" || field.text.length>160)return false
+        var result=propose()
+        if(!result)return false
+        feedback=""
+        if(!result.choices.length){
+            proposal=null
+            feedback=result.question
+            return true
+        }
+        var kind=result.choices[0].intent.kind
+        proposal={text:field.text,plan:result,kind:kind,focus:desk.active,space:desk.spaceIndex,
+                  grant:indexReady?fileIndex.grantId:"",revision:indexReady?fileIndex.revision:""}
+        return true
+    }
+    readonly property bool planCurrent: !proposal || (desk.taskCenterEnabled && !busy && Window.active &&
+        desk.active===proposal.focus && desk.spaceIndex===proposal.space &&
+        (proposal.kind==="inbox-current" ? sameList() :
+         indexReady && proposal.grant===fileIndex.grantId && proposal.revision===fileIndex.revision &&
+         (proposal.kind==="search" || (bound && origin.taskScopeCurrent()))))
+    function staleGoal(){
+        proposal=null
+        feedback="选区、清单或可用服务已变化，请重新打开助手。"
+    }
+    onPlanCurrentChanged:{
+        if(!planCurrent && visible && proposal){
+            // Revoke immediately, even if focus comes back before the next
+            // event. Clear outside the binding that reads the same proposal.
+            var revoked=proposal
+            revoked.invalid=true
+            Qt.callLater(function(){if(sheet.proposal===revoked)sheet.staleGoal()})
+        }
+    }
+    function chooseGoal(id){
+        if(!proposal || !visible || busy || desk.panel!=="assistant")return
+        if(proposal.invalid || !planCurrent || field.text!==proposal.text)return staleGoal()
+        var candidate=proposal.plan.choices.find(function(c){return c.id===id})
+        var current=propose()
+        var choice=current && current.choices.find(function(c){return c.id===id})
+        if(!choice || !candidate || JSON.stringify(choice)!==JSON.stringify(candidate))return staleGoal()
+        var intent=choice.intent
+        proposal=null
+        if(intent.kind==="inbox-current")continueTask(intent)
+        else if(intent.kind==="selection")forSelection(intent.output,true,intent.inbox)
+        else if(intent.kind==="search")desk.openTasks(intent.prompt,[],undefined,true)
+    }
     function latest(){
         var history=desk.tasks.history
         return history.length?history[0].taskId:""
@@ -56,9 +121,7 @@ Glass {
             if(desk.panel==="taskCenter")desk.tasks.resumeReceipt(id)
             return
         }
-        if(!listOrigin || listOrigin!==currentList() ||
-           desk.wishes.records[listOrigin.appId]!==listRecord ||
-           desk.wishes.taskEditors.some(function(e){return e.id===sheet.listOrigin.appId && !!e.editor})){
+        if(!sameList()){
             feedback="请先打开要核对的任务清单，完成编辑后再打开助手。"
             return
         }
@@ -103,6 +166,7 @@ Glass {
     }
     function submit(){
         if(visible && desk.panel==="assistant" && !busy && canSubmit && field.text.trim()){
+            if(proposal || offerGoal())return
             var intent=parseRequest()
             if(intent.kind==="reject"){feedback=intent.error;return}
             if(intent.kind==="inbox-current" || intent.kind==="resume-task"){continueTask(intent);return}
@@ -126,6 +190,7 @@ Glass {
         }
     }
     onVisibleChanged: {
+        proposal=null
         if(visible){
             listOrigin=currentList()
             listRecord=listOrigin?desk.wishes.records[listOrigin.appId]:null
@@ -167,11 +232,12 @@ Glass {
     // The fallback editor uses the same selection guard as direct dispatch.
     TaskButton {
         objectName:"local-assistant-tasks"
-        visible:desk.tasks.available && !sheet.busy && sheet.width>=380
+        visible:desk.tasks.available && !sheet.busy && !sheet.proposal && sheet.width>=380
         enabled:desk.taskCenterEnabled
         x:sheet.width-width-60;y:16;height:32;subtle:true;foreground:sheet.blue
         text:!field.text.trim() && sheet.bound?"整理选图":"任务中心"
         onClicked:{
+            if(!visible || sheet.proposal || sheet.offerGoal())return
             if(!field.text.trim()){
                 if(sheet.origin && sheet.epoch>=0 && sheet.bound)sheet.forSelection("note",false)
                 else desk.openTasks()
@@ -211,19 +277,27 @@ Glass {
                     (sheet.modelReady?"查找图片、整理手记，或调整窗口":"查找图片、整理手记或清单"):"想怎么整理桌面？"
                 Accessible.name:placeholderText
                 onAccepted:sheet.submit()
-                onTextEdited:sheet.feedback=""
+                onTextChanged:{sheet.proposal=null;sheet.feedback=""}
             }
             TileButton {
                 objectName:"local-assistant-submit"
                 x:parent.width-82;y:8;width:74;height:38;radius:11
                 text:"分析";bold:true;selected:true;activeColor:hovered ? "#245eac" : "#356eb6"
-                enabled:sheet.canSubmit && !!field.text.trim()
+                enabled:sheet.canSubmit && !!field.text.trim() && !sheet.proposal
                 onClicked:sheet.submit()
             }
         }
+        GoalReview {
+            id:options
+            x:22;y:126;width:parent.width-44
+            availableHeight:desk.height-sheet.y-y-36
+            plan:sheet.proposal?sheet.proposal.plan:null
+            onPicked:sheet.chooseGoal(choiceId)
+            onBack:{sheet.proposal=null;field.forceActiveFocus()}
+        }
         Row {
             id:windowSuggestions
-            x:22;y:126;spacing:8;visible:sheet.modelReady
+            x:22;y:126;spacing:8;visible:sheet.modelReady && !sheet.proposal
             Repeater {
                 model:[["查看窗口","看看当前窗口"],["左右分屏","把文件和手记并排显示"],
                        ["临时相册","把选中的照片做成相册"],["分屏和相册","把文件和手记左右分屏，用选中的照片做一个临时相册"]]
@@ -237,7 +311,7 @@ Glass {
         }
         Flow {
             id:taskSuggestions
-            x:22;y:windowSuggestions.visible?164:126;spacing:8;visible:sheet.imageReady
+            x:22;y:windowSuggestions.visible?164:126;spacing:8;visible:sheet.imageReady && !sheet.proposal
             width:parent.width-44
             Repeater {
                 model:[["手记和清单","找出差旅报销截图，整理成手记和核对清单","both"],
@@ -247,6 +321,9 @@ Glass {
                     .concat(desk.inboxEnabled?[["本机待办",sheet.listOrigin?"把当前清单的未完成项加入本机待办":
                         (sheet.bound?"把选中的图片":"找出差旅报销截图，")+"整理成手记和核对清单，再把未完成项加入本机待办","inbox"]]:[])
                     .concat(sheet.lastTask?[["继续上次任务","继续上次任务","resume"]]:[])
+                    .concat(sheet.bound || desk.inboxEnabled?[["先看方案",
+                        sheet.origin && sheet.origin.selected.length?"帮我整理一下":sheet.listOrigin?"把未完成项加入本机待办":
+                        "把差旅报销截图加入本机待办","plan"]]:[])
                 TileButton {
                     objectName:"local-task-"+modelData[2]
                     height:31;radius:11;px:sheet.width<380?12:13;text:modelData[0];fg:sheet.blue
@@ -260,7 +337,7 @@ Glass {
             id:renameSuggestions
             width:parent.width-44
             x:22;y:taskSuggestions.y+(taskSuggestions.visible?taskSuggestions.height+7:0)
-            spacing:8;visible:desk.renameAvailable
+            spacing:8;visible:desk.renameAvailable && !sheet.proposal
             Repeater {
                 model:[["local-rename","所选文件加前缀","给选中的文件加上前缀「差旅-」"],
                        ["local-rename-undo","撤销上次批量改名","撤销上次批量改名"]]
@@ -280,6 +357,7 @@ Glass {
         }
         Caption {
             id:hint
+            visible:!sheet.proposal
             objectName:"local-assistant-hint"
             x:24;y:renameSuggestions.y+(renameSuggestions.visible?renameSuggestions.height+13:6);px:13;height:Math.max(24,implicitHeight);color:desk.muted;width:parent.width-48
             elide:Text.ElideNone;wrapMode:Text.Wrap

@@ -4,16 +4,81 @@ import os
 import shutil
 
 
-def check_selection(run, tap, find, wait, home):
+def check_selection(run, tap, find, wait, home, capture):
     def assistant():
         run("key", key=75, mod=0x06000000)
         wait(lambda: find("local-assistant-input"))
 
-    def type_request(text):
+    def edit_request(text):
         tap("local-assistant-input")
         run("key", key=65, mod=0x04000000)
-        run("text", text=text)
+        if text:
+            run("text", text=text)
+        else:
+            run("key", key=0x01000003)  # Backspace removes the selected request.
+
+    def type_request(text):
+        edit_request(text)
         tap("local-assistant-submit")
+
+    def choose_selection_plan():
+        assistant()
+        inbox_available = bool(find("local-task-inbox"))
+        plans = ("note", "list", "both", "inbox")
+
+        def check_question(visible):
+            wait(lambda: bool(find("local-goal-question")) == visible)
+            state = run()
+            assert state["panel"] == "assistant" and state["files"]["selected"] == [str(home / "01.png")]
+            assert bool(find("local-goal-back")) == visible
+            for name in plans:
+                assert bool(find("local-goal-"+name)) == (visible and (name != "inbox" or inbox_available)), name
+            assert not any(find(name) for name in ("task-authorize", "task-item-0", "task-save", "inbox-create"))
+
+        prompt = "帮我整理一下"
+        tap("local-task-plan")
+        assert find("local-assistant-input")[1] == prompt
+        assert not find("local-goal-question")
+        tap("local-assistant-submit")
+        check_question(True)
+        run("key", key=0x01000004)
+        check_question(True)
+        capture("goal-selection")
+        edit_request("")
+        check_question(False)
+        assert find("local-assistant-input")[1] == ""
+        type_request(prompt)
+        check_question(True)
+        tap("local-goal-back")
+        check_question(False)
+        type_request(prompt)
+        check_question(True)
+        if inbox_available:
+            x, y = find("local-goal-inbox")[2:4]
+            tap("local-goal-inbox")
+            wait(lambda: find("task-authorize"))
+            # Repeating the click on the same spot must not grant a read.
+            for op in ("move", "press", "release"):
+                run(op, x=x, y=y)
+            assert find("task-authorize") and not find("task-item-0")
+            tap("task-cancel")
+            wait(lambda: not run()["panel"])
+            assistant()
+            type_request(prompt)
+            check_question(True)
+        tap("local-goal-list")
+
+    def check_selected_list():
+        wait(lambda: find("允许本次读取"))
+        assert find("task-authorize") and not find("允许本次查找")
+        assert not find("task-item-0") and not find("task-save")
+        tap("task-authorize")
+        wait(lambda: find("task-item-0"), 15)
+        assert not find("task-item-1") and find("预览清单")
+        tap("task-preview")
+        body = find("task-body")[1]
+        assert "01.png" in body and "02.png" not in body, body
+        tap("task-close")
 
     def preview_only(name, entry="fm-task"):
         tap(name)
@@ -56,17 +121,13 @@ def check_selection(run, tap, find, wait, home):
     print("PASS assistant rejects missing selection and deletion, transfers paired intent before consent", flush=True)
     preview_only("01.png")
     tap("task-close")
+    choose_selection_plan()
+    check_selected_list()
+    print("PASS assistant offers selection plans, cancels on edit or back, requires separate read approval", flush=True)
     assistant()
     tap("local-task-selected")
     tap("local-assistant-submit")
-    wait(lambda: find("允许本次读取"))
-    assert not find("task-item-0") and not find("允许本次查找")
-    tap("task-authorize")
-    wait(lambda: find("task-item-0"), 15)
-    assert not find("task-item-1") and find("预览清单")
-    tap("task-preview")
-    assert "01.png" in find("task-body")[1] and "02.png" not in find("task-body")[1]
-    tap("task-close")
+    check_selected_list()
     print("PASS assistant uses only the original selection, no broad search", flush=True)
     assistant()
     if find("local-task-inbox"):
@@ -117,6 +178,26 @@ def check_selection(run, tap, find, wait, home):
     os.replace(replacement, home / "03.png")
     wait(lambda: not run()["panel"])
     assert not find("task-save") and find("fm-task")[1] == "任务中心"
+    # Lose a bound selection while the plan is still on screen. An identical
+    # replacement is not a grant to read that file or search a wider scope.
+    tap("fm-side-recent")
+    wait(lambda: run()["files"]["folder"] == "@recent" and not run()["files"]["reading"])
+    tap("fm-side-home")
+    wait(lambda: run()["files"]["folder"] == str(home) and not run()["files"]["reading"])
+    tap("03.png")
+    wait(lambda: find("fm-task")[1] == "整理选图")
+    assistant()
+    type_request("整理这些图片")
+    wait(lambda: find("local-goal-note"))
+    shutil.copy2(home / "03.png", replacement)
+    os.replace(replacement, home / "03.png")
+    wait(lambda: not find("local-goal-note"))
+    assert not find("task-authorize") and not find("task-item-0") and not find("task-save")
+    if run()["panel"] == "assistant":
+        type_request("整理这些图片")
+        assert not find("local-goal-note") and not find("task-authorize")
+        tap("local-assistant-close")
+    print("PASS a same-name replacement invalidates the plan before selection approval", flush=True)
     tap("fm-side-recent")
     wait(lambda: run()["files"]["folder"] == "@recent" and not run()["files"]["reading"])
     print("PASS file query, selected index and folder rows, replacement closes bound draft", flush=True)

@@ -182,7 +182,7 @@ def exercise():
         check_move(run, tap, find, wait, home, capture)
         if os.environ.get("TANDEM_TEST_RENAME_ONLY") == "1":
             return
-    check_selection(run, tap, find, wait, home)
+    check_selection(run, tap, find, wait, home, capture)
 
     search("查找蓝色鲸鱼标本的截图")
     wait(lambda: find("task-submit"), 18)
@@ -304,6 +304,8 @@ def check_recovery():
     previous, = [line for line in path.read_bytes().splitlines(True) if line.startswith(key)]
     handoff = env.get("TANDEM_WINDOW_TEST") == "isolated"
     search("找出差旅报销截图，整理成手记和核对清单" + ("，再把未完成项加入本机待办" if handoff else ""))
+    wait(lambda: find("task-item-0") and find("task-item-1"), 15)
+    assert not find("task-item-2")
     tap("task-preview")
     tap("task-save")
     wait(lambda: find("task-open-list") and find("task-open-note"), 15)

@@ -25,6 +25,24 @@ def check_handoff(run, tap, find, wait, capture, start, stop, inbox):
         assert find("local-assistant-input")[1] == expected
         tap("local-assistant-submit")
 
+    def choose_inbox_plan(text):
+        assistant()
+        tap("local-task-plan")
+        assert find("local-assistant-input")[1] == text
+        assert not find("local-goal-inbox") and not find("task-authorize")
+        tap("local-assistant-submit")
+        wait(lambda: find("local-goal-question") and find("local-goal-inbox"))
+        assert run()["panel"] == "assistant" and not rows()
+        assert not any(find(name) for name in ("task-authorize", "task-item-0", "task-save",
+                                               "inbox-create", "inbox-undo"))
+        capture("goal-current" if "未完成项" in text else "goal-search")
+        tap("local-goal-inbox")
+
+    def check_inbox_draft():
+        wait(lambda: find("inbox-create"))
+        assert "02.png" in find("inbox-item-0")[1] and "01.png" in find("inbox-item-1")[1]
+        assert not find("inbox-item-2") and not find("task-authorize") and not rows()
+
     def resume():
         request("resume", "继续上次任务")
         wait(lambda: find("task-review-inbox"))
@@ -47,6 +65,12 @@ def check_handoff(run, tap, find, wait, capture, start, stop, inbox):
     wait(lambda: "请先打开" in find("local-assistant-hint")[1])
     assert not find("inbox-create")
     tap("local-assistant-close")
+    choose_inbox_plan("把差旅报销截图加入本机待办")
+    wait(lambda: find("task-authorize"))
+    assert find("允许本次查找") and not find("允许本次读取")
+    assert not find("task-item-0") and not find("task-save") and not rows()
+    tap("task-cancel")
+    wait(lambda: not run()["panel"])
     request("inbox", "找出差旅报销截图，整理成手记和核对清单，再把未完成项加入本机待办")
     assert find("允许本次查找")
     capture("handoff-plan")
@@ -64,9 +88,7 @@ def check_handoff(run, tap, find, wait, capture, start, stop, inbox):
     assert not rows() and not find("inbox-create")
     capture("handoff-receipt")
     tap("task-review-inbox")
-    wait(lambda: find("inbox-create"))
-    assert "02.png" in find("inbox-item-0")[1] and "01.png" in find("inbox-item-1")[1]
-    assert not find("inbox-item-2") and not rows()
+    check_inbox_draft()
     capture("handoff-review")
     tap("inbox-close")
     assert not rows()
@@ -95,8 +117,14 @@ def check_handoff(run, tap, find, wait, capture, start, stop, inbox):
     assert not rows()
     capture("handoff-resumed")
     tap("task-review-inbox")
-    wait(lambda: find("inbox-create"))
-    assert not rows()
+    check_inbox_draft()
+    tap("inbox-close")
+    current = run()["active"]
+    assert current.startswith("generated:")
+    choose_inbox_plan("把未完成项加入本机待办")
+    check_inbox_draft()
+    assert run()["active"] == current
+    print("PASS Inbox plans require an explicit choice and separate image or checklist approval", flush=True)
     tap("inbox-create")
     wait(lambda: find("已创建 2 项待办"))
     row, = rows()
