@@ -107,6 +107,7 @@ def exercise(home):
         assert call({"op_id": d["op_id"], "confirm": "apply"})["status"] == "changed"
         assert a.read_text() == "本机修改" and not aa.exists()
     print("PASS selected-only write, fresh host, inverse approval, inode equality and external edit")
+    exercise_moves(home, folder, a, b, c)
     # Both adapters use the same launcher, but separate grants, manifests and stores.
     request = {"op_id": str(uuid.uuid4()), "title": "行程", "items": ["凭证"]}
     with host(home, "inbox_host.py") as call:
@@ -116,6 +117,69 @@ def exercise(home):
         assert call(request)["status"] == "created"
         assert call({"op_id": request["op_id"], "confirm": "undo"})["status"] == "undone"
     print("PASS Inbox review and archive with the shared launcher")
+
+
+def exercise_moves(home, folder, a, b, c):
+    target = home/"工作 资料"
+    target.mkdir()
+    latest = {"mode": "latest_move"}
+    other = {"mode": "latest"}
+    before = {f.name: (f.stat().st_ino, f.read_bytes()) for f in (a, b, c)}
+
+    def proposal():
+        st = target.stat()
+        dest = dict(path=str(target), version=f"{st.st_dev}:{st.st_ino}:{st.st_ctime_ns}")
+        return dict(mode="move", refs=[bind(a), bind(b)], destination=dest)
+
+    with host(home) as call:
+        assert call(latest)["status"] == "empty"
+    with host(home) as call:
+        call(dict(proposal(), prefix="偷偷改名-"), rejected=True)
+    with host(home) as call:
+        row = call(proposal())
+        assert row["status"] == "draft" and row["target"] == str(target)
+        call(dict(confirm="apply", op_id=row["op_id"], destination=str(home)), rejected=True)
+    with host(home) as call:
+        row = call(proposal())
+        duplicate = target/b.name
+        duplicate.write_text("keep")
+        assert call(dict(confirm="apply", op_id=row["op_id"]))["status"] == "conflict"
+        assert duplicate.read_text() == "keep" and a.exists() and b.exists()
+        duplicate.unlink()
+    with host(home) as call:
+        row = call(proposal())
+        target.rename(home/"old")
+        target.mkdir()
+        assert call(dict(confirm="apply", op_id=row["op_id"]))["status"] == "changed"
+        assert not list(target.iterdir()) and not list((home/"old").iterdir())
+    print("PASS private move refusal on extended request, redirected approval, collision and replaced folder")
+    with host(home) as call:
+        row = call(proposal())
+        assert row["folder"] == str(folder) and row["target"] == str(target)
+        assert row["items"] == [dict(before=f.name, after=f.name) for f in (a, b)]
+        move = call(dict(confirm="apply", op_id=row["op_id"]))
+        assert move["status"] == "applied" and move["count"] == 2
+    assert list(folder.iterdir()) == [c]
+    assert sorted(f.name for f in target.iterdir()) == sorted((a.name, b.name))
+    with host(home) as call:
+        wrong = call(other)
+        assert wrong["status"] == "other" and not wrong["items"] and not wrong["folder"]
+    with host(home) as call:
+        draft = call(dict(mode="preview", refs=[bind(target/a.name)], prefix="出差-"))
+        renamed = call(dict(confirm="apply", op_id=draft["op_id"]))
+        assert renamed["status"] == "applied"
+    with host(home) as call:
+        wrong = call(latest)
+        assert wrong["status"] == "other" and not wrong["items"] and not wrong["target"]
+    with host(home) as call:
+        assert call(other) == renamed
+        assert call(dict(confirm="undo", op_id=renamed["op_id"]))["status"] == "undone"
+    with host(home) as call:
+        assert call(latest) == move
+        assert call(dict(confirm="undo", op_id=move["op_id"]))["status"] == "undone"
+    assert not list(target.iterdir())
+    assert before == {f.name: (f.stat().st_ino, f.read_bytes()) for f in folder.iterdir()}
+    print("PASS ordered restore across move and rename via separate hosts, untouched bystander")
 
 
 if __name__ == "__main__":

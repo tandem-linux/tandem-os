@@ -18,7 +18,7 @@ Button {
     hoverEnabled:true
     opacity:enabled?1:.35
     Accessible.name:tip
-    ToolTip.visible: hovered&&tip!==""&&(!text||label.truncated||tip!==text)
+    ToolTip.visible: hovered&&!desk.panel&&tip!==""&&(!text||label.truncated||tip!==text)
     ToolTip.text:tip
     ToolTip.delay:620
     background:Rectangle {

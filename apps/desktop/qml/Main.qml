@@ -122,18 +122,20 @@ Item {
     property bool ready:false
     readonly property var renameChannel:typeof renameSession!=="undefined"?renameSession:null
     readonly property bool renameAvailable:!!renameChannel && renameChannel.available
+    readonly property bool moveAvailable:renameAvailable && typeof renameChannel.bindDirectory==="function" &&
+        typeof renameChannel.previewMove==="function" && typeof renameChannel.latestMove==="function"
     readonly property bool renameEnabled:renameAvailable && ready && Window.active && !systemServices.locked &&
         !inWelcome && !requestedPower && !tiles.modalOpen && !windowActions.hosting &&
         !windowActions.localBusy && !fileOps.busy
-    function openRename(source,prefix,undo){
-        if(!renameEnabled)return
+    function openRename(source,prefix,undo,move){
+        if(!renameEnabled || (move && !moveAvailable))return
         if(!undo && (!source || source!==taskView || !source.renameScope ||
                      !source.renameSelection.length || source.renameSelection.length!==source.selected.length)){
             toast("请在个人文件夹中重新选中 1 至 32 个普通文件")
             return
         }
         openPanel("rename")
-        if(panel==="rename")renameSheet.begin(source,prefix,undo)
+        if(panel==="rename")renameSheet.begin(source,prefix,undo,move)
     }
     readonly property bool assistantInstalled: windowActions.localAvailable===true || taskRunner.available || renameAvailable
     readonly property bool assistantEnabled: assistantInstalled && !windowActions.hosting && !desk.inWelcome && !systemServices.locked && !desk.requestedPower && !tiles.modalOpen

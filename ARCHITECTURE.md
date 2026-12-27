@@ -75,7 +75,16 @@ flowchart TD
 
 [RenameSession](apps/desktop/RenameSession.h) 仅在已登录的普通 Wayland 桌面或隔离测试中启用。用户在真实目录中选中文件时，Qt 记录文件和父目录身份。临时对象随窗口、选区和会话失效。确认时再次查询 login1 的会话和电源状态。
 
-[文件宿主](apps/desktop/tools/rename_host.py) 与本机待办共用[启动逻辑](apps/desktop/tools/private_aci.py)。每次复核都启动独立的 UDS 管理器和指定提供方，核对动作清单、签名和注册代次。桌面选区经只读封存的内存文件交给提供方。ACI 客户端仅用本次作用域编号调用 `preview_rename` 或 `latest_rename`，随后需持用户已复核的操作编号，经 Workflow 确认后调用 `rename_selected` 或 `undo_rename`。动作输入没有目录和文件名参数。名称对仅在本次私有会话中回传供用户核对。
+[文件宿主](apps/desktop/tools/rename_host.py) 与本机待办共用[启动逻辑](apps/desktop/tools/private_aci.py)。每次复核都启动独立的 UDS 管理器和指定提供方，核对动作清单、签名和注册代次。桌面选区和已绑定的目标目录经封存的内存文件交给提供方。ACI 的读取动作仅接收本次作用域编号，写入动作还需用户复核过的操作编号和 Workflow 审批。文件名和目录只能随复核结果返回，动作输入不接受路径。
+
+| 请求 | 只读复核 | 通过审批后执行 |
+| --- | --- | --- |
+| 给选中的文件加前缀 | `preview_rename` | `rename_selected` |
+| 撤销最近一次改名 | `latest_rename` | `undo_rename` |
+| 移动选中的文件 | `preview_move` | `move_selected` |
+| 撤销最近一次移动 | `latest_move` | `undo_move` |
+
+移动目标由实际打开的另一栏或本机常用目录解析。审批同时绑定双方目录。改名动作升级至版本 2，新增的移动动作为版本 1。所有结果带 `target`，改名返回空字符串。两类操作使用同一个撤销栈。若最近一批属于另一种操作，返回 `other` 并隐藏该批文件信息，用户需另行发起正确类型的复核。
 
 写入由[文件事务层](services/file-actions/STORE.md)逐个提交。桌面关闭写入管道时，提供方在下一次文件操作前收到撤权。进程退出后必须重新复核最近一批。临时审批不会跨越重启。
 

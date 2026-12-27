@@ -15,6 +15,7 @@ from activation import Activation
 from task_outputs import check_outputs
 from task_selection import check_selection
 from task_rename import check_rename
+from task_move import check_move
 
 BASE = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
@@ -173,6 +174,7 @@ def exercise():
     original = photos()
     if env.get("TANDEM_WINDOW_TEST") == "isolated":
         check_rename(run, tap, find, wait, home, capture, sleep_fixture)
+        check_move(run, tap, find, wait, home, capture)
         if os.environ.get("TANDEM_TEST_RENAME_ONLY") == "1":
             return
     check_selection(run, tap, find, wait, home)

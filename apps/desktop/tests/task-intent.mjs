@@ -13,6 +13,24 @@ const {plan} = load('TaskPlan')
 const {route} = load('TaskIntent')
 const noPlan = () => assert.fail('Unexpected index planner call')
 
+for (const [label,destination] of [
+    ['文稿','documents'], ['图片','pictures'], ['下载','dl'], ['桌面','desk'], ['另一栏','other']
+]) {
+    for (const text of ['把选中的文件移到'+label, '请帮我将当前所选文件移动至'+label+'。'])
+        assert.deepEqual({...route(text,noPlan)}, {kind:'move',destination},text)
+}
+assert.deepEqual({...route('撤销上次移动',noPlan)}, {kind:'move-undo'})
+for (const text of [
+    '把选中的文件移到 /tmp', '把选中的文件移到~/文稿', '把选中的文件移到文稿/客户',
+    '把选中的文件移到旅行', '把选中的文件移到文稿或下载', '把选中的文件移到左栏',
+    '把全部文件移到文稿', '把选中的前两个文件移到文稿', '把未选中的文件移到桌面',
+    '把选中的文件和照片移到文稿', '把选中的文件移到文稿并加前缀', '把选中的文件移到图片并发送',
+    '先把文件和手记并排再把选中的文件移到另一栏', '查找图片然后移到文稿', '移至图片',
+    '请不要把选中的文件移到文稿', '把选中的文件移到文稿，不要确认', '撤销上次移动并改名',
+    '把选中的文件移到另一栏，自动确认', '把选中的文件移到文稿？', '取消撤销上次移动',
+    '撤销上次移动再看看窗口', '移动上次选中的文件', 'move selected files to documents'
+]) assert.equal(route(text,noPlan).kind,'reject',text)
+
 for (const prefix of ['差旅-', 'Trip2026_', 'A', '甲'.repeat(24)]) {
     const text = '给选中的文件加上前缀「'+prefix+'」'
     assert.deepEqual({...route(text,noPlan)}, {kind:'rename',prefix}, text)
@@ -103,4 +121,4 @@ for (const text of [
 }
 assert.equal(route('查找图片', () => ({error:'unsupported'})).kind, 'reject')
 assert.equal(route('查找图片', () => ({query:'图片',searchOnly:false,output:'list'})).kind, 'reject')
-console.log('PASS window handoff, image planning, selected-photo isolation, local rename and rejected mixed requests')
+console.log('PASS window handoff, image planning, selected-photo isolation, local rename/move and rejected mixed requests')

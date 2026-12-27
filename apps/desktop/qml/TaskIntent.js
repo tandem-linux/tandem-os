@@ -56,6 +56,16 @@ function route(text,plan) {
         if(rename && validRenamePrefix(rename[1]))return {kind:"rename",prefix:rename[1]}
         return reject("请单独说“给选中的文件加上前缀「差旅-」”或“撤销上次批量改名”。前缀限 1–24 个汉字、英文字母、数字、_ 或 -。")
     }
+    // Only a closed set of destination identifiers crosses this boundary.
+    // The desktop resolves the real folder when the user requests a preview.
+    if(command==="撤销上次移动")return {kind:"move-undo"}
+    var move=/^[把将](?:当前)?(?:选中的|所选的?|已选的?)文件移(?:动)?[到至](文稿|图片|下载|桌面|另一栏)$/.exec(command)
+    if(move){
+        var destinations={"文稿":"documents","图片":"pictures","下载":"dl","桌面":"desk","另一栏":"other"}
+        return {kind:"move",destination:destinations[move[1]]}
+    }
+    if(/移\s*(?:动|到|至|入|往)|挪\s*(?:到|至)|另\s*一\s*栏|\bmove\b/i.test(text))
+        return reject("请单独说“把选中的文件移到文稿”或“撤销上次移动”。可选文稿、图片、下载、桌面或另一栏。")
     var s=text.trim().replace(/ +/g," ").replace(/([\u3000-\u9fff]) /g,"$1").replace(/ ([\u3000-\u9fff])/g,"$1")
         .replace(/[。！!.]+$/,"").replace(/^(?:请|麻烦)?(?:帮我|给我|帮忙)?/,"").replace(/[吧呗]$/,"")
     var compact=s.replace(/\s/g,"")

@@ -1,4 +1,4 @@
-"""Linux prefix rename transactions. A preview is never a durable grant."""
+"""Linux prefix and same-device move transactions. A preview is never a durable grant."""
 from contextlib import contextmanager
 import ctypes
 import fcntl
@@ -81,12 +81,13 @@ def _directory(path, *, home=None, create=False):
         os.close(fd)
 
 
-def _move(fd, old, new):
+def _move(fd, old, new, destination=None):
     rename = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
     if rename is None:
         raise RuntimeError("renameat2 unavailable")
     rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
-    if rename(fd, os.fsencode(old), fd, os.fsencode(new), 1):  # RENAME_NOREPLACE
+    out = fd if destination is None else destination
+    if rename(fd, os.fsencode(old), out, os.fsencode(new), 1):  # RENAME_NOREPLACE
         number = ctypes.get_errno()
         raise OSError(number, os.strerror(number))
 
@@ -178,13 +179,37 @@ class _History:
         self.raw = raw
 
 
-def _result(batch=None, status="empty", *, remaining=False):
+def _kind(batch):
+    # The original version-one rename rows have no destination field.
+    return "move" if "target" in batch else "rename"
+
+
+def _result(batch=None, status="empty", *, remaining=False, kind="rename"):
     if not batch:
-        return {"op_id": "", "status": status, "folder": "", "items": [], "count": 0}
+        result = {"op_id": "", "status": status, "folder": "", "items": [], "count": 0}
+        if kind == "move":
+            result["target"] = ""
+        return result
     items = batch["items"][:batch["count"]] if remaining else batch["items"]
-    return {"op_id": batch["op_id"], "status": status, "folder": batch["folder"],
-            "items": [{"before": row["before"], "after": row["after"]} for row in items],
-            "count": batch["count"]}
+    result = {"op_id": batch["op_id"], "status": status, "folder": batch["folder"],
+              "items": [{"before": row["before"], "after": row["after"]} for row in items],
+              "count": batch["count"]}
+    if _kind(batch) == "move":
+        result["target"] = batch["target"]
+    return result
+
+
+def _directory_version(fd):
+    st = os.fstat(fd)
+    return f"{st.st_dev}:{st.st_ino}:{st.st_ctime_ns}"
+
+
+def _check_pair(source, target):
+    a, b = os.fstat(source), os.fstat(target)
+    _require(a.st_dev == b.st_dev and a.st_ino != b.st_ino, "distinct same-device folders required")
+    modes = [stat.S_IMODE(st.st_mode) for st in (a, b)]
+    _require(all(mode & 0o700 == 0o700 for mode in modes), "folder permissions changed")
+    return modes
 
 
 def _stamp(fd, file):
@@ -228,6 +253,10 @@ def _validate_history(state):
         key = batch["op_id"]
         _require(key not in identifiers and str(uuid.UUID(key, version=4)) == key)
         identifiers.add(key)
+        moving = _kind(batch) == "move"
+        if moving:
+            _require(batch["folder"] != batch["target"] and len(batch["modes"]) == 2
+                     and re.fullmatch(r"[0-9]+:[0-9]+:[0-9]+", batch["target_version"]))
         rows, count = batch["items"], batch["count"]
         _require(1 <= len(rows) <= 32 and type(count) is int and 0 <= count <= len(rows))
         if batch is stack[-1] and intent == "apply":
@@ -237,21 +266,24 @@ def _validate_history(state):
         names = set()
         for index, row in enumerate(rows):
             old, new, version = _names(row, False)
-            _require(_visible(old) and _visible(new) and new.endswith(old)
-                     and _PREFIX.fullmatch(new[:-len(old)]) and not names.intersection((old, new)))
+            _require(_visible(old) and _visible(new) and not names.intersection((old, new)))
+            if moving:
+                _require(old == new)
+            else:
+                _require(new.endswith(old) and _PREFIX.fullmatch(new[:-len(old)]))
             names.update((old, new))
             _require(re.fullmatch(r"[0-9]+(?::[0-9]+){6}", version))
             if index < count:
                 _require(re.fullmatch(r"[0-9]+(?::[0-9]+){6}", row["result"]))
 
 
-def _inspect(fd, item, reverse):
+def _inspect(fd, dest, item, reverse):
     old, new, expected = _names(item, reverse)
     try:
         with _pin(fd, old) as file:
             if _stamp(fd, file) != expected:
                 return "changed"
-        if not _absent(fd, new):
+        if not _absent(dest, new):
             return "conflict"
     except (ValueError, OSError):
         return "changed"
@@ -297,21 +329,39 @@ class RenameStore:
                 os.close(log.fd)
 
     @contextmanager
-    def _folder(self, batch):
-        path = _absolute(Path(batch["folder"]))
+    def _folder(self, folder):
+        path = _absolute(Path(folder))
         _require(path.is_relative_to(self.home) and not path.is_relative_to(self.data)
                  and all(_visible(part) for part in path.relative_to(self.home).parts), "outside home")
         with _directory(path, home=self.home) as fd:
             yield fd
 
+    @contextmanager
+    def _folders(self, batch, reverse):
+        """Always validate both original directory identities, even on undo."""
+        with self._folder(batch["folder"]) as source:
+            original = batch["items"][0]["version"].split(":")[-2:]
+            _require(_directory_version(source).split(":")[:2] == original, "source moved")
+            if _kind(batch) == "rename":
+                yield source, source
+                return
+            with self._folder(batch["target"]) as target:
+                modes = _check_pair(source, target)
+                _require(batch["target_version"].split(":")[:2] ==
+                         _directory_version(target).split(":")[:2], "destination moved")
+                _require(batch.setdefault("modes", modes) == modes, "folder permissions changed")
+                yield (target, source) if reverse else (source, target)
+
     def _preflight(self, batch, reverse):
         try:
-            with self._folder(batch) as fd:
+            with self._folders(batch, reverse) as (fd, dest):
                 rows = batch["items"][:batch["count"]] if reverse else batch["items"]
                 for row in rows:
-                    failure = _inspect(fd, row, reverse)
+                    failure = _inspect(fd, dest, row, reverse)
                     if failure:
                         return failure
+                if not reverse and fd != dest and _directory_version(dest) != batch["target_version"]:
+                    return "changed"
         except (ValueError, OSError):
             return "changed"
         return None
@@ -326,8 +376,8 @@ class RenameStore:
         # A rename changes ctime; an unexpected new ctime alone cannot prove
         # who moved the file. Never infer success or retry an ambiguous intent.
         try:
-            with self._folder(batch) as fd:
-                if _inspect(fd, item, reverse):
+            with self._folders(batch, reverse) as (fd, dest):
+                if _inspect(fd, dest, item, reverse):
                     return _result(batch, "review")
         except (ValueError, OSError):
             return _result(batch, "review")
@@ -341,6 +391,19 @@ class RenameStore:
     def preview(self, refs: list[dict], prefix: str):
         self._pending = None
         _require(isinstance(prefix, str) and _PREFIX.fullmatch(prefix))
+        return self._preview(refs, prefix)
+
+    def preview_move(self, refs: list[dict], destination: dict):
+        self._pending = None
+        _require(type(destination) is dict and destination.keys() == {"path", "version"}
+                 and isinstance(destination["path"], str) and isinstance(destination["version"], str))
+        path = _absolute(Path(destination["path"]))
+        _require(str(path) == destination["path"] and len(os.fsencode(path)) < 4096
+                 and path.is_relative_to(self.home) and len(destination["version"]) <= 96
+                 and re.fullmatch(r"[0-9]+:[0-9]+:[0-9]+", destination["version"]))
+        return self._preview(refs, "", destination)
+
+    def _preview(self, refs, prefix, destination=None):
         _require(type(refs) is list and 1 <= len(refs) <= 32)
         folder, names, identities, items = None, set(), set(), []
         for ref in refs:
@@ -361,24 +424,29 @@ class RenameStore:
             identities.add(identity)
             items.append({"before": old, "after": new, "version": version, "result": ""})
         batch = {"op_id": str(uuid.uuid4()), "folder": str(folder), "items": items, "count": 0}
+        if destination is not None:
+            batch.update(target=destination["path"], target_version=destination["version"])
         with self._history() as log:
             blocked = self._recover(log)
             if blocked:
-                return blocked
+                return blocked if _kind(blocked) == _kind(batch) else _result(status="other", kind=_kind(batch))
             failure = self._preflight(batch, False)
             if failure:
                 return _result(batch, failure)
             return self._prepare(batch, log, False)
 
-    def latest(self):
+    def latest(self, kind="rename"):
         self._pending = None
+        _require(kind in ("move", "rename"), "unknown operation kind")
         with self._history() as log:
             blocked = self._recover(log)
+            if not log.state["stack"]:
+                return _result(kind=kind)
+            batch = log.state["stack"][-1]
+            if _kind(batch) != kind:
+                return _result(status="other", kind=kind)
             if blocked:
                 return blocked
-            if not log.state["stack"]:
-                return _result()
-            batch = log.state["stack"][-1]
             failure = self._preflight(batch, True)
             if failure:
                 return _result(batch, failure, remaining=True)
@@ -398,7 +466,7 @@ class RenameStore:
             # Undo changes ctime. Only transfer the new stamp to the identical
             # prior object that had exactly the version this batch took over.
             for older in reversed(log.state["stack"][:-1]):
-                if older["folder"] == batch["folder"]:
+                if older.get("target", older["folder"]) == batch["folder"]:
                     for prev in older["items"][:older["count"]]:
                         if prev["after"] == row["before"] and prev["result"] == row["version"]:
                             prev["result"] = observed
@@ -413,33 +481,38 @@ class RenameStore:
         log.save()
         attempted = False
         try:
-            with self._folder(batch) as fd, _pin(fd, old) as file:
+            with self._folders(batch, reverse) as (fd, dest), _pin(fd, old) as file:
                 if not self.active():
                     return "changed"
                 log.check()
                 # A cancellation check may itself yield to the host. Reopen
                 # the original path and verify that the pinned parent is live.
-                with self._folder(batch) as live:
-                    if _identity(os.fstat(live)) != _identity(os.fstat(fd)):
-                        return "changed"
-                    failure = _inspect(live, row, reverse)
+                with self._folders(batch, reverse) as (live, output):
+                    failure = _inspect(live, output, row, reverse)
                     if failure or _clock() >= expiry or _stamp(fd, file) != expected:
                         return failure or "changed"
+                    if (not reverse and fd != dest and not batch["count"]
+                            and _directory_version(output) != batch["target_version"]):
+                        return "changed"
                 try:
                     attempted = True
-                    _move(fd, old, new)
+                    if fd == dest:
+                        _move(fd, old, new)
+                    else:
+                        _move(fd, old, new, dest)
                 except FileExistsError:
                     return "conflict"
                 except OSError:
-                    return "review" if _inspect(fd, row, reverse) else "changed"
+                    return "review" if _inspect(fd, dest, row, reverse) else "changed"
                 os.fsync(fd)
-                observed = _stamp(fd, file)
-                # Only ctime is permitted to change across the operation.
+                if dest != fd:
+                    os.fsync(dest)
+                observed = _stamp(dest, file)
+                # Only ctime and, for a move, the verified parent can change.
                 fields, prior = observed.split(":"), expected.split(":")
-                fields[4] = prior[4]
-                with self._folder(batch) as current, _pin(current, new) as moved:
-                    if (fields != prior or not _absent(current, old)
-                            or _stamp(current, moved) != observed):
+                with self._folders(batch, reverse) as (current, out), _pin(out, new) as moved:
+                    if (fields[:4] != prior[:4] or not _absent(current, old)
+                            or _stamp(out, moved) != observed):
                         return "review"
                 self._record(log, batch, row, reverse, observed)
         except (OSError, ValueError):

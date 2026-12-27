@@ -37,6 +37,7 @@ FocusScope {
     property string mountLabel:""
     property bool mountOpen:false
     readonly property var view:split&&secondActive?second:first
+    readonly property var otherPane:split?(view===first?second:first):null
     readonly property bool allow:front&&!archive&&!desk.panel&&!desk.inWelcome&&!desk.requestedPower&&!desk.widgets.modalOpen
     readonly property string locationId:archive&&older.item?older.item.locationId:trash?"":first.place
     readonly property bool extension:!archive&&!trash&&desk.wishes&&desk.wishes.extensionVisible("files")
@@ -101,6 +102,8 @@ FocusScope {
     function canCommand(k){
         if(k==="local"||k==="library")return !notes
         if(archive)return !!older.item&&older.item.canCommand(k)
+        if(k==="move" || k==="undo-move")
+            return desk.moveAvailable && canCommand(k==="move"?"prefix":"undo-prefix")
         if(k==="prefix" || k==="undo-prefix")
             return !trash && !view.trash && allow && desk.renameEnabled &&
                    (k==="undo-prefix" || (view.renameScope && !!view.renameSelection.length))
@@ -133,6 +136,7 @@ FocusScope {
         if(k==="task")desk.openTasks(view.query,[])
         else if(k==="task-selection")desk.openTasks("",view.taskSelection)
         else if(k==="prefix" || k==="undo-prefix")desk.openRename(view,"",k==="undo-prefix")
+        else if(k==="move" || k==="undo-move")desk.openRename(view,"",k==="undo-move","choose")
         else if(k==="back"||k==="forward")view.history(k==="forward")
         else if(k==="up")view.go(fileOps.parent(view.place),view.place)
         else if(k==="search"){field.forceActiveFocus();field.selectAll()}
@@ -357,6 +361,20 @@ FocusScope {
             height:visible?implicitHeight:0
             enabled:visible&&fm.canCommand("undo-prefix")
             onTriggered:fm.command("undo-prefix")
+        }
+        MenuItem {
+            objectName:"fm-action-move";text:"移动所选文件到…"
+            visible:desk.moveAvailable&&!fm.trash&&!fm.view.trash&&!!fm.view.selected.length
+            height:visible?implicitHeight:0
+            enabled:visible&&fm.canCommand("move")
+            onTriggered:fm.command("move")
+        }
+        MenuItem {
+            objectName:"fm-action-undo-move";text:"撤销上次移动…"
+            visible:desk.moveAvailable&&!fm.trash&&!fm.view.trash
+            height:visible?implicitHeight:0
+            enabled:visible&&fm.canCommand("undo-move")
+            onTriggered:fm.command("undo-move")
         }
         MenuItem {
             objectName:"fm-action-task-selection";text:"将所选图片整理成手记…"

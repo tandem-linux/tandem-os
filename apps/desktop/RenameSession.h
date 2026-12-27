@@ -26,12 +26,34 @@ class RenameSession final : public QObject {
     QString id, waiting, permitted;
     QVariantList selection;
     QString prefix;
+    bool moving=false;
+    QVariantMap sourceDir, targetDir;
     quint64 epoch = 0;
+    static QString ns(timespec t){
+        return QString::number(qlonglong(t.tv_sec)*1000000000LL+t.tv_nsec);
+    }
+    static bool allowedDirectory(const QString &path,struct stat &dir){
+        const auto home=QDir::homePath();
+        if(path!=home && !path.startsWith(home+"/"))return false;
+        if(path.contains("/.") || path.contains(QChar::Null) || QDir::cleanPath(path)!=path ||
+           QFileInfo(path).canonicalFilePath()!=path)return false;
+        for(auto current=path; ; current=QFileInfo(current).absolutePath()){
+            struct stat entry{};
+            if(lstat(QFile::encodeName(current).constData(),&entry) ||
+               !S_ISDIR(entry.st_mode) || entry.st_uid!=geteuid() || (entry.st_mode&0022))return false;
+            if(current==path)dir=entry;
+            if(current==home)return true;
+            if(!current.startsWith(home+"/"))return false;
+        }
+    }
     bool foreground() const {
         return enabled && system.windowSessionActive() && QGuiApplication::focusWindow()
                && QGuiApplication::applicationState()==Qt::ApplicationActive;
     }
     bool selected() const {
+        if(moving && (targetDir.isEmpty() || sourceDir.isEmpty() ||
+           bindDirectory(targetDir.value("path").toString())!=targetDir ||
+           bindDirectory(sourceDir.value("path").toString())!=sourceDir))return false;
         for(const auto &entry:selection){
             auto ref=entry.toMap();
             if(ref.isEmpty() || bindFile(ref.value("path").toString())!=ref)return false;
@@ -60,10 +82,14 @@ class RenameSession final : public QObject {
         const auto state=obj.value("status").toString(), op=obj.value("op_id").toString();
         const auto count=obj.value("count").toInt(-1);
         const auto items=obj.value("items").toArray();
-        if(obj.size()!=5 || !obj.value("items").isArray() || !obj.value("folder").isString() ||
+        const auto folder=obj.value("folder").toString(),target=obj.value("target").toString();
+        if(obj.size()!=6 || !obj.value("items").isArray() || !obj.value("folder").isString() ||
+           !obj.value("target").isString() || (!moving && !target.isEmpty()) ||
            count<0 || count>32 || items.size()>32 || (!id.isEmpty() && op!=id))return failed();
         if(waiting=="preview" && state=="draft"){
             if(count || selection.isEmpty() || items.size()!=selection.size() || !selected())return failed();
+            if(moving && (target!=targetDir.value("path").toString() ||
+                          folder!=sourceDir.value("path").toString()))return failed();
             for(int i=0;i<items.size();++i){
                 const auto row=items[i].toObject();
                 QFileInfo info(selection[i].toMap().value("path").toString());
@@ -73,8 +99,19 @@ class RenameSession final : public QObject {
             permitted="apply";
         }else if(waiting=="latest" && (state=="applied" || state=="partial")){
             if(!count || count!=items.size())return failed();
+            if(moving){
+                sourceDir=bindDirectory(folder);
+                targetDir=bindDirectory(target);
+                if(folder==target || !selected())return failed();
+                for(const auto &entry:items){
+                    const auto row=entry.toObject();
+                    if(row.value("before").toString().isEmpty() ||
+                       row.value("before")!=row.value("after"))return failed();
+                }
+            }
             permitted="undo";
         }else if(!((waiting=="latest" && state=="empty") ||
+                   ((waiting=="latest" || waiting=="preview") && state=="other" && items.isEmpty() && !count) ||
                    (waiting=="apply" && (state=="applied" || state=="partial")) ||
                    (waiting=="undo" && (state=="undone" || state=="partial")) ||
                    state=="changed" || state=="review" || state=="conflict"))return failed();
@@ -135,9 +172,17 @@ public:
         return enabled && QFileInfo("/usr/bin/python3").isExecutable()
             && QFileInfo(base+"/aci-manager").isExecutable()
             && QFileInfo(base+"/tools/rename_host.py").isFile()
+            && QFileInfo(base+"/tools/private_aci.py").isFile()
             && QFileInfo(base+"/tools/rename_store.py").isFile()
             && (QFileInfo(base+"/sdk/python/workflow.py").isFile() ||
                 QFileInfo(base+"/../../services/aci/sdk/python/workflow.py").isFile());
+    }
+    Q_INVOKABLE QVariantMap bindDirectory(const QString &path) const {
+        struct stat dir{};
+        if(!enabled || !allowedDirectory(path,dir))return {};
+        const QStringList parts={QString::number(qulonglong(dir.st_dev)),
+            QString::number(qulonglong(dir.st_ino)),ns(dir.st_ctim)};
+        return {{"path",path},{"version",parts.join(':')}};
     }
     Q_INVOKABLE QVariantMap bindFile(const QString &path) const {
         const auto home=QDir::homePath();
@@ -147,16 +192,7 @@ public:
         struct stat s{},dir{};
         if(lstat(QFile::encodeName(path).constData(),&s) || !S_ISREG(s.st_mode) ||
            s.st_nlink!=1 || s.st_uid!=geteuid() || (s.st_mode&(S_ISUID|S_ISGID|0022)))return {};
-        const auto parent=QFileInfo(path).absolutePath();
-        for(auto current=parent; ; current=QFileInfo(current).absolutePath()){
-            struct stat entry{};
-            if(lstat(QFile::encodeName(current).constData(),&entry) ||
-               !S_ISDIR(entry.st_mode) || entry.st_uid!=geteuid() || (entry.st_mode&0022))return {};
-            if(current==parent)dir=entry;
-            if(current==home)break;
-            if(!current.startsWith(home+"/"))return {};
-        }
-        const auto ns=[](timespec t){return QString::number(qlonglong(t.tv_sec)*1000000000LL+t.tv_nsec);};
+        if(!allowedDirectory(QFileInfo(path).absolutePath(),dir))return {};
         const QStringList parts={QString::number(qulonglong(s.st_dev)),QString::number(qulonglong(s.st_ino)),
             QString::number(qlonglong(s.st_size)),ns(s.st_mtim),ns(s.st_ctim),
             QString::number(qulonglong(dir.st_dev)),QString::number(qulonglong(dir.st_ino))};
@@ -165,6 +201,7 @@ public:
     Q_INVOKABLE void stop(){
         ++epoch;
         timer.stop();
+        moving=false;sourceDir.clear();targetDir.clear();
         id.clear();permitted.clear();waiting.clear();selection.clear();prefix.clear();
         if(!child)return;
         auto *p=child;
@@ -189,6 +226,24 @@ public:
     Q_INVOKABLE void latest(){
         stop();
         begin("latest",{{"mode","latest"}});
+    }
+    Q_INVOKABLE void previewMove(const QVariantList &refs,const QVariantMap &destination){
+        stop();
+        if(refs.isEmpty() || refs.size()>32 || destination.isEmpty())return failed();
+        const auto folder=QFileInfo(refs.first().toMap().value("path").toString()).absolutePath();
+        if(destination.value("path").toString()==folder)return failed();
+        moving=true;
+        sourceDir=bindDirectory(folder);
+        targetDir=destination;
+        selection=refs;
+        if(!selected())return failed();
+        begin("preview",{{"mode","move"},{"refs",QJsonArray::fromVariantList(refs)},
+                         {"destination",QJsonObject::fromVariantMap(destination)}});
+    }
+    Q_INVOKABLE void latestMove(){
+        stop();
+        moving=true;
+        begin("latest",{{"mode","latest_move"}});
     }
     Q_INVOKABLE void confirm(const QString &op,const QString &action){
         if(!foreground() || !child || op!=id || action!=permitted || permitted.isEmpty() ||
