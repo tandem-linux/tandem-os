@@ -80,18 +80,26 @@ function parse(text, now) {
     var when = (marker.index ? s.slice(0,marker.index).replace(/(?:[，,]\s*)?(?:请)?\s*$/,"") : after)
             .trim().replace(/^(?:在|于)\s*/,"")
     var relative = /^([0-9]{1,4}|[一二两三四五六七八九十]{1,3}|半)\s*(分钟|小时)后/.exec(when)
-    var wall, tail
+    var wall, tail, weekday
     if (relative) {
         var n = relative[1] === "半" && relative[2] === "小时" ? 0.5 : number(relative[1])
         if (n <= 0) return error("请指定正数分钟，例如“10分钟后提醒我喝水”。")
         wall = wallMinute(new Date(now.getTime() + n * (relative[2] === "分钟" ? 60000 : 3600000)))
         tail = when.slice(relative[0].length)
     } else {
-        var day = /^(今天|今日|明天|明日|后天|今早|今晚|明早|明晚)|^([1-9][0-9]{3})年([0-9]{1,2})月([0-9]{1,2})[日号]|^([1-9][0-9]{3})-([0-9]{2})-([0-9]{2})(?![0-9])/.exec(when)
+        weekday = /^([本这下])(?:周|星期)([一二三四五六日天])/.exec(when)
+        var day = weekday || /^(今天|今日|明天|明日|后天|今早|今晚|明早|明晚)|^([1-9][0-9]{3})年([0-9]{1,2})月([0-9]{1,2})[日号]|^([1-9][0-9]{3})-([0-9]{2})-([0-9]{2})(?![0-9])/.exec(when)
+        if (!day && /^[本这下]?(?:周|星期)/.test(when))
+            return error("请写明本周或下周的星期几，例如“本周五下午三点提醒我交报销单”。")
         if (!day) return error("请指定今天、明天、后天或完整年月日，也可以说“10分钟后提醒我喝水”。")
         var midnight
-        if (day[1]) {
-            var delta = day[1] === "后天" ? 2 : day[1][0] === "明" ? 1 : 0
+        if (weekday || day[1]) {
+            var delta
+            if (weekday) {
+                // Count local calendar days from Monday, not elapsed hours through DST.
+                var target = Math.min(6, "一二三四五六日天".indexOf(weekday[2]))
+                delta = target - (now.getDay() + 6) % 7 + (weekday[1] === "下" ? 7 : 0)
+            } else delta = day[1] === "后天" ? 2 : day[1][0] === "明" ? 1 : 0
             midnight = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate() + delta)
         } else {
             var year = Number(day[2] || day[5]), month = Number(day[3] || day[6]), date = Number(day[4] || day[7])
@@ -120,6 +128,9 @@ function parse(text, now) {
     if (!body || !/[A-Za-z0-9\u3400-\u9fff]/.test(body)) return error("请补充提醒内容。")
     if (body.length > 140) return error("提醒内容不能超过 140 字。")
     var words = body.replace(/\s/g,"")
+    if (/(?:周|星期)[一二三四五六日天末1-7]/.test(words) ||
+        (weekday && /今日|明日|今早|今晚|明早|明晚|[0-9一二三四五六七八九十]月[0-9一二三四五六七八九十]|[0-9]{4}-[0-9]{1,2}-[0-9]/.test(words)))
+        return error(single)
     if (/[，,;；。！!：:、/\\<>|]|提醒我|然后|同时|顺便|接着|另外|再[把给帮发查将搜开]|并|或|还是|左右|大约|之前|之后|明天|后天|今天|[0-9一二两三四五六七八九十][点时]|分钟后|小时后/.test(words) ||
         /删除|清空|撤销|改名|移动到|移到|分屏|上传|分享到|发给|发送给|交给清单应用|加入本机待办|生成清单|整理成|打开窗口|锁屏|关机|重启|执行命令|自动确认|免确认/.test(words))
         return error(single)
