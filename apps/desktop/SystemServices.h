@@ -217,6 +217,7 @@ public:
             });
         }
         else if (devicePage()=="wifi") connectNetwork(generation,target);
+        else if (devicePage()=="bluetooth" && target.action=="断开") disconnectBluetooth(generation,target);
         else if (devicePage()=="bluetooth") pairDevice(generation,target);
         else if (devicePage()=="audio") selectOutput(generation,target);
         else setDisplay(generation,target,level);
@@ -644,7 +645,8 @@ private:
     // object paths, addresses, EDID and raw SSID bytes stay in this process.
     struct Target {
         QString path,parent,label,detail,action,address,security;
-        QString owner,connection; // Only for disconnect. Never follow a replacement NM or connection.
+        QString owner,connection; // Only for disconnect. Never follow a replacement service.
+        bool paired=false;
         QByteArray identity;
         int strength=-1,value=-1,maximum=-1;
     };
@@ -917,14 +919,63 @@ private:
                             props.value("Blocked").toBool()) continue;
                         const bool paired=props.value("Paired").toBool(),live=props.value("Connected").toBool();
                         if (!paired&&!live&&!props.contains("RSSI")) continue;
-                        t.action=live?"":paired?"连接":"配对";
+                        if (live) {
+                            t.owner=reply.service();
+                            t.paired=paired;
+                            if (t.owner.startsWith(':') && sameBluetoothDevice(t,props)) t.action="断开";
+                        } else t.action=paired?"连接":"配对";
                         t.detail=t.address.right(5)+(live?" · 已连接":paired?" · 已配对":" · 附近设备");
                         targets.append(t);
                     }
-                    showDevices(targets.isEmpty()?"没有找到设备，请先使设备进入配对模式":"配对时请在系统窗口中确认。");
+                    showDevices(targets.isEmpty()?"没有找到设备，请先使设备进入配对模式":
+                        std::any_of(targets.cbegin(),targets.cend(),[](const Target &t){return t.action=="断开";})
+                        ?"断开设备会停止它的所有蓝牙连接，保留配对。":"配对时请在系统窗口中确认。");
                 });
             });
         },10000,true);
+    }
+    static bool sameBluetoothDevice(const Target &t,const QVariantMap &data) {
+        return data.value("Adapter").value<QDBusObjectPath>().path()==t.parent &&
+               data.value("Address")==t.address && data.value("Alias",data.value("Name")).toString()==t.label &&
+               data.value("Paired").type()==QVariant::Bool && data.value("Paired").toBool()==t.paired &&
+               data.value("Connected").type()==QVariant::Bool && !data.value("Blocked").toBool();
+    }
+    void bluetoothResult(const QString &message) {
+        ++discovery;
+        targets.clear();
+        readBluetooth();
+        showDevices(message);
+    }
+    void disconnectBluetooth(int gen,Target t) {
+        checkWindowSession([this,gen,t](bool allowed){
+            if (gen!=discovery) return;
+            if (!allowed) return bluetoothResult("请在已解锁的本机登录会话中操作");
+            all(system,t.owner,t.path,"org.bluez.Device1",[this,gen,t,epoch=reviewEpoch](Reply r){
+                if (gen!=discovery) return;
+                if (epoch!=reviewEpoch || !windowSessionActive()) return releaseDevices();
+                const auto data=map(r);
+                if (!bluetooth() || adapter!=t.parent || !sameBluetoothDevice(t,data) ||
+                    !data.value("Connected").toBool()) return bluetoothResult("连接已变化，请重新扫描");
+                put("deviceStatus","正在断开…");
+                call(system,t.owner,t.path,"org.bluez.Device1","Disconnect",{},[this,gen,t](Reply action){
+                    if (gen!=discovery) return;
+                    if (!ok(action)) return bluetoothResult("断开失败 · "+error(action));
+                    confirmBluetoothDisconnected(gen,t,12);
+                },10000);
+            });
+        });
+    }
+    void confirmBluetoothDisconnected(int gen,Target t,int remaining) {
+        if (gen!=discovery) return;
+        all(system,t.owner,t.path,"org.bluez.Device1",[this,gen,t,remaining](Reply r){
+            if (gen!=discovery) return;
+            const auto data=map(r);
+            if (!bluetooth() || adapter!=t.parent || !sameBluetoothDevice(t,data))
+                return bluetoothResult("设备状态已变化，请重新扫描");
+            if (!data.value("Connected").toBool()) return bluetoothResult("已断开 "+t.label);
+            if (!remaining) return bluetoothResult("系统尚未确认断开，请重新扫描");
+            QTimer::singleShot(250,this,[this,gen,t,remaining]{confirmBluetoothDisconnected(gen,t,remaining-1);});
+        });
     }
     void pairDevice(int gen,Target t) {
         const bool pair=t.action=="配对";
@@ -933,7 +984,7 @@ private:
             if (gen!=discovery) return;
             const auto props=map(r);
             if (!bluetooth()||adapter!=t.parent||props.value("Address")!=t.address||
-                props.value("Blocked").toBool()||props.value("Paired").toBool()==pair)
+                props.value("Blocked").toBool()||props.value("Connected").toBool()||props.value("Paired").toBool()==pair)
                 return showDevices("蓝牙设备已变化，请重新扫描");
             put("deviceStatus",pair?"正在配对，请检查系统确认窗口…":"正在连接…");
             call(system,"org.bluez",t.path,iface,pair?"Pair":"Connect",{},[this,gen,t,pair,iface](Reply action){

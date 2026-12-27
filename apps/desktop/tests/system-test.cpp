@@ -36,6 +36,9 @@ struct Fixture : QDBusVirtualObject {
     int wifiSets=0,btSets=0,denied=0;
     bool deviceServer=false;
     bool paired=false,connected=false,deny=false;
+    bool deferBt=false,holdBt=false;
+    int btDisconnects=0;
+    QString btAddress="01:02:03:04:05:06",btAdapter="/org/bluez/hci0";
     QByteArray ssid="Tandem guest";
     QString active="/active",ap="/ap",station="/devices/wlan";
     int deactivations=0,disconnectReads=0;
@@ -44,7 +47,8 @@ struct Fixture : QDBusVirtualObject {
         return QDBusObjectPath(active=="/" ? "/" : ap);
     }
     QVariantMap headset() const {
-        return {{"Alias","Test headset"},{"Address","01:02:03:04:05:06"},{"RSSI",short(-40)},
+        return {{"Alias","Test headset"},{"Address",btAddress},{"RSSI",short(-40)},
+                {"Adapter",QVariant::fromValue(QDBusObjectPath(btAdapter))},
                 {"Paired",paired},{"Connected",connected}};
     }
     QString introspect(const QString &) const override {return {};}
@@ -93,7 +97,7 @@ struct Fixture : QDBusVirtualObject {
         }
         // Refuse new device operations, but allow ongoing discovery to stop.
         if (deny && (method=="RequestScan" || method=="StartDiscovery" || method=="Set" || method=="DeactivateConnection" ||
-                     method=="Pair" || method=="Connect" || method=="AddAndActivateConnection2")) {
+                     method=="Pair" || method=="Connect" || method=="Disconnect" || method=="AddAndActivateConnection2")) {
             ++denied;
             return bus.send(m.createErrorReply(QDBusError::AccessDenied,"test"));
         }
@@ -137,7 +141,12 @@ struct Fixture : QDBusVirtualObject {
                 held.append(m.createReply(connection));
                 return true;
             }
-            if (iface=="org.bluez.Device1") return send(headset());
+            if (iface=="org.bluez.Device1") {
+                if (!holdBt) return send(headset());
+                m.setDelayedReply(true);
+                held.append(m.createReply(headset()));
+                return true;
+            }
             if (iface=="org.freedesktop.login1.Manager") {
                 VERIFY(m.path()=="/org/freedesktop/login1");
                 if (!holdManager) return send(idle);
@@ -188,7 +197,13 @@ struct Fixture : QDBusVirtualObject {
             if (!deferDisconnect) active="/";
             return done();
         }
-        VERIFY(method!="Disconnect");
+        if (method=="Disconnect") {
+            VERIFY(m.interface()=="org.bluez.Device1" && m.path()=="/org/bluez/hci0/dev_test");
+            VERIFY(!m.isInteractiveAuthorizationAllowed() && m.arguments().isEmpty() && connected);
+            ++btDisconnects;
+            if (!deferBt) connected=false;
+            return done();
+        }
         if (method=="StartDiscovery") {++btStarts;return done();}
         if (method=="StopDiscovery") {++btStops;return done();}
         if (method=="Pair") {VERIFY(!paired);paired=true;return done();}
@@ -864,6 +879,47 @@ int main(int argc,char **argv) {
     api.browseDevices("bluetooth");api.releaseDevices();
     WAIT(backend.btStops==3);VERIFY(api.deviceRows().isEmpty()&&api.devicePage().isEmpty());
     qInfo()<<"BlueZ discovery, pair, connect and discovery cleanup: OK";
+    auto liveHeadset=[&]{
+        WAIT(api.windowSessionActive());
+        scan("bluetooth");
+        VERIFY(api.deviceRows().first().toMap().value("action")=="断开");
+    };
+    for (const QString mode:{"address","adapter","paired","gone","deny","cancel","lock"}) {
+        liveHeadset();
+        const auto saved=backend.btAddress;
+        if (mode=="address") backend.btAddress="02:02:03:04:05:06";
+        if (mode=="adapter") backend.btAdapter="/org/bluez/hci1";
+        if (mode=="paired") backend.paired=false;
+        if (mode=="gone") backend.connected=false;
+        if (mode=="deny") backend.deny=true;
+        backend.holdBt=mode=="cancel" || mode=="lock";
+        api.chooseDevice(generation(),0,-1);
+        if (backend.holdBt) {
+            WAIT(!backend.held.isEmpty());
+            if (mode=="cancel") api.releaseDevices();
+            else {backend.locked=true;api.refresh();WAIT(api.locked());}
+            backend.holdBt=false;
+            VERIFY(bus.send(backend.held.takeFirst()));
+        }
+        WAIT(!api.deviceBusy());
+        VERIFY(!backend.btDisconnects && api.deviceRows().isEmpty());
+        if (mode=="deny") VERIFY(api.deviceStatus().contains("权限"));
+        else if (mode=="cancel" || mode=="lock") VERIFY(api.devicePage().isEmpty());
+        else VERIFY(api.deviceStatus().contains("变化"));
+        backend.btAddress=saved;backend.btAdapter="/org/bluez/hci0";
+        backend.deny=backend.locked=false;backend.connected=backend.paired=true;api.refresh();
+    }
+    liveHeadset();backend.deferBt=true;
+    const int btList=generation();
+    api.chooseDevice(btList,0,-1);api.chooseDevice(btList,0,-1);
+    WAIT(backend.btDisconnects==1);
+    VERIFY(api.deviceBusy() && !api.deviceStatus().contains("已断开"));
+    backend.connected=false;
+    WAIT(!api.deviceBusy());
+    VERIFY(api.deviceStatus()=="已断开 Test headset" && api.deviceRows().isEmpty());
+    api.chooseDevice(btList,0,-1);
+    VERIFY(!api.deviceBusy() && backend.btDisconnects==1 && backend.paired && !backend.btSets && api.bluetooth());
+    qInfo()<<"BlueZ disconnect: service target, cancellation, lock, permission and readback without unpairing: OK";
     qputenv("TANDEM_TEST_TOOLS","pactl,ddcutil");
     const QString connector="sys/class/drm/card0-DP-1/";
     write(connector+"status","connected");
