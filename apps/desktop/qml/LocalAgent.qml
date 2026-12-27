@@ -251,6 +251,10 @@ Glass {
                                         origin.renameEpoch===renameEpoch && !!origin.renameSelection.length
     readonly property bool bound: !!origin && desk.taskView===origin && origin.taskEpoch===epoch &&
                                    !!origin.taskSelection.length
+    // Keep a selection request scoped even if the folder or its selection
+    // changed. forSelection validates the original references at submit time.
+    readonly property bool hasFileSelection: !!origin && !!origin.selected.length
+    readonly property string pictureSource: hasFileSelection ? "把选中的图片" : "找出差旅报销截图，"
     readonly property bool manualSelection: bound && !!origin && !!origin.taskSelection[0] &&
                                             origin.taskSelection[0].manual===true
     readonly property bool supported: desk.active && ["files","notes","settings","studio"].indexOf(desk.active.appId)>=0
@@ -463,12 +467,12 @@ Glass {
             x:22;y:windowSuggestions.visible?164:126;spacing:8;visible:sheet.imageReady && !sheet.proposal
             width:parent.width-44
             Repeater {
-                model:[["手记和清单","找出差旅报销截图，整理成手记和核对清单","both"],
+                model:[["手记和清单",sheet.pictureSource+"整理成手记和核对清单","both"],
                        ["查找上周图片","查找上周的图片","search"],
-                       sheet.bound?["整理选图","把选中的图片整理成核对清单","selected"]:
+                       sheet.hasFileSelection?["整理选图","把选中的图片整理成核对清单","selected"]:
                                    ["整理成清单","找出差旅报销截图，整理成核对清单","list"]]
                     .concat(desk.inboxEnabled?[["本机待办",sheet.listOrigin?"把当前清单的未完成项加入本机待办":
-                        (sheet.bound?"把选中的图片":"找出差旅报销截图，")+"整理成手记和核对清单，再把未完成项加入本机待办","inbox"]]:[])
+                        sheet.pictureSource+"整理成手记和核对清单，再把未完成项加入本机待办","inbox"]]:[])
                     .concat(sheet.lastTask?[["继续上次任务","继续上次任务","resume"]]:[])
                     .concat(sheet.bound || desk.inboxEnabled?[["先看方案",
                         sheet.origin && sheet.origin.selected.length?"帮我整理一下":sheet.listOrigin?"把未完成项加入本机待办":
@@ -535,7 +539,9 @@ Glass {
                 desk.renameAvailable && (/前缀|改名/.test(field.text) || (!sheet.imageReady && !sheet.modelReady)) ?
                 "改名只在本机处理。先核对每个文件名，确认后才会修改。":
                 sheet.imageReady ?
-                (sheet.bound?"仅整理选图时，将核对「文件」中选中的 "+sheet.origin.taskSelection.length+" 张图片。":
+                (sheet.bound?"整理选图只读取选中的 "+sheet.origin.taskSelection.length+" 张图片，读取前会请你确认。":
+                sheet.hasFileSelection?"请在「文件」的个人文件夹中只选图片，再打开助手。":
+                !sheet.indexReady?"先在「文件」中选中图片即可整理。要查找其他图片，请先设置索引。":
                 "图片任务由本机解析，读取前需授权，保存前可预览。")+
                 (sheet.modelReady?"窗口指令只把这句话交给离线模型。":""):
                 !windowActions.canHost ? windowActions.hostStatus :
