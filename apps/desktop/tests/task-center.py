@@ -12,6 +12,7 @@ import tempfile
 import time
 
 from activation import Activation
+from task_outputs import check_outputs
 from task_selection import check_selection
 
 BASE = Path(__file__).resolve().parents[1]
@@ -264,6 +265,9 @@ def exercise():
     assert photos() == original
     print("PASS local A2UI checklist, persistent progress and protected receipt", flush=True)
 
+    check_outputs(run, tap, find, wait, search, start, stop, capture)
+    check_recovery()
+    assert photos() == original
     search("查找差旅报销截图")
     wait(lambda: find("task-item-1"))
     assert not find("task-preview")
@@ -277,6 +281,37 @@ def exercise():
     wait(lambda: find("所选原图或目录已更改，请重新查找"))
     assert not find("task-undo")
     print("PASS read-only search and refusal after same-name replacement", flush=True)
+
+
+def check_recovery():
+    # Reproduce a power loss between the two durable writes. Only change the
+    # isolated fixture, while the sole QSettings writer is stopped.
+    path = base / "config" / "tandem" / "desktop.ini"
+    key = b"tandem.native.wishes.v1="
+    previous, = [line for line in path.read_bytes().splitlines(True) if line.startswith(key)]
+    search("找出差旅报销截图，整理成手记和核对清单")
+    tap("task-preview")
+    tap("task-save")
+    wait(lambda: find("task-open-list") and find("task-open-note"), 15)
+    stop()
+    lines = path.read_bytes().splitlines(True)
+    current, = [line for line in lines if line.startswith(key)]
+    assert previous != current
+    path.write_bytes(b"".join(previous if line == current else line for line in lines))
+    start()
+    tap("task-center-launch")
+    wait(lambda: find("task-resume-list"))
+    assert find("task-open-note") and not find("task-open-list")
+    tap("task-resume-list")
+    assert find("确认补建清单") and not find("task-output-both")
+    capture("resume-list")
+    tap("task-save")
+    wait(lambda: find("撤销手记和清单"), 15)
+    assert find("task-open-list") and find("task-open-note")
+    tap("task-undo")
+    wait(lambda: find("已撤销手记和清单"), 15)
+    tap("task-finish")
+    print("PASS interrupted pair, restart, preview, separately approved continuation and undo", flush=True)
 
 
 try:

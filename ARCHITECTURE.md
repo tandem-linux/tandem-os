@@ -65,7 +65,7 @@ flowchart TD
 
 ## 从桌面到总线再回到桌面
 
-[任务中心](docs/TASKS.md)在 Qt 前台绑定目录授权、选区版本和一次性确认。[任务调度器](services/task-actions/README.md)使用私有 ACI 管理器发现和调用索引、复核、手记三个提供方。手记中的原图核对清单由本机 A2UI 消息驱动，数据保存在同一份手记中。外部开发者可用 [Python SDK](services/aci/sdk/python/README.md) 或 Rust SDK 接入各自的管理器。
+[任务中心](docs/TASKS.md)在 Qt 前台绑定目录授权、选区版本和一次性确认。[任务调度器](services/task-actions/README.md)通过私有 ACI 管理器发现索引、复核、手记和清单四个提供方的八个动作。原图核对进度随手记保存。独立 A2UI 清单由许愿画室本地管理。两项结果用同一任务编号关联，各自提交并核验，逐步逆序撤销。重启后从这两个存储重建回执，授权不随回执恢复。外部开发者可用 [Python SDK](services/aci/sdk/python/README.md) 或 Rust SDK 接入各自的管理器。
 
 ## 后续演进边界
 

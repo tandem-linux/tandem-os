@@ -6,7 +6,7 @@ Debian 13 amd64 上的原生桌面环境。C++17 与 Qt Quick 5.15 / QML 负责�
 
 ## 本地开发版 · 任务中心
 
-用 `./build.sh --agent` 构建后按 **Ctrl+Shift+J**，可以把索引里的截图或文件窗口选中的图片整理成手记。逐张复核后再确认保存，在手记中定位原图、勾选核对清单，或撤销尚未修改的创建。详见[使用和复验步骤](docs/TASKS.md)。应用开发者可以用 [Python SDK](services/aci/sdk/python/README.md) 和 Rust 应用互相调用。
+用 `./build.sh --agent` 构建后按 **Ctrl+Shift+J**，试试「找出差旅报销截图，整理成手记和核对清单」。逐张复核后，可以只存手记、只建清单或同时保存两项。重启后仍可查回执、补建中断的清单和撤销未修改的结果。详见[使用和复验步骤](docs/TASKS.md)。应用开发者可用 [Python SDK](services/aci/sdk/python/README.md) 与 Rust 应用互调和编排多步任务。
 
 ## 界面预览（4.1 预览二十一）
 

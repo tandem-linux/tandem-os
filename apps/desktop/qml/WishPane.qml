@@ -1,5 +1,6 @@
 import QtQuick 2.15
 import QtQuick.Controls 2.15
+import QtQuick.Layouts 1.15
 import "WishEngine.js" as Engine
 
 Item {
@@ -9,14 +10,29 @@ Item {
     readonly property var store:desk.wishes
     readonly property bool embedded:store.controlled(appId)
     readonly property bool streaming:store.busy&&store.streamId===appId
+    readonly property bool localList:store.isTaskList(appId)
+    property bool renaming:false
     readonly property var counts:store.progress(appId)
     property bool ready:false
     objectName:"wishPane_"+appId
     function command(key){
-        if(key==="edit"||key==="customize"){store.edit(appId);return true}
+        if(key==="edit"||key==="customize"){edit();return true}
         if(key==="stop"||key==="cancel"){if(streaming)store.stop();return true}
         return false
     }
+    function edit(){
+        if(!localList){store.edit(appId);return}
+        renaming=true
+        scroll.contentY=0
+        titleField.text=store.titleFor(appId)
+        titleField.forceActiveFocus();titleField.selectAll()
+    }
+    function saveTitle(){
+        if(store.renameTaskList(appId,titleField.text))renaming=false
+        else desk.toast(store.taskListError)
+    }
+    onRenamingChanged:store.trackTaskEdit(pane,appId,renaming)
+    Component.onDestruction:if(renaming && store)store.trackTaskEdit(pane,appId,false)
     function sync(){
         if(!ready)return
         var rows=store.rows(appId)
@@ -50,8 +66,8 @@ Item {
             onClicked:desk.pinCard(pane.appId)
         }
         WishButton {
-            objectName:"wishEdit";text:pane.streaming?"停止生成":"改造窗口";implicitHeight:31
-            onClicked:{if(pane.streaming)store.stop();else store.edit(pane.appId)}
+            objectName:"wishEdit";text:pane.streaming?"停止生成":pane.localList?"改标题":"改造窗口";implicitHeight:31
+            onClicked:{if(pane.streaming)store.stop();else pane.edit()}
         }
     }
     Flickable {
@@ -59,6 +75,24 @@ Item {
         ScrollBar.vertical:ScrollBar{policy:ScrollBar.AsNeeded}
         Column {
             id:content;x:pane.embedded?14:Math.min(30,Math.max(15,scroll.width*.045));y:pane.embedded?9:18;width:Math.max(0,scroll.width-2*x);spacing:pane.embedded?8:13
+            RowLayout {
+                visible:pane.renaming;width:parent.width;spacing:6
+                TextField {
+                    id:titleField;objectName:"wishTaskTitle";Layout.fillWidth:true;Layout.minimumWidth:25
+                    maximumLength:72;selectByMouse:true;font.pixelSize:14;color:desk.ink
+                    Accessible.name:"清单标题"
+                    background:Rectangle{color:desk.paper;radius:7;border.color:titleField.activeFocus?desk.accent:desk.line}
+                    onAccepted:pane.saveTitle()
+                    Keys.onEscapePressed:pane.renaming=false
+                }
+                WishButton {text:"取消";onClicked:pane.renaming=false}
+                WishButton {objectName:"wishTaskRename";primary:true;text:"保存";onClicked:pane.saveTitle()}
+            }
+            Caption {
+                visible:pane.localList;width:parent.width;color:desk.muted;px:12
+                wrapMode:Text.Wrap;elide:Text.ElideNone
+                text:"任务清单仅在本机编辑，不会发送给模型。勾选、添加、改标题或固定后，任务中心将保留这份清单。"
+            }
             Item {
                 id:progress
                 visible:pane.streaming || !pane.embedded && (!actions.inBar || pane.counts.total > 0)

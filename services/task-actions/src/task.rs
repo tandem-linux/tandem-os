@@ -11,6 +11,12 @@ pub enum Op {
     Create,
     Status,
     Undo,
+    CreateList,
+    CreateBoth,
+    ResumeList,
+    ListStatus,
+    UndoList,
+    UndoBoth,
     Cancel,
 }
 
@@ -77,7 +83,7 @@ enum Phase {
     Reviewed(u32),
     // The next permitted operation for a possible write is observation.
     Check,
-    Created,
+    Created(Step),
 }
 
 /// One foreground task per pipe. Approval, note identity and durable receipts
@@ -112,12 +118,12 @@ impl Task {
         Ok(result)
     }
 
-    async fn check(&mut self, bus: &mut Bridge, cmd: &Command) -> Result<Outcome> {
+    async fn check(&mut self, bus: &mut Bridge, cmd: &Command, read: Step) -> Result<Outcome> {
         self.bind(cmd);
         self.phase = Phase::Check;
-        let status = bus.call(Step::Status, cmd).await?;
+        let status = bus.call(read, cmd).await?;
         match status.status {
-            Status::Created => self.phase = Phase::Created,
+            Status::Created => self.phase = Phase::Created(read),
             Status::Ok | Status::Empty => return Ok(Status::Unknown.into()),
             _ => {}
         }
@@ -131,9 +137,16 @@ impl Task {
             Status::Created | Status::Undone | Status::Ok | Status::Unknown => {
                 // Verify against the note store even if the provider already
                 // returned a receipt. Never issue a second speculative write.
-                let observed = self.check(bus, cmd).await?;
-                if (step == Step::Undo && observed.status == Status::Created)
-                    || (step == Step::Create && observed.status == Status::Undone)
+                let read = match step {
+                    Step::Create | Step::Undo => Step::Status,
+                    Step::CreateList | Step::UndoList => Step::ListStatus,
+                    _ => return Ok(Status::Denied.into()),
+                };
+                let observed = self.check(bus, cmd, read).await?;
+                if (matches!(step, Step::Undo | Step::UndoList)
+                    && observed.status == Status::Created)
+                    || (matches!(step, Step::Create | Step::CreateList)
+                        && observed.status == Status::Undone)
                 {
                     return Ok(Status::Unknown.into());
                 }
@@ -145,9 +158,10 @@ impl Task {
 
     pub async fn execute(&mut self, bus: &mut Bridge, cmd: &Command) -> Result<Outcome> {
         match cmd.op {
-            Op::Status => return self.check(bus, cmd).await,
+            Op::Status => return self.check(bus, cmd, Step::Status).await,
+            Op::ListStatus => return self.check(bus, cmd, Step::ListStatus).await,
             Op::Search => {
-                if self.matches(cmd) && matches!(self.phase, Phase::Check | Phase::Created) {
+                if self.matches(cmd) && matches!(self.phase, Phase::Check | Phase::Created(_)) {
                     return Ok(Status::Stale.into());
                 }
                 self.bind(cmd);
@@ -169,10 +183,61 @@ impl Task {
         match (cmd.op, &self.phase) {
             (Op::Review, Phase::Reviewed(n)) => self.review(bus, cmd, *n).await,
             (Op::Create, Phase::Reviewed(_)) => self.write(bus, cmd, Step::Create).await,
-            (Op::Undo, Phase::Created) => self.write(bus, cmd, Step::Undo).await,
-            (Op::Create, Phase::Check | Phase::Created) | (Op::Undo, Phase::Check) => {
-                self.check(bus, cmd).await
+            (Op::CreateList, Phase::Reviewed(_)) => self.write(bus, cmd, Step::CreateList).await,
+            (Op::CreateBoth, Phase::Reviewed(_)) => {
+                let note = self.write(bus, cmd, Step::Create).await?;
+                if note.status != Status::Created {
+                    return Ok(note);
+                }
+                self.write(bus, cmd, Step::CreateList).await
             }
+            (Op::ResumeList, Phase::Created(Step::Status)) => {
+                // A fresh confirmation can fill the missing leg, never replay a note.
+                let list = self.check(bus, cmd, Step::ListStatus).await?;
+                if list.status != Status::Missing {
+                    return Ok(list);
+                }
+                let note = self.check(bus, cmd, Step::Status).await?;
+                if note.status != Status::Created {
+                    return Ok(note);
+                }
+                self.write(bus, cmd, Step::CreateList).await
+            }
+            (Op::Undo, Phase::Created(Step::Status)) => self.write(bus, cmd, Step::Undo).await,
+            (Op::UndoList, Phase::Created(Step::ListStatus)) => {
+                self.write(bus, cmd, Step::UndoList).await
+            }
+            (Op::UndoBoth, Phase::Created(Step::Status)) => {
+                // The note has been verified. Verify the list before the first
+                // compensation and recheck the note after the list is archived.
+                let list = self.check(bus, cmd, Step::ListStatus).await?;
+                if list.status == Status::Undone {
+                    return Ok(Status::Changed.into());
+                }
+                if list.status != Status::Created {
+                    return Ok(list);
+                }
+                let note = self.check(bus, cmd, Step::Status).await?;
+                if note.status == Status::Undone {
+                    return Ok(Status::Changed.into());
+                }
+                if note.status != Status::Created {
+                    return Ok(note);
+                }
+                let undone = self.write(bus, cmd, Step::UndoList).await?;
+                if undone.status != Status::Undone {
+                    return Ok(undone);
+                }
+                let note = self.check(bus, cmd, Step::Status).await?;
+                if note.status != Status::Created {
+                    return Ok(note);
+                }
+                self.write(bus, cmd, Step::Undo).await
+            }
+            (Op::Create, Phase::Check | Phase::Created(Step::Status))
+            | (Op::Undo, Phase::Check) => self.check(bus, cmd, Step::Status).await,
+            (Op::CreateList, Phase::Check | Phase::Created(Step::ListStatus))
+            | (Op::UndoList, Phase::Check) => self.check(bus, cmd, Step::ListStatus).await,
             _ => Ok(Status::Stale.into()),
         }
     }

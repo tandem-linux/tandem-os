@@ -1,4 +1,4 @@
-//! Three independent resident provider registrations share the desktop pipe.
+//! Independent resident provider registrations share the desktop pipe.
 //! Only opaque task references pass through ACI. The actual selection, title,
 //! text, search query and any authority to change a note stay inside Qt.
 use aci_sdk::{ActionDetail, Client, Effect, Manifest, Scope};
@@ -9,7 +9,8 @@ use std::collections::HashMap;
 pub const INDEX: &str = "org.tandem.Index";
 pub const REVIEW: &str = "org.tandem.Review";
 pub const NOTES: &str = "org.tandem.Notes";
-pub const APPS: [&str; 3] = [INDEX, REVIEW, NOTES];
+pub const LISTS: &str = "org.tandem.Lists";
+pub const APPS: [&str; 4] = [INDEX, REVIEW, NOTES, LISTS];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Step {
@@ -18,15 +19,21 @@ pub enum Step {
     Create,
     Status,
     Undo,
+    CreateList,
+    ListStatus,
+    UndoList,
 }
 
 impl Step {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 8] = [
         Self::Search,
         Self::Review,
         Self::Create,
         Self::Status,
         Self::Undo,
+        Self::CreateList,
+        Self::ListStatus,
+        Self::UndoList,
     ];
 
     pub fn contract(self) -> (&'static str, &'static str, Effect) {
@@ -36,6 +43,9 @@ impl Step {
             Self::Create => (NOTES, "create_draft", Effect::Write),
             Self::Status => (NOTES, "get_status", Effect::Read),
             Self::Undo => (NOTES, "undo", Effect::Write),
+            Self::CreateList => (LISTS, "create", Effect::Write),
+            Self::ListStatus => (LISTS, "get_status", Effect::Read),
+            Self::UndoList => (LISTS, "undo", Effect::Write),
         }
     }
 
@@ -121,7 +131,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(total, 5);
+        assert_eq!(total, 8);
         Ok(())
     }
 }

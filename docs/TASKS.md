@@ -1,4 +1,4 @@
-# 任务中心 · 从图片到可核对的手记
+# 任务中心 · 从图片到手记和核对清单
 
 在已登录的桌面按 **Ctrl+Shift+J**，或点菜单栏的「任务中心」。这个入口需要用 `./build.sh --agent` 构建。普通桌面在缺少 `tandem-tasks` 或 `aci-manager` 时隐藏入口。检索和生成手记可全程离线使用。
 
@@ -12,10 +12,19 @@
 
 只输入「查找上周的图片」时，复核界面只能预览和定位。输入完整文件名如 `01.png` 时，任务中心按文件名匹配，忽略大小写，同名的不同目录仍分别列出。日期指文件修改日期。搜索支持已有索引的日期词、关键词、OCR 和已配置的语义功能。任务类型由本地规则解析。结果最多 150 张，超过 32 MiB 或空文件会提示跳过。大图预览最大 640 × 480，解码限 3200 万像素，支持 PNG、JPEG、WebP 和 BMP。
 
+## 同时生成手记和清单
+
+输入「找出差旅报销截图，整理成手记和核对清单」。在复核或预览时，可以切换要保存的结果。检查标题和内容后选择「确认保存手记和清单」。点击「查看手记」回到带原图链接的正文，点击「打开清单」打开独立的本地 A2UI 窗口。只需要清单时可直接输入「找出差旅报销截图，整理成清单」。
+
+- 独立清单只使用所选图片的序号、日期和文件名。它与手记里的「核对原图」分别记录进度。可以在「许愿画室」的「任务清单」中继续编辑。勾选、添加项目、改名、固定到桌面都会保留用户的修改，并停止整组自动撤销。
+- 任务中心从两份资料库读取最近 20 组可见结果。先核验手记再写清单。若第二步中断，可从回执点「补建清单」，只根据已保存的来源重新预览，再点「确认补建清单」。不会重新读取图片、重复保存手记或恢复旧授权。
+- 点击「撤销手记和清单」时，先核对两项结果，再依次归档清单、把手记移入废纸篓。每一步都会复核状态。若只完成了第一步，可再次确认撤销余下的手记。已归档的清单可在许愿画室手动恢复。
+- 任一资料库无法解析或任务标识冲突时，任务中心停止写入。请保留原来的 `$XDG_CONFIG_HOME/tandem/desktop.ini`，检查本地文件或使用已知良好的备份。默认配置目录为 `~/.config`。
+
 ## 一次任务的边界
 
 - [TaskController.qml](../apps/desktop/qml/TaskController.qml) 持有当前用户请求和授权，校验目录身份、索引配置版本和选区。读取许可有效期五分钟。关闭面板、失去前台、切换桌面、收到锁屏或电源准备事件均会结束当前访问。关闭后需要重新查找。
-- [TaskSession.h](../apps/desktop/TaskSession.h) 启动 [Rust 调度器](../services/task-actions/README.md) 和任务专用 ACI 管理器。调度器通过 ACI 发现并调用索引、复核和手记三个提供方。实际文件操作由桌面完成。管道只传动作、任务标识、版本、序号、数量和状态。窗口 MCP 会话没有获得手记写入能力。
+- [TaskSession.h](../apps/desktop/TaskSession.h) 启动 [Rust 调度器](../services/task-actions/README.md) 和任务专用 ACI 管理器。调度器通过 ACI 发现并调用索引、复核、手记和清单四个提供方。实际文件操作由桌面完成。管道只传动作、任务标识、版本、序号、数量和状态。窗口 MCP 会话没有获得手记或清单写入能力。
 - [FileIndex.cpp](../services/indexd/FileIndex.cpp) 把结果绑定到文件设备号、inode、大小、修改时间和状态变更时间。预览、保存和定位重新核对原图与目录。索引服务与桌面应使用相同源码构建。服务缺少复核协议时，任务中心提示升级。
 - [Library.qml](../apps/desktop/qml/Library.qml) 在同一次提交中写入正文、原图本机路径、版本和创建回执。原图不复制。撤销前会再次读取原任务状态。服务断开时检查原对象，避免重复写入。已保存的手记仍包含文字和本机路径，清除索引不会删除这些内容。
 - [SourceChecklist.qml](../apps/desktop/qml/SourceChecklist.qml) 使用现有 A2UI 组件渲染手记核对项。只把序号、日期、文件名和布尔值交给清单。原图路径、OCR 和清单都不发往许愿网关。保存进度仅修改手记，定位原图仍需有效的目录授权。
@@ -28,9 +37,14 @@
 ./build.sh --agent
 node apps/desktop/tests/task-plan.mjs
 python3 -B services/task-actions/test.py apps/desktop
+for suite in wishlists taskstores; do
+    QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software qmltestrunner -input "apps/desktop/tests/tst_${suite}.qml"
+done
 TANDEM_TASK_CAPTURES="$HOME/task-captures" ./apps/desktop/tests/window-actions.sh tasks
 ~~~
 
 最后一项建立私有 Sway 和 D-Bus 会话，分别运行浅色内置索引和深色独立索引，使用临时用户目录及三张合成截图。覆盖选区接力、仅靠 OCR 的检索、完整文件名匹配、预览选取、重启撤销、手动编辑保护、定位原图、核对清单进度，以及同名替换后拒绝写入。运行结束后清除合成输入。截图输出目录由调用者管理。
 
-外部应用开发可参考 [Python SDK 与 Rust 双向调用](../services/aci/sdk/python/README.md)。示例使用单独的私有管理器。内置任务中心目前只接受上述三类提供方，通用第三方任务编排和无人值守写入均未开放。
+Qt 测试依赖 `qml-module-qttest` 和 `qtdeclarative5-dev-tools`。中断用例在关闭测试桌面后仅回退临时资料库的清单字段，以复现手记已提交、清单尚未写入的状态。它验证恢复与重新确认，不涵盖真实设备断电时的磁盘缓存行为。
+
+外部应用开发可参考 [Python SDK 与 Rust 双向调用](../services/aci/sdk/python/README.md)。多步任务示例使用单独的私有管理器。内置任务中心只接受上述四类提供方，通用第三方任务编排和无人值守写入均未开放。

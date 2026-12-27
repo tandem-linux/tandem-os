@@ -21,7 +21,7 @@ jobs:
             libsqlite3-dev libssl-dev python3 libqt5svg5 qml-module-qtquick2 qml-module-qtquick-window2 \
             qml-module-qtquick-layouts qml-module-qtquick-controls2 qml-module-qtquick-templates2 \
             qml-module-qtgraphicaleffects libglib2.0-bin fonts-noto-cjk dbus-daemon dbus-bin qtwayland5 sway nodejs \
-            grim tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng
+            grim tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng qml-module-qttest qtdeclarative5-dev-tools
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
           rustup default stable
       - name: Build native desktop and independent ACI binaries
@@ -37,7 +37,7 @@ jobs:
           cargo clippy --workspace --all-targets --release --locked -- -D warnings
           cargo test --workspace --release --locked
           ./scripts/check.sh ../../apps/desktop
-      - name: Check the private task manager and Qt search-to-note workflow
+      - name: Check the private task manager, notes and local A2UI lists
         run: |
           (
             cd services/task-actions
@@ -47,6 +47,8 @@ jobs:
           )
           python3 -B services/task-actions/test.py apps/desktop
           node apps/desktop/tests/task-plan.mjs
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software qmltestrunner -input apps/desktop/tests/tst_wishlists.qml
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software qmltestrunner -input apps/desktop/tests/tst_taskstores.qml
           ./apps/desktop/tests/window-actions.sh tasks
       - name: Check the window provider and private Wayland session
         run: |

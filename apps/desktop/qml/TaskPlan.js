@@ -5,11 +5,22 @@ function plan(text) {
     if (!input || input.length > 200 || /[\u0000-\u001f]/.test(input))
         return {error:"请输入 1 到 200 字的检索要求"}
     if (/发送|转发|发给|删除|移到|移动|覆盖|改名|重命名|上传|分享|导出|保存到|清空|运行|下载到|跳过|自动保存|免确认|不要|别把|不生成|不创建|不保存|不写入|并非|除了|排除|不含|无需|禁止|不允许/.test(input))
-        return {error:"本次只支持查找图片和新建手记，请移除其他要求或限制条件"}
-    var note = /手记|笔记/.test(input)
+        return {error:"本次支持查找图片、新建手记或核对清单，请移除其他要求或限制条件"}
+    var wantsList=/(?:清单|待办)/.test(input)
+    var both=wantsList && /手记|笔记/.test(input)
+    var note = wantsList || /手记|笔记/.test(input)
     if(note && /不用|不必|不需|不想|不许|不能|不做|不写|不建|不记|不整理|不存|不再|不打算|别|勿|取消|只(?:查|搜|看|找)|仅(?:查|搜|看|找)/.test(input))
         return {error:"请求中有不写入的限制。若只想浏览，请只输入图片关键词"}
     var textOnly = input.replace(/[！!。]+$/,"").trim()
+    if(wantsList){
+        var listEnd=/(?:核对清单|待办清单|清单|待办)$/
+        if(!listEnd.test(textOnly))return {error:"请在末尾写「整理成清单」或「整理成手记和清单」"}
+        if(both){
+            var pair=/(手记|笔记)(?:，|,)?(?:和|与|及|并且|并|再|同时|、)(?:再|同时)?(?:创建|生成|整理成|做成)?(?:一份)?(?:核对清单|待办清单|清单|待办)$/
+            if(!pair.test(textOnly))return {error:"请明确写出「整理成手记和清单」"}
+            textOnly=textOnly.replace(pair,"手记")
+        } else textOnly=textOnly.replace(listEnd,"手记")
+    }
     if (note) {
         var end = /(?:并且|然后|再|并|，|,|\s)*(?:按(?:修改)?(?:时间|日期)(?:顺序|先后)?(?:整理|排序|排列)?(?:，|,|并)?\s*)?(?:并|再)?(?:写入|整理成|汇总成|做成|建成|存成|生成|创建|新建|写成|写|做|记成|记到|放进|添加到|保存为|存到|做个|存为)(?:一[篇份个条])?(?:带(?:有)?(?:原图|图片|来源)(?:引用|链接)?的?)?(?:手记|笔记)(?:草稿)?$/
         if (!end.test(textOnly))return {error:"请明确写出「整理成手记」，保存时仍需确认"}
@@ -29,7 +40,14 @@ function plan(text) {
     if (/[/\\]|[，,；;？?]|先.+再|[<>]|文档|视频|音频|邮件|余额|明天|后天/.test(terms)
         || terms.length > 120 || (!terms && !/(?:截图|照片|图片|图像|截屏)/.test(input)))
         return {error:"请用图片关键词或日期搜索，例如「找出上周的报销截图，整理成手记」"}
-    return {query:terms+"图片", title:(terms || "图片")+" · 整理手记", searchOnly:!note}
+    return {query:terms+"图片", title:(terms || "图片")+(wantsList&&!both?" · 核对清单":" · 整理手记"),
+            output:both?"both":wantsList?"list":"note", searchOnly:!note}
+}
+
+function labels(refs){
+    return refs.map(function(ref, index){
+        return ((index+1)+". "+safeLine(ref.date)+"   "+safeLine(ref.name)).slice(0,90).replace(/[\ud800-\udbff]$/,"")
+    })
 }
 
 function byDate(a,b) {

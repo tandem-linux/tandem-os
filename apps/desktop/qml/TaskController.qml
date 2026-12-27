@@ -1,6 +1,7 @@
 import QtQuick 2.15
 import QtQuick.Window 2.15
 import "TaskPlan.js" as Plan
+import "TaskReceipts.js" as Receipts
 
 // The desktop owns every object and gesture. The broker sees only an opaque
 // task and revision. No saved reference carries permission to run a new task.
@@ -21,8 +22,14 @@ Item {
     property string title: ""
     property string body: ""
     property string noteId: ""
-    readonly property var recent: noteId ? desk.library.get(noteId) : desk.library.lastTaskNote()
-    readonly property bool canUndo: !!recent && desk.library.taskUndoable(recent.id)
+    property string output: "note"
+    property bool resuming: false
+    property string receiptId: ""
+    property string noteBody: ""
+    property var labels: []
+    readonly property var history: Receipts.collect(desk.library,desk.wishes,desk.widgets)
+    readonly property var recent: receiptId ? history.find(function(item){return item.taskId===receiptId}) || null : history[0] || null
+    readonly property bool canUndo: !!recent && !recent.modified
     property string task: ""
     property string revision: ""
     property string grant: ""
@@ -33,7 +40,7 @@ Item {
     property bool reviewed: false
     property string permit: ""
     readonly property bool foreground: desk.panel==="taskCenter" && desk.taskCenterEnabled
-    readonly property bool live: ["grant","searching","select","draft","saving"].indexOf(phase)>=0
+    readonly property bool live: !resuming && ["grant","searching","select","draft","saving"].indexOf(phase)>=0
 
     function reset(){
         expiry.stop()
@@ -43,11 +50,11 @@ Item {
         }
         permit="";grant="";indexRevision="";directoryKey="";rootName=""
         searchTag="";references=[];items=[];reviewed=false;skipped=0
-        task="";revision="";body="";query=""
+        task="";revision="";body="";query="";labels=[];noteBody="";resuming=false
     }
     function cancel(){
         phase="idle";reset()
-        noteId="";error="";prompt="";title=""
+        noteId="";receiptId="";output="note";error="";prompt="";title=""
         if(desk.panel!=="taskCenter")selection=[]
     }
     function prepare(text,sources){
@@ -81,8 +88,8 @@ Item {
         if(!available)return fail("任务服务尚未安装")
         if(!fileIndex.online || !fileIndex.root || !fileIndex.grantId)
             return fail("请先在文件中设置搜索索引")
-        query=plan.query;searchOnly=plan.searchOnly
-        title=desk.library.availableName("notebook",plan.title.slice(0,90),"")
+        query=plan.query;searchOnly=plan.searchOnly;output=plan.output || "note"
+        title=desk.library.availableName("notebook",plan.title.slice(0,64),"")
         rootName=fileIndex.root
         grant=fileIndex.grantId
         indexRevision=fileIndex.revision
@@ -114,36 +121,89 @@ Item {
         if(phase!=="select" || searchOnly)return
         items=items.map(function(i){return Object.assign({},i,{checked:!!checked})})
     }
+    function chooseOutput(value){
+        if(searchOnly || resuming || ["draft","select"].indexOf(phase)<0 ||
+           ["note","list","both"].indexOf(value)<0)return
+        output=value
+        if(phase==="draft")formatPreview()
+    }
+    function formatPreview(){
+        var checklist=labels.map(function(label){return "□  "+label}).join("\n")
+        body=output==="note"?noteBody:output==="list"?checklist:
+            noteBody+"\n\n许愿画室 · 核对清单\n"+checklist
+    }
     function preview(){
         if(phase!=="select" || searchOnly || !reviewed)return
         var proposal=Plan.draft(items)
         if(!proposal.refs.length)return
         if(!current() || !proposal.refs.every(function(ref){return taskSession.valid(ref)}))
             return fail("所选原图或目录已更改，请重新查找")
-        body=proposal.body;references=proposal.refs
+        noteBody=proposal.body;references=proposal.refs
+        labels=Plan.labels(references)
+        formatPreview()
         error="";phase="draft"
     }
     function back(){
-        if(phase==="draft"){body="";references=[];error="";phase="select"}
+        if(phase==="draft" && !resuming){
+            body="";noteBody="";references=[];labels=[];error="";phase="select"
+        }
+    }
+    function selectReceipt(id){
+        if(!foreground || busy || !history.some(function(row){return row.taskId===id}))return
+        if(phase==="saved")phase="idle"
+        receiptId=id
+    }
+    function openList(){
+        var item=recent
+        if(!foreground || !item || !item.listId || busy)return
+        var list=desk.wishes.taskList(item.taskId)
+        if(list && list.id===item.listId && list.status!=="undone")desk.showApp(list.id)
+    }
+    function continueList(){
+        var entry=recent
+        if(!foreground || !entry || busy || !entry.pendingList || entry.modified)return
+        var note=desk.library.get(entry.id)
+        if(!note || !note.taskWantsList || !desk.library.taskUndoable(note.id) ||
+           !Array.isArray(note.sources) || !note.sources.length || desk.wishes.taskList(entry.taskId))return
+        // Only the saved names and dates are needed. Never revive a file grant.
+        reset()
+        resuming=true;task=entry.taskId;noteId=entry.id;receiptId=task
+        revision=taskSession.newId();output="list";title=note.name.slice(0,72)
+        searchOnly=false;reviewed=true;error="";labels=Plan.labels(note.sources)
+        formatPreview();expiry.restart();phase="draft"
+    }
+    function validProposal(){
+        if(!foreground || !reviewed || searchOnly || !expiry.running || !labels.length)return false
+        if(resuming){
+            var n=desk.library.get(noteId)
+            return output==="list" && status()==="created" && n.taskWantsList && listStatus()==="missing" &&
+                JSON.stringify(Plan.labels(n.sources))===JSON.stringify(labels)
+        }
+        return current() && references.length===labels.length &&
+               references.every(function(ref){return taskSession.valid(ref)})
     }
     function save(name){
-        if(phase!=="draft" || !reviewed || !references.length || searchOnly)return
-        if(!current())return fail("索引已更改，请重新查找")
+        if(phase!=="draft" || !reviewed || searchOnly)return
+        if(!desk.library.savedPayload || !desk.wishes.savedPayload)
+            return fail("本地资料无法读取，已停止写入，请先检查手记和清单资料库")
+        if(!validProposal())return fail(resuming?"原手记已更改，请核对手记":"所选原图或目录已更改，请重新查找")
         var clean=String(name).trim()
-        error=desk.library.checkName("notebook",clean,"")
+        error=output==="list"?"":desk.library.checkName("notebook",clean,"")
+        if(output!=="note" && !desk.wishes.listText(clean,72))error="请提供 1 至 72 字的单行标题"
         if(error)return
-        title=clean
-        phase="saving";permit="notes.create_draft"
-        taskSession.request("create",task,revision)
+        title=clean;receiptId=task
+        phase="saving";permit=output==="list"?"lists.create":"notes.create_draft"
+        taskSession.request(resuming?"status":output==="both"?"create_both":output==="list"?"create_list":"create",task,revision)
     }
     function undo(){
         if(!foreground || !canUndo || ["idle","saved","error"].indexOf(phase)<0)return
         var entry=recent
         reset()
         error=""
-        task=entry.taskId;noteId=entry.id;revision=taskSession.newId()
-        phase="undoing";permit="notes.undo"
-        taskSession.request("status",task,revision)
+        task=entry.taskId;receiptId=task;noteId=entry.id;revision=taskSession.newId()
+        output=entry.output
+        phase="undoing";permit=entry.listId?"lists.undo":"notes.undo"
+        taskSession.request(output==="list"?"list_status":"status",task,revision)
     }
     function openSource(ref){
         if(!ref || !taskSession.valid(ref)){
@@ -158,14 +218,45 @@ Item {
         if(doc.taskUndone && doc.trashed)return "undone"
         return desk.library.taskUndoable(noteId)?"created":"changed"
     }
+    function listStatus(){
+        var list=desk.wishes.taskList(task)
+        return list?list.status:"missing"
+    }
+    function complete(expected){
+        return !permit && ((output==="list" && !resuming) || status()===expected) &&
+               (output==="note" || listStatus()===expected)
+    }
     function dispatch(name,op){
         if(!foreground)return taskSession.answer("cancelled",0)
-        if(name==="notes.get_status" && (phase==="saving" || phase==="undoing"))
-            return taskSession.answer(status(),0)
-        if(name==="notes.undo" && op==="undo" && phase==="undoing" && permit===name){
+        if(phase==="saving" || phase==="undoing"){
+            if(name==="notes.get_status")return taskSession.answer(status(),0)
+            if(name==="lists.get_status")return taskSession.answer(listStatus(),0)
+        }
+        if(phase==="undoing" && permit===name){
+            if(name==="lists.undo" && op===(output==="both"?"undo_both":"undo_list")){
+                permit=""
+                if((output==="both" && status()!=="created") || listStatus()!=="created")
+                    return taskSession.answer("changed",0)
+                var archived=desk.wishes.undoTaskList(task)
+                if(!archived)error=desk.wishes.taskListError
+                if(archived && output==="both")permit="notes.undo"
+                return taskSession.answer(archived?"undone":"changed",0)
+            }
+            if(name==="notes.undo" && op===(output==="both"?"undo_both":"undo")){
+                permit=""
+                var done=status()==="created" && (output!=="both" || listStatus()==="undone") &&
+                         desk.library.undoTaskNote(noteId)
+                return taskSession.answer(done?"undone":"changed",0)
+            }
+        }
+        if(phase==="saving" && permit===name && name==="lists.create" &&
+            op===(resuming?"resume_list":output==="both"?"create_both":"create_list")){
             permit=""
-            var done=status()==="created" && desk.library.undoTaskNote(noteId)
-            return taskSession.answer(done?"undone":"changed",0)
+            if(!validProposal() || (output==="both" && status()!=="created") || listStatus()!=="missing")
+                return taskSession.answer("stale",0)
+            var listId=desk.wishes.createTaskList(task,title,labels)
+            if(!listId)error=desk.wishes.taskListError
+            return taskSession.answer(listId?"created":"failed",0)
         }
         if(!current())return taskSession.answer("stale",0)
         if(name==="index.search" && op==="search" && phase==="searching" && !searchTag && !items.length){
@@ -194,48 +285,67 @@ Item {
             reviewed=true
             return taskSession.answer("ok",items.length)
         }
-        if(name==="notes.create_draft" && op==="create" && phase==="saving" && !searchOnly && permit===name){
+        if(name==="notes.create_draft" && op===(output==="both"?"create_both":"create") &&
+           phase==="saving" && output!=="list" && permit===name){
             permit=""
-            if(!references.length || !references.every(function(ref){return taskSession.valid(ref)}))
-                return taskSession.answer("stale",0)
-            noteId=desk.library.createTaskNote(title,body,references,task)
+            if(!validProposal())return taskSession.answer("stale",0)
+            noteId=desk.library.createTaskNote(title,noteBody,references,task,output==="both")
+            if(noteId && output==="both")permit="lists.create"
             if(!noteId)error=desk.library.error
             return taskSession.answer(noteId?"created":"failed",0)
         }
         taskSession.answer("denied",0)
+    }
+    function partial(){
+        if(output==="both" && status()==="created"){
+            if(phase==="saving" && listStatus()==="missing")
+                return "手记已保存，清单未创建。可从回执重新预览清单"
+            if(phase==="undoing" && listStatus()==="undone")
+                return "清单已归档，手记仍保留。可从回执单独撤销手记"
+        }
+        return ""
     }
     function finish(op,state,count){
         if(op==="search" && phase==="searching" && state==="ok" && reviewed && count===items.length && current()){
             phase="select"
             return
         }
-        if(op==="status" && phase==="undoing" && state==="created" && status()==="created" && permit==="notes.undo"){
-            taskSession.request("undo",task,revision)
+        if(op==="status" && phase==="saving" && resuming && state==="created" && validProposal()){
+            taskSession.request("resume_list",task,revision)
             return
         }
-        if(op==="create" && state==="created" && status()==="created" && !permit){
+        if(phase==="undoing" && state==="created" && foreground){
+            if(op==="list_status" && output==="list" && permit==="lists.undo" && listStatus()==="created"){
+                taskSession.request("undo_list",task,revision)
+                return
+            }
+            if(op==="status" && output!=="list" && status()==="created" && permit){
+                taskSession.request(output==="both"?"undo_both":"undo",task,revision)
+                return
+            }
+        }
+        if(phase==="saving" && state==="created" && complete("created")){
             phase="saved";reset()
             return
         }
-        if(op==="undo" && state==="undone" && status()==="undone" && !permit){
+        if(phase==="undoing" && state==="undone" && complete("undone")){
             phase="undone";reset()
             return
         }
         if(state==="unknown")return interrupted()
-        fail(error || (state==="empty"?(fileIndex.busy?"索引仍在更新，暂时没有匹配的图片":
+        fail(partial() || error || (state==="empty"?(fileIndex.busy?"索引仍在更新，暂时没有匹配的图片":
              "未找到匹配图片。请换用关键词，或在索引设置中开启图片文字"):
              state==="stale"?"所选原图或目录已更改，请重新查找":
-             state==="changed"?"手记已更改，已保留你的编辑":"任务未完成，请重新查找"))
+             state==="changed"?"任务结果已更改，已保留你的编辑":"任务未完成，请核对结果"))
     }
     function interrupted(){
-        // A reply can be lost after the single durable commit. Consult the
-        // original object, never replay a write or advance to a different ID.
-        if(!permit && ((phase==="saving" && status()==="created") || (phase==="undoing" && status()==="undone"))){
+        // Reconcile the original IDs only. Never reissue a write after EOF.
+        if((phase==="saving" && complete("created")) || (phase==="undoing" && complete("undone"))){
             phase=phase==="saving"?"saved":"undone"
             reset()
             return
         }
-        if(phase!=="idle")fail("任务服务已断开。请核对最近的手记，未自动重试")
+        if(phase!=="idle")fail(partial() || "任务服务已断开。请核对最近的结果，未自动重试")
     }
     Connections {
         target:taskSession

@@ -12,6 +12,7 @@ Item {
     property string clipboardMode: ""
     property string newlyCreatedNote: ""
     readonly property string storageKey: "tandem.files.v1"
+    property string savedPayload: ""
 
     function initial() {
         var now=Date.now()
@@ -31,17 +32,40 @@ Item {
     }
     Component.onCompleted: {
         try {
-            var existing=JSON.parse(bridge.read(storageKey,"null"))
-            if(!Array.isArray(existing) || !existing.every(function(i){return i && typeof i.id==="string" && typeof i.name==="string" && typeof i.parent==="string" && ["folder","image","note"].indexOf(i.type)!==-1})) existing=null
-            entries=existing===null ? initial() : existing
-            if(existing===null)bridge.write(storageKey,JSON.stringify(entries))
-        } catch(e) { entries=initial() }
+            // Only seed a missing key. An existing empty or malformed value
+            // may contain the user's only copy of a notebook.
+            var payload=bridge.read(storageKey,"")
+            if(payload==="" && bridge.read(storageKey,"missing")==="missing"){
+                payload=JSON.stringify(initial())
+                if(!bridge.write(storageKey,payload))throw Error("storage")
+            }
+            var existing=JSON.parse(payload), ids=Object.create(null), tasks=Object.create(null)
+            if(!Array.isArray(existing) || !existing.every(function(i){
+                if(!i || typeof i.id!=="string" || !i.id || ids[i.id] || typeof i.name!=="string" ||
+                   typeof i.parent!=="string" || ["folder","image","note"].indexOf(i.type)<0)return false
+                ids[i.id]=true
+                if(i.taskReceipt!==undefined && (i.taskReceipt!==i.id || !i.taskId))return false
+                if(i.taskId!==undefined){
+                    if(i.type!=="note" || typeof i.taskId!=="string" || !i.taskId || tasks[i.taskId])return false
+                    tasks[i.taskId]=true
+                }
+                return true
+            }))throw Error("invalid library")
+            entries=existing
+            savedPayload=payload
+        } catch(e) { error="本地资料无法读取，已停止写入，请先检查资料库" }
         ready=true
         revision++
     }
     function commit(next) {
         try {
-            if(bridge.write(storageKey,JSON.stringify(next))===false)throw Error("storage")
+            if(!savedPayload || bridge.read(storageKey,"")!==savedPayload){
+                error="本地资料无法读取或已更改，请检查资料库并重新打开桌面"
+                return false
+            }
+            var payload=JSON.stringify(next)
+            if(!bridge.write(storageKey,payload))throw Error("storage")
+            savedPayload=payload
         } catch(e) {error="无法保存本地资料";return false}
         error="";entries=next;revision++
         return true
@@ -114,7 +138,7 @@ Item {
     }
     // Write the document, source links and creation receipt in the same commit.
     // A retry of the same task must never create a second document.
-    function createTaskNote(title,body,refs,taskId) {
+    function createTaskNote(title,body,refs,taskId,wantsList) {
         if(!taskId || !Array.isArray(refs) || !refs.length || !String(body||"").trim()){
             error="草稿不完整，请重新查找";return ""
         }
@@ -122,6 +146,7 @@ Item {
             var previous=entries[i]
             if(previous.taskId!==taskId)continue
             if(!taskUndoable(previous.id) || previous.name!==title.trim() || previous.text!==body ||
+               !!previous.taskWantsList!==!!wantsList ||
                JSON.stringify(previous.sources)!==JSON.stringify(refs)){
                 error="这份草稿已经保存或撤销，请查看手记";return ""
             }
@@ -133,7 +158,7 @@ Item {
         var now=Date.now(),key=uid()
         var doc={id:key,parent:"notebook",type:"note",name:title.trim(),text:body,
                  modified:now,trashed:false,sources:clone(refs),taskId:taskId,
-                 taskCreated:now,taskReceipt:key}
+                 taskCreated:now,taskReceipt:key,taskWantsList:!!wantsList}
         return commit(entries.concat([doc]))?key:""
     }
     function lastTaskNote() {
@@ -215,7 +240,7 @@ Item {
         while(queue.length){
             var a=queue.pop(),n=clone(a.item)
             n.id=uid();n.parent=a.parent;n.modified=Date.now()
-            delete n.taskReceipt;delete n.taskId;delete n.taskCreated;delete n.taskUndone
+            delete n.taskReceipt;delete n.taskId;delete n.taskCreated;delete n.taskUndone;delete n.taskWantsList
             if(!rootId){rootId=n.id;n.name=availableName(dest,n.name,"")}
             next.push(n)
             if(n.type==="folder"){

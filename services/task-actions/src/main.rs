@@ -35,7 +35,16 @@ async fn run(mut session: Session) -> Result<()> {
         match completed {
             Ok(Ok(outcome)) => emit(cmd.result(outcome))?,
             _ => {
-                let status = if matches!(cmd.op, Op::Create | Op::Undo) {
+                let status = if matches!(
+                    cmd.op,
+                    Op::Create
+                        | Op::Undo
+                        | Op::CreateList
+                        | Op::CreateBoth
+                        | Op::ResumeList
+                        | Op::UndoList
+                        | Op::UndoBoth
+                ) {
                     Status::Unknown
                 } else {
                     Status::Failed

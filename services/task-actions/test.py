@@ -11,6 +11,15 @@ from pathlib import Path
 BINDIR = Path(sys.argv[1]).resolve()
 SEARCH, SHOW = "index.search", "review.show"
 CREATE, CHECK, UNDO = "notes.create_draft", "notes.get_status", "notes.undo"
+LIST_CREATE, LIST_CHECK, LIST_UNDO = "lists.create", "lists.get_status", "lists.undo"
+
+REVIEW = ((SEARCH, "ok", 5), (SHOW, "ok"))
+NOTE = ((CREATE, "created", 2), (CHECK, "created", 2))
+LIST = ((LIST_CREATE, "created", 2), (LIST_CHECK, "created", 2))
+RESUME = ((LIST_CHECK, "missing"), (CHECK, "created", 2))
+PRE_UNDO = ((LIST_CHECK, "created", 2), (CHECK, "created", 2))
+REMOVE_LIST = ((LIST_UNDO, "undone"), (LIST_CHECK, "undone"))
+REMOVE_NOTE = ((UNDO, "undone"), (CHECK, "undone"))
 
 
 class Desktop:
@@ -31,7 +40,7 @@ class Desktop:
         self.proc.stdin.write(json.dumps(payload).encode() + b"\n")
         self.proc.stdin.flush()
 
-    def run(self, op, expected, *actions, task="t1", revision="r1"):
+    def dispatch(self, op, actions, task, revision):
         ids = {"task": task, "revision": revision}
         self.send(op=op, **ids)
         for action, status, *count in actions:
@@ -40,10 +49,29 @@ class Desktop:
             assert callback == {"type": "call", "seq": self.seq, "action": action, **ids}, callback
             self.calls.append(action)
             self.send(seq=self.seq, status=status, count=count[0] if count else 0)
+        return ids
+
+    def run(self, op, expected, *actions, task="t1", revision="r1"):
+        ids = self.dispatch(op, actions, task, revision)
         result = self.read()
         assert result == {"type": "result", "op": op, "status": expected,
                           "count": result["count"], **ids}, result
+        assert type(result["count"]) is int and 0 <= result["count"] <= 2**32 - 1
         return result["count"]
+
+    def disconnect(self, op, pending, *actions):
+        ids = self.dispatch(op, actions, "t1", "r1")
+        assert self.read() == {"type": "call", "seq": self.seq + 1, "action": pending, **ids}
+        self.proc.stdin.close()
+        assert self.read() == {"type": "result", "op": op, "status": "unknown", "count": 0, **ids}
+
+    def verify_log(self):
+        # The manager must account for every completed callback, in the same order.
+        logs = sorted(self.runtime.glob("td-*/aci/logs/*.jsonl"))
+        events = [json.loads(line) for log in logs for line in log.read_text().splitlines()]
+        invocations = [e for e in events if e["event"] == "capability.invoke"]
+        assert [e["app"].split(".")[-1].lower() + "." + e["action"] for e in invocations] == self.calls
+        assert all(e["ok"] and e["client"] == "tasks" and e["transport"] == "uds" for e in invocations)
 
 
 @contextmanager
@@ -51,11 +79,13 @@ def session(success=True):
     with tempfile.TemporaryDirectory(prefix="td-test-") as runtime:
         env = {"XDG_RUNTIME_DIR": runtime}
         with subprocess.Popen([BINDIR / "tandem-tasks"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                              env=env, bufsize=0) as proc:
+                              stderr=subprocess.PIPE, env=env, bufsize=0) as proc:
             try:
                 desktop = Desktop(proc, runtime)
                 assert not list(Path(runtime).rglob("manager.sock"))
                 yield desktop
+                if success:
+                    desktop.verify_log()
             finally:
                 proc.stdin.close()
                 try:
@@ -63,7 +93,10 @@ def session(success=True):
                 except subprocess.TimeoutExpired:
                     proc.kill()
                     raise
+                diagnostic = proc.stderr.read()
         assert (code == 0) == success, code
+        expected = b"" if success else b"tandem-tasks: private ACI session unavailable or interrupted\n"
+        assert diagnostic == expected, diagnostic
         assert not list(Path(runtime).iterdir()), "session directory survived controller exit"
 
 
@@ -78,12 +111,6 @@ def happy_path():
         d.run("create", "created", (CHECK, "created"))
         d.run("undo", "undone", (UNDO, "undone"), (CHECK, "undone"))
         d.run("undo", "undone", (CHECK, "undone"))
-        # The private manager records each completed dispatch. No direct Qt fallback.
-        manager_log = sorted(d.runtime.glob("td-*/aci/logs/*.jsonl"))
-        events = [json.loads(line) for log in manager_log for line in log.read_text().splitlines()]
-        invocations = [e for e in events if e["event"] == "capability.invoke"]
-        assert [e["app"].split(".")[-1].lower() + "." + e["action"] for e in invocations] == d.calls
-        assert all(e["ok"] and e["client"] == "tasks" and e["transport"] == "uds" for e in invocations)
 
 
 def interruptions():
@@ -120,16 +147,152 @@ def interruptions():
         assert d.read()["status"] == "failed"
     with session(False) as d:
         d.run("search", "ok", (SEARCH, "ok", 2), (SHOW, "ok"))
-        d.send(op="create", task="t1", revision="r1")
-        creation = d.read()
-        assert creation["action"] == CREATE
-        d.send(seq=creation["seq"], status="created")
-        assert d.read()["action"] == CHECK
-        d.proc.stdin.close()
-        assert d.read()["status"] == "unknown"
+        d.disconnect("create", CHECK, (CREATE, "created"))
+
+
+def list_only():
+    with session() as d:
+        for op in ("create_list", "create_both", "undo_list", "undo_both", "resume_list"):
+            d.run(op, "stale")
+        d.run("search", "ok", *REVIEW)
+        d.run("create_list", "stale", revision="other")
+        d.run("create_list", "stale", task="other")
+        assert d.run("create_list", "created", *LIST) == 2
+        d.run("create_list", "created", (LIST_CHECK, "created", 2))
+        d.run("undo", "stale")
+        d.run("undo_both", "stale")
+        d.run("resume_list", "stale")
+        assert CREATE not in d.calls and d.calls.count(LIST_CREATE) == 1
+    with session() as d:
+        d.run("undo_list", "stale")
+        assert d.run("list_status", "created", (LIST_CHECK, "created", 2)) == 2
+        d.run("undo_list", "stale", revision="other")
+        d.run("undo_list", "undone", *REMOVE_LIST)
+        d.run("undo_list", "undone", (LIST_CHECK, "undone"))
+        d.run("list_status", "unknown", (LIST_CHECK, "ok"))
+        d.run("create_list", "missing", (LIST_CHECK, "missing"))
+        assert d.calls.count(LIST_UNDO) == 1 and LIST_CREATE not in d.calls
+    with session() as d:
+        d.run("search", "ok", *REVIEW)
+        d.run("create_list", "cancelled", (LIST_CREATE, "cancelled"))
+        d.run("create_list", "missing", (LIST_CHECK, "missing"))
+        d.run("list_status", "created", (LIST_CHECK, "created"))
+        d.run("undo_list", "changed", (LIST_UNDO, "changed"))
+        d.run("undo_list", "changed", (LIST_CHECK, "changed"))
+    print("PASS independent list, restart, per-object status, cancellation and guarded undo")
+
+
+def both_objects():
+    with session() as d:
+        d.run("search", "ok", *REVIEW)
+        d.run("create_both", "stale", task="another")
+        assert d.run("create_both", "created", *NOTE, *LIST) == 2
+        d.run("create_both", "stale")
+        d.run("undo_both", "stale")  # Only the last list verification is current.
+        d.run("status", "created", (CHECK, "created", 2))
+        d.run("undo_both", "stale", revision="other")
+        d.run("undo_both", "undone", *PRE_UNDO, *REMOVE_LIST, (CHECK, "created"), *REMOVE_NOTE)
+        d.run("undo_both", "stale")
+        assert [a for a in d.calls if a in (CREATE, LIST_CREATE, UNDO, LIST_UNDO)] == [
+            CREATE, LIST_CREATE, LIST_UNDO, UNDO]
+    with session() as d:
+        # The note was taken over between saving and checking: no list write.
+        d.run("search", "ok", *REVIEW)
+        d.run("create_both", "changed", (CREATE, "created"), (CHECK, "changed"))
+        d.run("resume_list", "stale")
+        d.run("search", "ok", *REVIEW, task="new")
+        d.run("create_both", "denied", (CREATE, "denied"), task="new")
+        assert LIST_CREATE not in d.calls
+    print("PASS joint creation, note verification before list creation and reverse undo with rechecks")
+
+
+def partial_failure():
+    with session() as d:
+        d.run("search", "ok", *REVIEW)
+        d.run("create_both", "failed", *NOTE, (LIST_CREATE, "failed"))
+        d.run("create_both", "stale")
+        d.run("resume_list", "stale")
+        d.run("list_status", "missing", (LIST_CHECK, "missing"))
+        assert UNDO not in d.calls and d.calls.count(CREATE) == 1
+    # Restart both controller and manager. The Qt peer supplies durable status.
+    with session() as d:
+        d.run("resume_list", "stale")
+        d.run("status", "created", (CHECK, "created", 2))
+        d.run("resume_list", "stale", task="other")
+        assert d.run("resume_list", "created", *RESUME, *LIST) == 2
+        d.run("resume_list", "stale")
+        d.run("status", "created", (CHECK, "created", 2))
+        d.run("resume_list", "created", (LIST_CHECK, "created", 2))
+        assert CREATE not in d.calls and d.calls.count(LIST_CREATE) == 1
+    with session() as d:
+        # Every guard should stop immediately, including a final host-side edit.
+        for state in ("unknown", "changed", "denied", "undone"):
+            d.run("status", "created", (CHECK, "created"))
+            d.run("resume_list", state, (LIST_CHECK, state))
+        d.run("status", "created", (CHECK, "created"))
+        d.run("resume_list", "changed", (LIST_CHECK, "missing"), (CHECK, "changed"))
+        d.run("status", "created", (CHECK, "created"))
+        d.run("resume_list", "cancelled", *RESUME, (LIST_CREATE, "cancelled"))
+        assert d.calls.count(LIST_CREATE) == 1 and CREATE not in d.calls
+    print("PASS partial failure, restart, guarded list-only continuation and no duplicate note")
+
+
+def undo_takeover():
+    # Each script ends exactly where the user's change must stop compensation.
+    cases = (
+        ("changed", (LIST_CHECK, "changed")),
+        ("changed", (LIST_CHECK, "undone")),
+        ("missing", (LIST_CHECK, "missing")),
+        ("changed", (LIST_CHECK, "created"), (CHECK, "changed")),
+        ("changed", (LIST_CHECK, "created"), (CHECK, "undone")),
+        ("denied", *PRE_UNDO, (LIST_UNDO, "denied")),
+        ("changed", *PRE_UNDO, (LIST_UNDO, "changed")),
+        ("unknown", *PRE_UNDO, (LIST_UNDO, "undone"), (LIST_CHECK, "created")),
+        ("changed", *PRE_UNDO, *REMOVE_LIST, (CHECK, "changed")),
+        ("changed", *PRE_UNDO, *REMOVE_LIST, (CHECK, "created"), (UNDO, "changed")),
+    )
+    with session() as d:
+        for status, *actions in cases:
+            d.run("status", "created", (CHECK, "created"))
+            d.run("undo_both", status, *actions)
+        assert d.calls.count(UNDO) == 1
+    print("PASS list and note takeover before, during and after the first compensation")
+
+
+def list_interruptions():
+    with session(False) as d:
+        d.run("search", "ok", *REVIEW)
+        d.disconnect("create_list", LIST_CHECK, (LIST_CREATE, "created"))
+    with session(False) as d:
+        d.run("search", "ok", *REVIEW)
+        d.disconnect("create_both", LIST_CREATE, *NOTE)
+    with session(False) as d:
+        d.run("status", "created", (CHECK, "created"))
+        d.disconnect("resume_list", LIST_CHECK, *RESUME, (LIST_CREATE, "created"))
+    with session(False) as d:
+        d.run("list_status", "created", (LIST_CHECK, "created"))
+        d.disconnect("undo_list", LIST_CHECK, (LIST_UNDO, "undone"))
+    with session(False) as d:
+        d.run("status", "created", (CHECK, "created"))
+        d.disconnect("undo_both", CHECK, *PRE_UNDO, *REMOVE_LIST)
+    with session() as d:
+        # The list has already been archived. Repeating undo_both is not success.
+        d.run("status", "created", (CHECK, "created"))
+        d.run("undo_both", "changed", (LIST_CHECK, "undone"))
+        d.run("status", "created", (CHECK, "created"))
+        d.run("undo", "undone", *REMOVE_NOTE)
+        assert LIST_UNDO not in d.calls
+    print("PASS interrupted writes report unknown, partial undo requires a separate confirmation")
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        sys.exit("This test needs assertions")
     happy_path()
     interruptions()
     print("PASS private ACI task discovery, search, review, creation, verification, cancellation and undo")
+    list_only()
+    both_objects()
+    partial_failure()
+    undo_takeover()
+    list_interruptions()
