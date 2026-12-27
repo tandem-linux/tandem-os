@@ -22,6 +22,30 @@ digest=92238e055beddff3a1238203a409fbaeabb821113b4f683bffed64c466578273
 sudo bash tests/lab.sh move-image "$disk" "$digest"
 ```
 
+### 从报销图片到本机待办
+
+这条流程需要 `4.1.0~preview21+vm20261227113728` 或包含相应功能的新版桌面包。启动后运行 `.\gpu.ps1 preview verify-desktop` 核对版本。若已打开的是上一版虚拟机，`preview open` 只连接已有会话。请先保存工作、关闭查看器并正常关机。要保留已有文件，按照[试装步骤](UPDATES.md)使用 `preview` 会话和以下新包。也可在关机后用 `.\gpu.ps1 preview start`、`.\gpu.ps1 preview view` 从新基盘进入全新的体验会话。
+
+```powershell
+$package = '/mnt/h/tandem-linux/vm-preview/debian13-20261227-193716-5tK0AG/tandem-desktop-vm.deb'
+$digest = '06cdcb3355ac1edadcd8130097aa74d050dfda04ec813d72cc5171f5e7a8f19c'
+.\gpu.ps1 preview stage-upgrade $package $digest
+if ($LASTEXITCODE -ne 0) { throw '请先检查 preview history' }
+.\gpu.ps1 preview open
+```
+
+1. 在「任务中心」的「搜索与索引」中选择 `/home/tandem/Pictures` 并开启图片文字。等三张样图完成索引。回到桌面，按 **Ctrl+Shift+K** 打开本机助手。
+2. 没有选图且当前窗口并非任务清单时，点「本机待办」会填入「找出差旅报销截图，整理成手记和核对清单，再把未完成项加入本机待办」。点「分析」后核对读取范围，允许本次查找。复核两张凭证，预览并单独确认保存。
+3. 从回执点「核对本机待办」。取消后可重启，打开助手并选择「继续上次任务」。再次打开复核页，确认创建。已有任务清单处于前台时，「本机待办」示例会核对当前清单。再次查看同一份清单只查询原编号。撤销待办不会删除手记或清单。
+
+使用同样的预览版构建命令生成镜像。以下是本机 H 盘成品的独立复验命令，使用固定基盘和单独写入层。
+
+```bash
+disk=/mnt/h/tandem-linux/vm-preview/debian13-20261227-193716-5tK0AG/tandem.qcow2
+digest=fcfb9cb2cd21ee51a6be37e55fc1f17d7cac492e18ca73e47c7b520f79151277
+sudo bash tests/lab.sh handoff-image "$disk" "$digest"
+```
+
 ## 文件助手版
 
 在本目录执行 `.\gpu.ps1 rename open`，等待标题带有「GPU · VirGL · 文件助手版」的窗口出现。首次使用不需要配置索引。打开「文件」左侧的「图片」，点选一张凭证，按住 Shift 再点相邻的另一张。按 **Ctrl+Shift+K**，选「所选文件加前缀」，点「分析」。逐项核对新名称，确认后执行。需要恢复时，在同一助手内选择「撤销上次批量改名」，再次核对并确认。

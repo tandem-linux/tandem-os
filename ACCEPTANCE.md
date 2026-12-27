@@ -2,6 +2,22 @@
 
 本次在 Windows 的 Ubuntu WSL2 环境使用 QEMU 10.2.1 和 KVM，客体为 Debian 13.8 amd64、Linux 6.12.117。虚拟机从 QCOW2 自带的 EXTLINUX、内核及 initramfs 启动。默认没有网卡，未把宿主个人目录映射进虚拟机。测试使用 Qt 生成的示例图和独立写入层。
 
+## 2026-12-27 从报销图片到本机待办
+
+按[复验命令](DEVELOPMENT.md#从报销图片到本机待办)在 2560 MiB 的独立虚拟机中直接启动桌面包 `4.1.0~preview21+vm20261227113728`。基盘为 `H:\tandem-linux\vm-preview\debian13-20261227-193716-5tK0AG\tandem.qcow2`，SHA-256 为 `fcfb9cb2cd21ee51a6be37e55fc1f17d7cac492e18ca73e47c7b520f79151277`。同目录的 `tandem-desktop-vm.deb` 的 SHA-256 为 `06cdcb3355ac1edadcd8130097aa74d050dfda04ec813d72cc5171f5e7a8f19c`。Windows 和 WSL 的核验结果一致，另比对了工作区中的 90 个 QML、脚本及 SDK 文件。
+
+证据保存在 `H:\tandem-linux\vm-tests\handoff-image-20261227-193841-t1D8IS3W`。下表汇总了 11 个阶段的 JSON 记录。待办表按记录计数，一条记录含交通、住宿两项，未包含会议通知。
+
+| 阶段 | 手记 | 清单 | 待办记录 | 截图 |
+| --- | ---: | ---: | --- | --- |
+| 读取审批、保存前复核 | 0 | 0 | 0 | `04-read-approval.png`、`06-save-review.png` |
+| 保存、首次核对待办、取消 | 1 | 1 | 0 | `07-saved.png`、`08-inbox-review.png`、`09-cancelled.png` |
+| 冷启动、继续上次任务、再次核对 | 1 | 1 | 0 | `10-recovered.png`、`11-inbox-again.png` |
+| 确认创建、重新打开 | 1 | 1 | 1，`created`，版本 1 | `12-created.png`、`13-reopened.png` |
+| 撤销待办 | 1 | 1 | 1，`undone`，版本 2 | `14-archived.png` |
+
+两次启动标识不同。保存后，手记与清单的内容摘要、回执摘要均保持一致。再次打开时沿用原待办编号。撤销只归档待办，三张原图的摘要未变。渲染器为 `virgl (D3D12 (NVIDIA GeForce GTX 1660 SUPER))`。测试机正常关机，写入层通过 `qemu-img check`。此次验证的是最近保存的结果，未覆盖未保存草稿或断电恢复。没有升级现有交互会话。
+
 ## 2026-12-27 试装、回退和切回新版
 
 按[离线升级复验方法](UPDATES.md#独立复验)运行 `tests/lab-upgrade.sh`，使用下文文件助手版基盘和集成预览版桌面包。测试目录为 `H:\tandem-linux\vm-tests\upgrade-20261227-192126-pvf9wEEj`。该轮启动器、安装程序和实验脚本的 SHA-256 在运行前后保持一致。测试只使用独立的 2560 MiB 虚拟机和合成数据。未升级已有的交互会话。
