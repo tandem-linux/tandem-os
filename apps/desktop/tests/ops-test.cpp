@@ -5,6 +5,23 @@
 #include <iostream>
 
 namespace {
+struct FakeDisks {
+    std::mutex lock;
+    QByteArray current,after;
+    std::atomic_int scans{0},actions{0};
+    void set(const QByteArray &before,const QByteArray &next={}) {
+        std::lock_guard<std::mutex> guard(lock);
+        current=before;after=next;
+    }
+} disks;
+QByteArray drive(QString sequence,QString uuid,QString mount={},bool removable=true) {
+    QJsonObject partition{{"path","/dev/test1"},{"type","part"},{"maj:min","8:1"},{"fstype","vfat"},
+                          {"uuid",uuid},{"partuuid","test-part"},{"label","旅行"},{"mountid",mount}};
+    if (!mount.isEmpty()) partition["mountpoint"]="/media/test/旅行";
+    QJsonObject parent{{"path","/dev/test"},{"type","disk"},{"diskseq",sequence},{"rm",removable},
+                       {"children",QJsonArray{partition}}};
+    return QJsonDocument(QJsonObject{{"blockdevices",QJsonArray{parent}}}).toJson();
+}
 QString errorText;
 [[noreturn]] void fail(const char *expr,int line) {
     std::cerr<<"FAIL line "<<line<<": "<<expr<<"  "<<errorText.toStdString()<<"\n";
@@ -31,6 +48,25 @@ void wait(std::function<bool()> check) {
         QThread::usleep(100);
     }
 }
+}
+
+// Worker reads and writes share one synthetic inventory. This test never
+// calls lsblk, udisksctl or gio mount and never opens a real device node.
+FileOps::Result FileOps::testVolumeCommand(const QString &program,const QStringList &args,QByteArray *out) {
+    std::lock_guard<std::mutex> guard(disks.lock);
+    if (program=="/usr/bin/lsblk"&&out) {
+        ++disks.scans;
+        *out=disks.current;
+        return Result::done("ok");
+    }
+    if ((program=="/usr/bin/udisksctl"||program=="/usr/bin/gio")&&
+        (args.first()=="mount"||args.first()=="unmount")) {
+        ++disks.actions;
+        if (disks.after.isEmpty()) return Result::fail("test command failed");
+        disks.current=disks.after;
+        return Result::done("ok");
+    }
+    return Result::fail("unexpected external command");
 }
 
 int main(int argc,char **argv) {
@@ -122,7 +158,7 @@ int main(int argc,char **argv) {
     // credentials and unsafe paths before invoking any external command.
     ops.connectShare("file:///etc");check(false);ops.connectShare("smb://a:bad@host.invalid/x");check(false);
     ops.connectShare("sftp://host.invalid/../escape");check(false);
-    ops.unmount("relative");check(false);ops.mount("relative");check(false);
+    ops.unmount("relative","");check(false);ops.mount("relative","");check(false);
     const auto runtime=qEnvironmentVariable("XDG_RUNTIME_DIR");
     CHECK(runtime.startsWith(QDir::tempPath()+"/")&&QFileInfo(runtime).ownerId()==::geteuid());
     QTemporaryDir privateRun;
@@ -132,10 +168,59 @@ int main(int argc,char **argv) {
     CHECK(QDir().mkpath(smb)&&QDir().mkpath(sftp+"/docs"));
     ops.refreshDevices();
     wait([&]{for (auto d:ops.devices()) if (d.toMap().value("path")==smb) return true;return false;});
+    for (auto d:ops.devices()) CHECK(d.toMap().value("identity").toString().isEmpty());
     ops.connectShare("smb://offline.invalid/test");check();CHECK(output==smb);
     ops.connectShare("sftp://demo@offline.invalid/docs");check();CHECK(output==sftp+"/docs");
     qputenv("XDG_RUNTIME_DIR",runtime.toUtf8());
     std::cout<<"PASS invalid mount requests refused, GVFS path resolution using isolated directories\n";
+    const QString dev="/dev/test1",mountpoint="/media/test/旅行";
+    const auto unplugged=drive("41","VOL"),mounted=drive("41","VOL","112");
+    auto card=[&](){
+        for (auto d:ops.devices()) if (d.toMap()["device"]==dev) return d.toMap();
+        return QVariantMap{};
+    };
+    auto identity=[&](){return card()["identity"].toString();};
+    scan(in,true);
+    disks.set(unplugged,mounted);
+    const int scans=disks.scans;
+    for (int i=0;i<12;i++) CHECK(QMetaObject::invokeMethod(&ops,"scheduleDevices"));
+    wait([&]{return !identity().isEmpty();});
+    CHECK(disks.scans==scans+1&&card()["removable"].toBool());
+    const auto initial=identity();
+    disks.set(drive("42","VOL"));
+    ops.mount(dev,initial);check(false);
+    disks.set(drive("41","OTHER"));
+    ops.mount(dev,initial);check(false);
+    disks.set(unplugged,mounted);
+    ops.mount(dev,"");check(false);
+    CHECK(disks.actions==0);
+    ops.mount(dev,initial);check();
+    CHECK(output==mountpoint&&disks.actions==1);
+    wait([&]{return card()["mounted"].toBool();});
+    const auto attached=identity();
+    CHECK(!attached.isEmpty()&&attached!=initial);
+    ops.mount(dev,initial);check(false);
+    ops.unmount(mountpoint,"");check(false);
+    disks.set(drive("41","VOL","119"));
+    ops.unmount(mountpoint,attached);check(false);
+    CHECK(disks.actions==1);
+    disks.set(mounted,mounted);
+    ops.unmount(mountpoint,attached);check(false);
+    CHECK(errorText.contains("未能确认"));
+    disks.set(mounted,drive("45","VOL"));
+    ops.unmount(mountpoint,attached);check(false);
+    disks.set(mounted,"invalid JSON");
+    ops.unmount(mountpoint,attached);check(false);
+    disks.set(mounted);
+    ops.unmount(mountpoint,attached);check(false);
+    CHECK(errorText.contains("卸载失败"));
+    disks.set(mounted,unplugged);
+    ops.unmount(mountpoint,attached);check();
+    CHECK(disks.actions==6);
+    disks.set(drive("41","VOL","112",false),drive("41","VOL","",false));
+    ops.unmount(mountpoint,attached);check();
+    wait([&]{return card().isEmpty();});
+    std::cout<<"PASS event debounce, replacement and remount rejection, verified mount/unmount state\n";
     scan(in,true);
     // Finish outstanding device refreshes before sampling open descriptors.
     QThread::msleep(80);QCoreApplication::processEvents();scan(in,true);

@@ -35,7 +35,22 @@ FocusScope {
     property bool moveFiles:false
     property string mountAction:""
     property string mountLabel:""
+    property string mountIdentity:""
+    property string mountShare:""
     property bool mountOpen:false
+    property var knownMounts:[]
+    readonly property var volumes:{
+        var mobile=[],others=[]
+        fileOps.devices.forEach(function(d,i){
+            if(d.path==="/"||!d.name)return
+            var name=d.name.replace(/[\r\n\t]/g," ")
+            if(d.removable && d.device==="/dev/"+name)name="移动卷 "+name
+            var row={id:"drive"+i,label:name,icon:"drive",path:d.mounted?d.path:"",device:d}
+            if(d.removable)mobile.push(row)
+            else others.push(row)
+        })
+        return mobile.concat(others)
+    }
     readonly property var view:split&&secondActive?second:first
     readonly property var otherPane:split?(view===first?second:first):null
     readonly property bool allow:front&&!archive&&!desk.panel&&!desk.inWelcome&&!desk.requestedPower&&!desk.widgets.modalOpen
@@ -98,6 +113,58 @@ FocusScope {
         return true
     }
     function dialog(key){sheets.open(key)}
+    function chooseVolume(row,detach){
+        var d=row.device
+        if(d.mounted&&!detach){
+            if(overlay==="devices")sheets.shut()
+            view.go(d.path)
+            return
+        }
+        // Freeze the identity the user saw, never resolve by row number after a hotplug.
+        mountAction=detach?d.path:d.device
+        mountIdentity=d.uri?"":d.identity||""
+        mountShare=d.uri||""
+        mountLabel=row.label+(d.readOnly?"（只读）":"")+"  ·  "+(d.device||"网络卷")
+        dialog(detach?"unmount":"mount")
+    }
+    function sameVolume(){
+        var detach=overlay==="unmount"
+        return !!(mountIdentity||mountShare) && fileOps.devices.some(function(d){
+            return d.mounted===detach && (detach?d.path:d.device)===mountAction &&
+                   (mountShare?d.uri===mountShare:d.identity===mountIdentity)
+        })
+    }
+    function updateMounts(){
+        var current=fileOps.devices.filter(function(d){return d.mounted&&d.path&&d.path!=="/"})
+        var lost=knownMounts.filter(function(old){
+            return !current.some(function(d){
+                return d.path===old.path&&d.device===old.device&&d.uri===old.uri&&
+                       (!old.identity||!d.identity||d.identity===old.identity)
+            })
+        })
+        knownMounts=current
+        if(!lost.length||notes||trash)return
+        function removed(path){
+            return !!path&&lost.some(function(d){return path===d.path||path.startsWith(d.path+"/")})
+        }
+        function stale(s){return removed(s.place)||removed(s.selection)||!!s.probe&&removed(s.probe.path)}
+        var affected=false
+        tabs=tabs.map(function(s){return stale(s)?{place:fileOps.home()}:s})
+        ;[first,second].forEach(function(pane){
+            pane.past=pane.past.filter(function(s){return !stale(s)})
+            pane.future=pane.future.filter(function(s){return !stale(s)})
+            if(!removed(pane.place)&&!removed(pane.reference))return
+            if(pane.current&&overlay)sheets.shut()
+            pane.rows=[]
+            pane.rowsGrant=""
+            pane.openState({place:fileOps.home()})
+            affected=true
+        })
+        if(affected){
+            popup.close();resetDrag()
+            desk.toast("设备已断开，已返回个人文件")
+        }
+    }
     function context(entry){menuForEntry=entry;popup.popup()}
     function canCommand(k){
         if(k==="local"||k==="library")return !notes
@@ -187,11 +254,13 @@ FocusScope {
     Component.onCompleted:{
         ready=true
         if(notes)return
+        updateMounts()
         if(!first.place)first.go(trash?"trash:///":fileOps.home())
         fileOps.refreshDevices()
     }
     Connections {
         target:fileOps
+        function onDevicesChanged(){if(fm.ready)fm.updateMounts()}
         function onFinished(ok,message,path){
             if(fm.notes||fm.archive)return
             if(fm.renameFrom){
@@ -330,7 +399,12 @@ FocusScope {
             Item{
                 id:bar;anchors.bottom:parent.bottom;width:parent.width;height:visible?34:0;visible:fm.trash||fileOps.busy||fileIndex.busy||fm.extension||!fm.sidebar
                 Rectangle{width:parent.width;height:1;color:desk.line}
-                Caption{x:15;height:parent.height;width:Math.max(0,parent.width-168);px:12;color:desk.muted;text:fileOps.busy?fileOps.progress:fm.trash?"仅还原至原位置":fileIndex.status}
+                FileButton{
+                    id:devices;objectName:"fm-devices";visible:!fm.sidebar&&!fm.trash&&fm.volumes.length>0
+                    x:9;anchors.verticalCenter:parent.verticalCenter;height:28;iconName:"drive";text:"设备";quiet:true;prominent:true
+                    onClicked:fm.dialog("devices")
+                }
+                Caption{x:devices.visible?devices.x+devices.width+8:15;height:parent.height;width:Math.max(0,parent.width-x-120);px:12;color:desk.muted;text:fileOps.busy?fileOps.progress:fm.trash?"仅还原至原位置":fileIndex.status}
                 FileButton{anchors.right:parent.right;anchors.rightMargin:9;text:fileOps.busy?"取消任务":fm.trash?"手记废纸篓":fm.extension?"收起扩展":"搜索设置"
                     onClicked:{if(fileOps.busy)fileOps.cancel();else if(fm.trash)fm.command("library");else if(fm.extension)desk.wishes.toggleExtension("files");else fm.dialog("index")}}
             }
