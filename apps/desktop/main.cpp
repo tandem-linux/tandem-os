@@ -30,6 +30,7 @@
 #include "WishStream.h"
 #include "WeatherNetwork.h"
 #include "SystemServices.h"
+#include "LoginPreferences.h"
 #include "WindowActions.h"
 #include "NativeTask.h"
 #include "SessionLayout.h"
@@ -320,9 +321,9 @@ int main(int argc,char **argv){
     SystemServices system;
     WidgetsBackend cards;
     NotificationService notifications(args.contains("--notifications"));
-    FileManagerService fileManager(args.contains("--file-manager")
-        && qgetenv("XDG_SESSION_DESKTOP")=="tandem" && app.platformName().startsWith("wayland")
-        && !args.contains("--fresh") && !args.contains("--inspect") && !args.contains("--agent-workspace"),
+    const bool desktopLogin=qgetenv("XDG_SESSION_DESKTOP")=="tandem" && app.platformName().startsWith("wayland")
+        && !args.contains("--fresh") && !args.contains("--inspect") && !args.contains("--agent-workspace");
+    FileManagerService fileManager(args.contains("--file-manager") && desktopLogin,
         [&system]{return system.windowSessionActive() && !QGuiApplication::modalWindow()
                          && !QApplication::activePopupWidget();});
     FileOps operations;
@@ -361,6 +362,10 @@ int main(int argc,char **argv){
     service.reset(new Host(&view,system,assets,args.contains("--fresh")));
     Host &host=*service;
     auto ctx=view.rootContext();
+    const bool sddm=desktopLogin && qgetenv("TANDEM_SDDM_SESSION")=="1"
+        && !args.contains("--windowed") && !args.contains("--aci-windows") && getuid()!=0;
+    ctx->setContextProperty("sddmSession",sddm);
+    if(sddm)ctx->setContextProperty("loginPreferences",new LoginPreferences(&view,system));
     ctx->setContextProperty("taskSession",&taskSession);
     ctx->setContextProperty("calendarSession",&calendarSession);
     ctx->setContextProperty("followupSession",&followupSession);
@@ -412,6 +417,7 @@ int main(int argc,char **argv){
     return app.exec();
 }
 #include "main.moc"
+#include "moc_login.cpp"
 #include "moc_wish.cpp"
 #include "moc_task.cpp"
 #include "moc_session.cpp"

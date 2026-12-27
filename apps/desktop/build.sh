@@ -58,6 +58,7 @@ if [[ ${TANDEM_BUILD_MENU:-0} == 1 ]]; then
     qt+=(MenuLayer.cpp "$tmp/moc_menu.cpp" -l:libwayland-client.so.0)
 fi
 "$moc" main.cpp -o "$tmp/main.moc"
+"$moc" LoginPreferences.h -o "$tmp/moc_login.cpp"
 "$moc" NativeTask.h -o "$tmp/moc_task.cpp"
 "$moc" TaskSession.h -o "$tmp/moc_session.cpp"
 "$moc" InboxSession.h -o "$tmp/moc_inbox.cpp"

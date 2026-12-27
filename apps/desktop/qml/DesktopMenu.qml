@@ -97,7 +97,8 @@ Item {
             action("欢迎页",desk.welcome),action("锁定屏幕",desk.lockScreen,"Ctrl Alt L",!systemServices.lockAvailable),
             action(systemServices.vmPause?"暂停虚拟机…":"睡眠…",function(){desk.askPower("suspend")},"",!systemServices.canSuspend),
             action("重新启动…",function(){desk.askPower("reboot")},"",!systemServices.canReboot),
-            action("关机…",function(){desk.askPower("poweroff")},"",!systemServices.canPowerOff),null,action("退出 tandem OS",function(){bridge.exitDesktop()},"Ctrl Q")])
+            action("关机…",function(){desk.askPower("poweroff")},"",!systemServices.canPowerOff),null,
+            action(desk.loginDesktop?"注销…":"退出 tandem OS",desk.requestExit,"Ctrl Q")])
         case "context":return [launch("打开启动器"),open("生成窗口…","studio"),open("打开个人空间","files","local"),null,showCards,widgets,overview,stage,settings,home]
         case "desk":
             if(!f)return [launch("启动器"),open("许愿画室","studio"),search,null,showCards,widgets,stage,home]

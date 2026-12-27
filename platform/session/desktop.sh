@@ -21,7 +21,17 @@ trap 'exit 1' HUP INT TERM
 # -w retains logind's delay inhibitor while swaylock -f obtains the lock.
 # Both idle and explicit logind lock notifications use the same helper.
 lock='"$TANDEM_SESSION_DIR/lock.sh"'
-swayidle -C /dev/null -w timeout 300 "$lock" before-sleep "$lock" lock "$lock" &
+export TANDEM_LOCK_SECONDS=300
+preference="$HOME/.config/tandem/idle-seconds"
+if [[ ${TANDEM_SDDM_SESSION:-} == 1 && -f $preference && -O $preference && ! -L $preference ]]; then
+    # A malformed preference must never disable idle locking or enter a command.
+    if IFS= read -r -n 5 value < "$preference"; then
+        case $value in
+            60|300|900) TANDEM_LOCK_SECONDS=$value ;;
+        esac
+    fi
+fi
+swayidle -C /dev/null -w timeout "$TANDEM_LOCK_SECONDS" "$lock" before-sleep "$lock" lock "$lock" &
 idle=$!
 export QT_QPA_PLATFORM=wayland
 "$here/../run.sh" --notifications --file-manager &

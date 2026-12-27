@@ -27,9 +27,31 @@ Item {
     property bool pinZone:false
     property bool inWelcome: startWelcome
     property string requestedPower:""
+    readonly property bool loginDesktop:typeof sddmSession!=="undefined" && sddmSession===true
+    readonly property bool canLogout:loginDesktop && ready && Window.active && !systemServices.locked &&
+        !panel && !tiles.modalOpen && !windowReview.preview && !recovery.deciding &&
+        !windowActions.localBusy && !windowActions.pairingPid && !taskRunner.busy && !wishStore.busy && !fileOps.busy &&
+        !localFrames.some(function(f){return f.content && f.content.dialogOpen===true})
+    onCanLogoutChanged:if(!canLogout && requestedPower==="logout")requestedPower=""
+    function requestExit(){
+        if(!loginDesktop)return bridge.exitDesktop()
+        if(requestedPower || systemServices.locked || !Window.active)return
+        // Do not dismiss an approval, interrupt a write or layer two dialogs.
+        if(!canLogout)return toast("请先完成或取消当前操作，再注销。")
+        dismiss()
+        requestedPower="logout"
+    }
+    function confirmLogout(){
+        if(requestedPower!=="logout" || !canLogout)return
+        sessionNotices.revokeActions()
+        windowActions.stopHost()
+        windowActions.invalidate()
+        bridge.exitDesktop()
+    }
     function welcome(){dismiss();inWelcome=true}
     function askPower(action){dismiss();requestedPower=action}
     function lockScreen(){
+        if(requestedPower==="logout")requestedPower=""
         // Revoke on intent, even if the lock service is absent or fails.
         sessionNotices.revokeActions()
         windowActions.stopHost()
@@ -53,7 +75,10 @@ Item {
             }
             else if(desk.ready)entry.reveal()
         }
-        function onTaskSessionInvalidated(){sessionNotices.revokeActions()}
+        function onTaskSessionInvalidated(){
+            if(desk.requestedPower==="logout")desk.requestedPower=""
+            sessionNotices.revokeActions()
+        }
     }
     property var today:new Date()
     onAppearanceChanged: if(ready)bridge.write("appearance",appearance)
@@ -794,7 +819,7 @@ Item {
         if(desk.panel==="taskCenter" || desk.panel==="inbox" || desk.panel==="rename")desk.dismiss()
         else if(!desk.active||!desk.active.content||!desk.active.content.closeTab||!desk.active.content.closeTab())desk.close(desk.active)
     }}
-    Shortcut {sequence:"Ctrl+Q";onActivated:bridge.exitDesktop()}
+    Shortcut {sequence:"Ctrl+Q";autoRepeat:false;onActivated:desk.requestExit()}
     Shortcut {sequence:"Ctrl+M";onActivated:desk.minimize(desk.active)}
     Shortcut {sequence:"F11";onActivated:bridge.fullScreen()}
     Shortcut {sequence:"Alt+`";onActivated:if(desk.frames.length)desk.focusWindow(desk.frames[(desk.frames.indexOf(desk.active)+1)%desk.frames.length],true)}

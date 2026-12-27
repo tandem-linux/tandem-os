@@ -72,7 +72,7 @@ for file in "$root"/*.md "$root"/LICENSE* "$root"/COPYING*; do
     if [[ -f $file ]]; then install -m644 "$file" "$app/"; fi
 done
 install -m644 "$here/../../apps/desktop/SESSION.md" "$app/"
-install -m755 "$here"/{start,desktop,lock}.sh "$app/session/"
+install -m755 "$here"/{start,desktop,lock,password}.sh "$app/session/"
 if [[ -n ${TANDEM_LOCK_DIR:-} ]]; then
     locker=$(realpath -e "$TANDEM_LOCK_DIR")
     check_amd64 "$locker/tandem-lock"
@@ -107,7 +107,7 @@ Maintainer: tandem OS <maintainer@tandem.invalid>
 Installed-Size: $size
 Depends: ${agentdeps}libsqlite3-0, libglib2.0-bin, util-linux, bash (>= 5.1), sway (>= 1.9), swayidle, swaylock (>= 1.8), dbus-daemon, dbus-user-session, libpam-systemd, libc6 (>= 2.38), libstdc++6, libgcc-s1, libdbus-1-3, libegl1, libgl1, libgles2, libgl1-mesa-dri, libfontconfig1, libfreetype6, libglib2.0-0t64, libgssapi-krb5-2, libwayland-client0, libwayland-cursor0, libwayland-egl1, libxkbcommon0, zlib1g, libx11-6, libx11-xcb1, libxcomposite1, libxext6, libxcb1, libxcb-glx0, libxcb-icccm4, libxcb-image0, libxcb-keysyms1, libxcb-randr0, libxcb-render-util0, libxcb-render0, libxcb-shape0, libxcb-shm0, libxcb-sync1, libxcb-xfixes0, libxcb-xinerama0, libxcb-xkb1, libxkbcommon-x11-0
 Recommends: nodejs, libicu76, poppler-utils, tesseract-ocr, tesseract-ocr-chi-sim, tesseract-ocr-eng, gvfs-backends, gvfs-fuse, udisks2, fonts-noto-cjk, swaybg, curl, ca-certificates, python3-gi, gir1.2-glib-2.0, qml6-module-qtqml, qml6-module-qtqml-models, qml6-module-qtqml-workerscript, qml6-module-qtquick, qml6-module-qtquick-window, qml6-module-qtquick-controls, qml6-module-qtquick-templates
-Suggests: bubblewrap, ddcutil, libonnxruntime1.21, sddm, wireplumber, pulseaudio-utils, bluez, network-manager, python3
+Suggests: bubblewrap, ddcutil, libonnxruntime1.21, sddm, foot, passwd, wireplumber, pulseaudio-utils, bluez, network-manager, python3
 Description: tandem OS desktop and optional Wayland session
  Native Qt Quick desktop with an independent Sway session and a separate
  Qt 6 theme for SDDM. This package does not select a default session,

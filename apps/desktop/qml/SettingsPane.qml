@@ -7,6 +7,8 @@ Item {
     id: pane
     property string appId: "settings"
     property bool dateOpen: false
+    property bool accountOpen: false
+    readonly property bool showLogin: typeof sddmSession!=="undefined" && sddmSession===true
     objectName: "settingsPane_"+appId
     function command(key){if(key==="settings"){desk.showApp("settings");return true}return false}
     readonly property var shortcuts: (desk.assistantInstalled ?
@@ -16,14 +18,15 @@ Item {
         ["任务总览","F3"],["总览中轮选窗口","Alt + Tab"],
         ["切换桌面","Ctrl + Alt + ← / →"],["移动窗口到相邻桌面","Ctrl + Alt + Shift + ← / →"],
         ["切换窗口","Alt + `"],["台前调度","Alt + S"],["靠左 / 靠右平铺","Alt + ← / →"],
-        ["最小化窗口","Ctrl + M"],["关闭当前窗口","Ctrl + W"],["切换全屏","F11"],["关闭弹层","Esc"],["退出 tandem OS","Ctrl + Q"]
+        ["最小化窗口","Ctrl + M"],["关闭当前窗口","Ctrl + W"],["切换全屏","F11"],["关闭弹层","Esc"],[showLogin?"注销…":"退出 tandem OS","Ctrl + Q"]
     ])
     Flickable {
         id:scroller;anchors.fill:parent;clip:true;contentWidth:width;contentHeight:inner.y+inner.height+22;boundsBehavior:Flickable.StopAtBounds
         ScrollBar.vertical:ScrollBar{policy:ScrollBar.AsNeeded}
         Loader{
             id:inner;x:Math.max(16,Math.min(30,scroller.width*.05));y:20;width:scroller.width-x*2
-            sourceComponent:appId==="keys"?keys:appId==="guide"?guide:appId==="about"?about:pane.dateOpen?datePage:settings
+            sourceComponent:appId==="keys"?keys:appId==="guide"?guide:appId==="about"?about:
+                            pane.accountOpen && pane.showLogin?accountPage:pane.dateOpen?datePage:settings
             onLoaded:scroller.contentY=0
         }
     }
@@ -69,6 +72,15 @@ Item {
                 WishButton {
                     objectName:"settingsAction_datetime";text:"查看详情";implicitHeight:29
                     Accessible.name:"查看日期与时间";onClicked:pane.dateOpen=true
+                }
+            }
+            RowLayout {
+                visible:pane.showLogin;width:parent.width;spacing:10
+                Caption {text:"账户与登录";strong:true;px:15;Layout.fillWidth:true}
+                Caption {visible:parent.width>300;text:pane.showLogin?accountName:"";color:desk.muted;px:13}
+                WishButton {
+                    objectName:"settingsAction_account";text:"管理";implicitHeight:29
+                    Accessible.name:"管理密码与自动锁屏";onClicked:pane.accountOpen=true
                 }
             }
             RowLayout {
@@ -227,6 +239,74 @@ Item {
                 }
             }
             DeviceSettings { width: parent.width }
+        }
+    }
+    Component {
+        id:accountPage
+        Column {
+            spacing:20
+            RowLayout {
+                width:parent.width;spacing:12
+                WishButton {text:"返回";Accessible.name:"返回设置";onClicked:pane.accountOpen=false}
+                Caption {text:"账户与登录";strong:true;px:18;Layout.fillWidth:true}
+            }
+            Rectangle {
+                width:parent.width;height:accountContent.height+36
+                radius:16;color:desk.paper;border.color:desk.line
+                Column {
+                    id:accountContent;x:18;y:18;width:parent.width-36;spacing:12
+                    RowLayout {
+                        width:parent.width;spacing:14
+                        Rectangle {
+                            width:46;height:46;radius:23;color:desk.dark?"#354f6d":"#dfeafa"
+                            Caption {anchors.centerIn:parent;text:accountName.slice(0,1).toUpperCase();px:21;strong:true}
+                        }
+                        Column {
+                            Layout.fillWidth:true;spacing:3
+                            Caption {width:parent.width;text:accountName;px:18;strong:true}
+                            Caption {width:parent.width;text:"本机账户";px:13;color:desk.muted}
+                        }
+                        WishButton {
+                            visible:loginPreferences.hasTool && accountContent.width>=270
+                            text:"更改密码";enabled:!loginPreferences.working;onClicked:loginPreferences.openTool(this)
+                        }
+                    }
+                    WishButton {
+                        visible:loginPreferences.hasTool && accountContent.width<270
+                        text:"更改密码";enabled:!loginPreferences.working;onClicked:loginPreferences.openTool(this)
+                    }
+                    Caption {
+                        width:parent.width;wrapMode:Text.Wrap;elide:Text.ElideNone;px:13;lineHeight:1.25;color:desk.muted
+                        text:"开机登录和锁屏使用同一个密码。"+(loginPreferences.viewer?"查看器里的 F1 只显示初始密码。":"")
+                    }
+                }
+                Connections {
+                    target:loginPreferences
+                    function onUnavailable(){desk.toast("无法打开系统密码工具，请稍后重试")}
+                }
+            }
+            Column {
+                spacing:12;width:parent.width
+                Caption {text:"自动锁屏";px:16;strong:true}
+                RowLayout {
+                    width:parent.width;spacing:8
+                    Repeater {
+                        model:[1,5,15]
+                        WishButton {
+                            text:modelData+" 分钟";Layout.fillWidth:true;Layout.preferredWidth:1
+                            primary:loginPreferences.minutes===modelData
+                            Accessible.checkable:true;Accessible.checked:primary
+                            onClicked:if(!loginPreferences.chooseMinutes(modelData))desk.toast("无法保存自动锁屏时间")
+                        }
+                    }
+                }
+                Caption {
+                    width:parent.width;wrapMode:Text.Wrap;elide:Text.ElideNone;px:13;lineHeight:1.25;color:desk.muted
+                    text:loginPreferences.minutes===loginPreferences.activeMinutes ?
+                         "闲置 "+loginPreferences.activeMinutes+" 分钟后锁定屏幕。" :
+                         "下次登录后生效。本次仍会在闲置 "+loginPreferences.activeMinutes+" 分钟后锁屏。"
+                }
+            }
         }
     }
     Component {
