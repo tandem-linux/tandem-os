@@ -1,4 +1,9 @@
-"""BlueZ service acceptance, only inside lab-lock's disposable offline login image."""
+"""BlueZ service acceptance, only inside lab-lock's disposable offline login image.
+
+TANDEM_QA_BT_CONFIRM=1 selects a separate pair of BR/EDR-only btvirt radios.
+The initiating agent belongs to the desktop. Only its verified virtual peer
+uses the QA agent. No comparison number or challenge frame may be saved.
+"""
 import base64
 from contextlib import closing
 import os
@@ -34,7 +39,7 @@ def require_fixture(vm):
 
 
 # Executed as a single bounded guest process. Its Gio connection must stay
-# alive throughout advertising and discovery. No GUI, pairing or trust changes.
+# alive throughout discovery and any pending peer confirmation.
 GUEST = r'''
 import os,re,secrets,signal,socket,subprocess as sp,sys,time
 from pathlib import Path
@@ -50,6 +55,10 @@ MANAGER="org.bluez.LEAdvertisingManager1"
 AD="/org/tandem/QA/Maple"
 name="TD"+secrets.token_hex(3)
 panel=None
+interrupt=len(sys.argv)==3 and sys.argv[2]=="interrupt"
+confirm=interrupt or (len(sys.argv)==3 and sys.argv[2]=="confirm")
+if len(sys.argv)>2 and not confirm:
+    raise SystemExit(2)
 if len(sys.argv)>1:
     if not re.fullmatch(r"[a-f0-9]{16}",sys.argv[1]):
         raise SystemExit(2)
@@ -133,7 +142,8 @@ def setup():
                 if Gio.DBusError.get_remote_error(e)!="org.bluez.Error.InProgress":
                     raise
         wait(lambda:objects()[path][ADAPTER]["Powered"],"power on")
-    wait(lambda:MANAGER in objects()[peripheral],"LEAdvertisingManager1")
+    if not confirm:
+        wait(lambda:MANAGER in objects()[peripheral],"LEAdvertisingManager1")
     print("PASS two virtual controllers powered",flush=True)
 
 def advertise():
@@ -170,13 +180,15 @@ def advertise():
 def scan():
     global discovering
     adapters()
-    call(station,ADAPTER,"SetDiscoveryFilter","(a{sv})",({"Transport":GLib.Variant("s","le")},))
+    call(station,ADAPTER,"SetDiscoveryFilter","(a{sv})",({"Transport":GLib.Variant("s","bredr" if confirm else "le")},))
     call(station,ADAPTER,"StartDiscovery")
     discovering=True
     wait(lambda:objects()[station][ADAPTER]["Discovering"],"discovery active")
     def found():
-        hits=[path for path,node in objects().items() if path.startswith(station+"/dev_")
-              and node.get(DEVICE,{}).get("Name")==name and "RSSI" in node[DEVICE]]
+        tree=objects()
+        key,value=("Address",tree[peripheral][ADAPTER]["Address"]) if confirm else ("Name",name)
+        hits=[path for path,node in tree.items() if path.startswith(station+"/dev_")
+              and node.get(DEVICE,{}).get(key)==value and "RSSI" in node[DEVICE]]
         require(len(hits)<=1,"ambiguous synthetic peer")
         return hits[0] if hits else None
     try:
@@ -187,12 +199,13 @@ def scan():
         print("FAIL synthetic discovery",len(nodes),"RSSI",sum("RSSI" in n for n in nodes),
               "name",sum(n.get("Name")==name for n in nodes),
               "address",sum(n.get("Address")==tree[peripheral][ADAPTER]["Address"] for n in nodes),
-              "advertisements",tree[peripheral][MANAGER].get("ActiveInstances"),flush=True)
+              "advertisements",tree[peripheral].get(MANAGER,{}).get("ActiveInstances"),flush=True)
         raise
     call(station,ADAPTER,"StopDiscovery")
     discovering=False
     wait(lambda:not objects()[station][ADAPTER]["Discovering"],"discovery stopped")
-    print("PASS BlueZ discovery, short local name, RSSI and stop",flush=True)
+    print("PASS BR/EDR discovery, address, RSSI and stop" if confirm else
+          "PASS BlueZ discovery, short local name, RSSI and stop",flush=True)
     return peer
 
 def verified_peer(tree=None):
@@ -202,7 +215,7 @@ def verified_peer(tree=None):
     addr=tree[peripheral][ADAPTER].get("Address","")
     # An LE name may be updated by GATT after connection. Only allow that
     # after binding the advertised name to both the exact path and address.
-    if (advertising and d.get("Adapter")==station and (attempted or d.get("Name")==name) and
+    if ((advertising or confirm) and d.get("Adapter")==station and (confirm or attempted or d.get("Name")==name) and
             re.fullmatch(r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}",addr) and addr!="00:00:00:00:00:00"
             and addr!=tree[station][ADAPTER]["Address"] and d.get("Address")==addr
             and peer==station+"/dev_"+addr.replace(":","_")
@@ -229,10 +242,152 @@ def action(method):
         return False
     return True
 
-def panel_disconnect():
-    # The emulator and its Gio session stay alive while Control Center uses
-    # its own BlueZ client. The only Disconnect in this path is the UI's.
-    require(connected(),"expected original connected peer")
+def prepare_comparison():
+    # No LE advertising, no alternative pairing or non-emulated endpoint.
+    require(not any(DEVICE in node for node in adapters().values()),"unexpected cached device")
+    for path,key,kind,value in ((peripheral,"Alias","s","MAPLE"),(peripheral,"Pairable","b",True),
+                                (peripheral,"Discoverable","b",True)):
+        if adapters()[path][ADAPTER].get(key)!=value:
+            call(path,dbus+".Properties","Set","(ssv)",(ADAPTER,key,GLib.Variant(kind,value)))
+        wait(lambda:adapters()[path][ADAPTER].get(key)==value,"peer "+key)
+
+def compare_panel(identity):
+    import pwd
+    manager="org.bluez.AgentManager1"
+    endpoint="/org/tandem/QA/Comparison"
+    reverse=peripheral+"/dev_"+identity[0].replace(":","_")
+    require(all(re.fullmatch(r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}",v)
+                and v!="00:00:00:00:00:00" for v in identity),"invalid virtual address")
+    pending=[]
+    failed=[]
+    accepted=False
+    user=pwd.getpwnam("tandem")
+    runtime=Path("/run/user",str(user.pw_uid))
+    sockets=[p for p in runtime.glob("wayland-*") if p.is_socket() and p.stat().st_uid==user.pw_uid]
+    require(len(sockets)==1 and user.pw_uid!=0,"ambiguous Wayland test session")
+    env=dict(XDG_RUNTIME_DIR=str(runtime),WAYLAND_DISPLAY=sockets[0].name,LANG="C.UTF-8",OMP_THREAD_LIMIT="1")
+    def read_number(scale):
+        # Keep the crop and OCR text in memory inside this guest, never in
+        # argv, the marker directory, the QGA response, logs or screenshots.
+        def pipe(args,data=b""):
+            return sp.run(args,input=data,stdout=sp.PIPE,stderr=sp.DEVNULL,check=True,
+                          timeout=3,env=env,user=user.pw_uid,group=user.pw_gid,extra_groups=[]).stdout
+        image=pipe(["/usr/bin/grim","-g","600,409 240x64","-s",str(scale),"-"])
+        raw=pipe(["/usr/bin/tesseract","stdin","stdout","-l","eng","--psm","7",
+                  "-c","tessedit_char_whitelist=0123456789"],image)
+        return b"".join(raw.split())
+    def state(require_reverse=True):
+        require(not failed and not (panel/"abort").exists(),"cancelled or unsupported comparison")
+        tree=adapters()
+        require(tuple(tree[p][ADAPTER]["Address"] for p in (station,peripheral))==identity and
+                all(tree[p][ADAPTER]["Powered"] and not tree[p][ADAPTER]["Discovering"]
+                    for p in (station,peripheral)),"pairing radio changed")
+        paths={p for p,n in tree.items() if DEVICE in n}
+        require(peer in paths and paths<={peer,reverse} and (not require_reverse or reverse in paths),
+                "ambiguous pairing endpoints")
+        for path,parent,address in ((peer,station,identity[1]),(reverse,peripheral,identity[0])):
+            if path not in paths:
+                continue
+            d=tree[path][DEVICE]
+            require(d.get("Adapter")==parent and d.get("Address")==address and d.get("Trusted") is False
+                    and not d.get("Blocked") and (path!=peer or d.get("Alias")=="MAPLE"),
+                    "pairing identity or trust changed")
+        return [tree[p][DEVICE] for p in paths]
+    def unpaired(both=True):
+        require(not any(d.get("Paired") or d.get("Bonded") for d in state(both)),"premature pairing")
+    def reject(invocation):
+        invocation.return_dbus_error("org.bluez.Error.Rejected","No matching test comparison")
+    def request(conn,sender,path,iface,method,args,invocation):
+        if sender!=service or path!=endpoint:
+            reject(invocation)
+            return
+        if method in ("Release","Cancel"):
+            failed.append(True)
+            invocation.return_value(None)
+            return
+        if method=="RequestConfirmation" and not accepted and not pending and not failed and (panel/"armed").exists():
+            device,number=args.unpack()
+            if device==reverse and 0<=number<=999999:
+                pending.append((invocation,number))
+                return  # Delayed reply, including when the comparison value is zero.
+        if method!="AuthorizeService":
+            failed.append(True)
+        reject(invocation)
+    info=Gio.DBusNodeInfo.new_for_xml("""
+      <node><interface name="org.bluez.Agent1">
+        <method name="RequestConfirmation"><arg type="o"/><arg type="u"/></method>
+        <method name="RequestAuthorization"><arg type="o"/></method>
+        <method name="AuthorizeService"><arg type="o"/><arg type="s"/></method>
+        <method name="RequestPasskey"><arg type="o"/><arg type="u" direction="out"/></method>
+        <method name="RequestPinCode"><arg type="o"/><arg type="s" direction="out"/></method>
+        <method name="DisplayPasskey"><arg type="o"/><arg type="u"/><arg type="q"/></method>
+        <method name="DisplayPinCode"><arg type="o"/><arg type="s"/></method>
+        <method name="Cancel"/><method name="Release"/>
+      </interface></node>""")
+    handle=bus.register_object(endpoint,info.interfaces[0],request,None,None)
+    registered=False
+    try:
+        unpaired(False)
+        call("/org/bluez",manager,"RegisterAgent","(os)",(endpoint,"DisplayYesNo"))
+        registered=True
+        call("/org/bluez",manager,"RequestDefaultAgent","(o)",(endpoint,))
+        (panel/"armed").touch()
+        def prompted():
+            unpaired(False)
+            return pending and (panel/"clicked").exists()
+        wait(prompted,"incoming DisplayYesNo RequestConfirmation",18)
+        unpaired()
+        (panel/"prompted").touch()
+        def marker(key):
+            unpaired()
+            return (panel/key).exists()
+        wait(lambda:marker("compare"),"visible MAPLE confirmation",9)
+        for scale in (3,5):
+            number=read_number(scale)
+            require(re.fullmatch(rb"[0-9]{6}",number) and number==b"%06d"%pending[0][1],
+                    "unreadable or mismatched comparison")
+            unpaired()
+        print("PASS matching virtual peer and desktop comparison",flush=True)
+        (panel/"matched").touch()
+        if interrupt:
+            # This mode never answers the peer positively. Verify the state
+            # before the simulated peer or its controller is torn down.
+            wait(lambda:(panel/"locked").exists(),"native lock",12)
+            def disconnected():
+                tree=adapters()
+                require(tuple(tree[p][ADAPTER]["Address"] for p in (station,peripheral))==identity,
+                        "unexpected adapter change during lock")
+                devices={p:n[DEVICE] for p,n in tree.items() if DEVICE in n}
+                require(set(devices)<={peer,reverse} and not any(
+                    d.get("Trusted") or d.get("Paired") or d.get("Bonded") for d in devices.values()),
+                    "unexpected device or pairing during lock")
+                return not any(d.get("Connected") for d in devices.values())
+            wait(disconnected,"unpaired original radios to disconnect during lock",9)
+            print("PASS native lock ended pending comparison, neither peer paired or trusted",flush=True)
+            return
+        wait(lambda:marker("approved"),"desktop approval",5)
+        unpaired()
+        accepted=True
+        pending[0][0].return_value(None)
+        pending.clear()
+        wait(lambda:all(d.get("Paired") is True for d in state()),"both virtual endpoints paired",18)
+        (panel/"paired").touch()
+        wait(lambda:(panel/"finish").exists() and all(d.get("Paired") for d in state()),"desktop pair result",13)
+        print("PASS both virtual peers paired after matching comparison, Trusted=false",flush=True)
+        for path,parent in ((peer,station),(reverse,peripheral)):
+            if path in adapters():
+                call(parent,ADAPTER,"RemoveDevice","(o)",(path,))
+    finally:
+        if pending:
+            reject(pending[0][0])
+        if registered:
+            call("/org/bluez",manager,"UnregisterAgent","(o)",(endpoint,))
+        bus.unregister_object(handle)
+
+def panel_action():
+    # The desktop is the only caller of Pair or panel Disconnect.
+    linked=not confirm
+    require(connected()==linked,"unexpected initial panel link")
     call(peer,dbus+".Properties","Set","(ssv)",(DEVICE,"Alias",GLib.Variant("s","MAPLE")))
     wait(lambda:(verified_peer() or {}).get("Alias")=="MAPLE","test alias")
     identity=tuple(objects()[p][ADAPTER]["Address"] for p in (station,peripheral))
@@ -254,19 +409,22 @@ def panel_disconnect():
         wait(poll,"host "+command,seconds)
     def scan_is(expected):
         link,scanning=state()
-        require(link,"early disconnect during discovery")
+        require(link==linked,"link changed during discovery")
         return scanning==expected
-    require(state()==(True,False),"initial panel state")
+    require(state()==(linked,False),"initial panel state")
     (panel/"ready").touch()
-    await_host("scan",True)
+    await_host("scan",linked)
     (panel/"scan-ready").touch()
     wait(lambda:scan_is(True),"desktop StartDiscovery",8)
     started=time.monotonic()
     wait(lambda:scan_is(False),"desktop StopDiscovery",13)
     require(time.monotonic()-started>5,"short desktop discovery")
-    print("PASS desktop discovery started and stopped, MAPLE still connected",flush=True)
+    print("PASS desktop discovered the unpaired BR/EDR peer" if confirm else
+          "PASS desktop discovery started and stopped, MAPLE still connected",flush=True)
     (panel/"scanned").touch()
-    await_host("arm",True,25)
+    await_host("arm",linked,25)
+    if confirm:
+        return compare_panel(identity)
     (panel/"armed").touch()
     def dropped():
         link,scanning=state()
@@ -295,7 +453,7 @@ def link():
     wait(connected,"Connected=true")
     print("PASS Connected=true, unpaired",flush=True)
     if panel:
-        panel_disconnect()
+        panel_action()
     else:
         require(action("Disconnect"),"Disconnect failed")
         wait(lambda:not connected(),"Connected=false")
@@ -362,14 +520,24 @@ try:
         require(Path("/sys/class/misc/vhci").resolve()==Path("/sys/devices/virtual/misc/vhci") and
                 os.stat("/dev/vhci").st_rdev==os.makedev(*map(int,Path("/sys/class/misc/vhci/dev").read_text().split(":"))),
                 "expected guest virtual HCI node")
-        process=sp.Popen(["/usr/bin/btvirt","-l2"],stdin=sp.DEVNULL,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+        if confirm:
+            require(all(os.access("/usr/bin/"+name,os.X_OK) for name in ("grim","tesseract"))
+                    and b"eng" in sp.check_output(["/usr/bin/tesseract","--list-langs"],
+                                                     stderr=sp.STDOUT,timeout=3).splitlines(),"OCR unavailable")
+        process=sp.Popen(["/usr/bin/btvirt","-l2"]+(["-B"] if confirm else []),stdin=sp.DEVNULL,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
         setup()
-        stage="advertise"
-        advertise()
+        stage="pairable" if confirm else "advertise"
+        if confirm:
+            prepare_comparison()
+        else:
+            advertise()
         stage="scan"
         peer=scan()
-        stage="link"
-        link()
+        stage="comparison" if confirm else "link"
+        if confirm:
+            panel_action()
+        else:
+            link()
         stage="cleanup"
     finally:
         try:
@@ -377,7 +545,7 @@ try:
         finally:
             if panel:
                 for marker in ("ready","scan","scan-ready","scanned","arm","armed","clicked",
-                               "disconnected","finish","abort"):
+                               "disconnected","finish","abort","prompted","compare","matched","approved","paired","locked"):
                     (panel/marker).unlink(missing_ok=True)
                 panel.rmdir()
 except Exception as error:
@@ -401,20 +569,25 @@ if os.geteuid()!=0 or not re.fullmatch("[a-f0-9]{16}",token):
     raise SystemExit(2)
 root=Path("/run/tandem-qa-bt-"+token)
 if root.is_dir() and root.resolve()==root and root.stat().st_uid==0 and root.stat().st_mode & 0o777==0o700:
-    after={"scan":"ready","arm":"scanned","clicked":"armed","finish":"disconnected","abort":""}
+    after={"scan":"ready","arm":"scanned","clicked":"armed","finish":"disconnected","abort":"",
+           "compare":"prompted","approved":"matched","done":"paired","locked":"matched"}
     if step:
         if step not in after or (after[step] and not (root/after[step]).exists()):
             raise SystemExit(3)
-        (root/step).touch(exist_ok=False)
+        (root/("finish" if step=="done" else step)).touch(exist_ok=False)
         print("ok")
     else:
-        print(" ".join(k for k in ("ready","scan-ready","scanned","armed","disconnected") if (root/k).exists()))
+        print(" ".join(k for k in ("ready","scan-ready","scanned","armed","disconnected","prompted","matched","paired") if (root/k).exists()))
 """
 
 
-def _exercise_panel(vm, frame, save, click, chord):
+def _exercise_panel(vm, frame, save, click, chord, lock_during_prompt=None):
     require_fixture(vm)
-    if os.environ.get("TANDEM_QA_BT_PANEL")!="1":
+    confirm = os.environ.get("TANDEM_QA_BT_CONFIRM")=="1"
+    interrupt=os.environ.get("TANDEM_QA_BT_LOCK")=="1"
+    if interrupt and not (confirm and lock_during_prompt):
+        raise RuntimeError("Lock test requires the isolated numeric comparison fixture")
+    if not confirm and os.environ.get("TANDEM_QA_BT_PANEL")!="1":
         raise RuntimeError("Explicit Bluetooth panel opt-in required")
     if len(frame()) != 1440*900*3:
         raise RuntimeError("Expected 1440x900 login guest")
@@ -435,7 +608,7 @@ def _exercise_panel(vm, frame, save, click, chord):
         return out.decode().split()
 
     task = qga("guest-exec", path="/usr/bin/timeout",
-               arg=["-k","12","110","/usr/bin/python3","-IBc",GUEST,token],
+               arg=["-k","12","135" if confirm else "110","/usr/bin/python3","-IBc",GUEST,token]+(["interrupt" if interrupt else "confirm"] if confirm else []),
                **{"capture-output":True})
     status = None
 
@@ -467,36 +640,74 @@ def _exercise_panel(vm, frame, save, click, chord):
                 raise RuntimeError("Bluetooth panel cleanup timeout")
             time.sleep(.25)
 
-    def disconnect_text():
+    def action_text():
         # Crop the two-character WishButton label without the row description.
         for box in ("1334,277 48x27","1338,280 40x22"):
             try:
-                verify_text(box,"断开","chi_sim",7)
+                verify_text(box,"配对" if confirm else "断开","chi_sim",7)
                 return
             except RuntimeError:
                 pass
-        raise RuntimeError("Expected visible single-device disconnect button")
+        raise RuntimeError("Expected visible single-device action")
 
     try:
         wait_marker("ready",48)
         click(1327,19)
         click(1197,196)  # Bluetooth detail text, away from its radio button.
-        capture("01-details")
+        if not confirm:
+            capture("01-details")
         sync("scan")
         wait_marker("scan-ready",5)
         click(1363,216)
         wait_marker("scanned",17)  # Wait for a real discovery interval and StopDiscovery.
-        capture("02-connected",.9)
+        if confirm:
+            time.sleep(.9)
+        else:
+            capture("02-connected",.9)
         verify_text("1044,264 230x30","MAPLE",psm=7)
-        disconnect_text()
+        action_text()
         sync("arm")
         wait_marker("armed",5)
         click(1358,291)
         sync("clicked")
-        wait_marker("disconnected",12)
-        capture("03-disconnected",1)
-        verify_text("1044,237 260x30","已断开","chi_sim",7)
-        sync("finish")
+        if confirm:
+            # Host receives only status markers. The independent peer agent
+            # verifies both the virtual endpoints and the actual desktop digits.
+            wait_marker("prompted",19)
+            time.sleep(.75)
+            verify_text("534,350 370x29","MAPLE",psm=7)
+            sync("compare")
+            wait_marker("matched",9)
+            if interrupt:
+                def check_locked():
+                    sync("locked")
+                    wait_exit(20)
+                    required={"PASS matching virtual peer and desktop comparison",
+                              "PASS native lock ended pending comparison, neither peer paired or trusted",
+                              "PASS temporary controllers removed"}
+                    if status.get("exitcode")!=0 or not required.issubset(output(status)):
+                        raise RuntimeError("Bluetooth comparison did not stop on lock")
+                lock_during_prompt(check_locked)
+                print("PASS original login session unlocked after interrupted comparison",flush=True)
+                return
+            click(813,562)
+            sync("approved")
+            wait_marker("paired",19)
+            deadline=time.monotonic()+8
+            while True:
+                time.sleep(.5)
+                try:
+                    verify_text("1044,237 260x30","已配对","chi_sim",7)
+                    break
+                except RuntimeError:
+                    if time.monotonic()>=deadline:
+                        raise
+            sync("done")
+        else:
+            wait_marker("disconnected",12)
+            capture("03-disconnected",1)
+            verify_text("1044,237 260x30","已断开","chi_sim",7)
+            sync("finish")
         wait_exit(20)
     except BaseException:
         if status is None:
@@ -509,6 +720,11 @@ def _exercise_panel(vm, frame, save, click, chord):
     required = {"PASS panel MAPLE Connected=false Powered=true Discovering=false",
                 "PASS desktop discovery started and stopped, MAPLE still connected",
                 "PASS temporary controllers removed"}
+    if confirm:
+        required = {"PASS desktop discovered the unpaired BR/EDR peer",
+                    "PASS matching virtual peer and desktop comparison",
+                    "PASS both virtual peers paired after matching comparison, Trusted=false",
+                    "PASS temporary controllers removed"}
     if status.get("exitcode")!=0 or not required.issubset(output(status)):
         raise RuntimeError("Missing verified Bluetooth panel result or cleanup")
 
@@ -517,7 +733,17 @@ def output(status):
     return base64.b64decode(status.get("out-data","")).decode(errors="replace").splitlines()
 
 
-def exercise(vm, frame, save, click, chord):
+def exercise(vm, frame, save, click, chord, lock_during_prompt=None):
+    if os.environ.get("TANDEM_QA_BT_CONFIRM")=="1":
+        # Keep old lab-lock runners from automatically saving a challenge
+        # screenshot on exception. No screenshots in this entire mode.
+        try:
+            return _exercise_panel(vm, frame, save, click, chord, lock_during_prompt)
+        except Exception as exc:
+            label = str(exc) if type(exc) is RuntimeError else type(exc).__name__
+            raise SystemExit("FAIL virtual Bluetooth comparison: "+label) from None
+    if lock_during_prompt or os.environ.get("TANDEM_QA_BT_LOCK")=="1":
+        raise RuntimeError("Bluetooth lock test requires TANDEM_QA_BT_CONFIRM=1")
     if os.environ.get("TANDEM_QA_BT_PANEL")=="1":
         return _exercise_panel(vm, frame, save, click, chord)
     require_fixture(vm)

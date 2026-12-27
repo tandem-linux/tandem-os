@@ -632,24 +632,24 @@ if suite:
             exercise(vm,frame,save,click,chord,lambda:login_again(original))
         elif suite=="manual":
             exercise(vm,frame,save,click,chord,lambda:login_again(original),send)
-        elif suite=="wireless":
+        elif suite=="wireless" or (suite=="bluetooth" and os.environ.get("TANDEM_QA_BT_LOCK")=="1"):
             def lock_during_prompt(check):
                 guest('loginctl lock-session "$(loginctl show-user tandem -p Display --value)"')
-                wait_frame("wireless-lock",lambda p:empty(p) and not alert(p),12,keep=False)
+                wait_frame(suite+"-lock",lambda p:empty(p) and not alert(p),12,keep=False)
                 pid=locker()
-                require(pid and original==session(),"expected a native lock before checking Wi-Fi")
+                require(pid and original==session(),"expected a native lock before checking the device prompt")
                 check()
-                require(pid==locker() and original==session(),"wireless prompt disturbed the lock")
+                require(pid==locker() and original==session(),"device prompt disturbed the lock")
                 type_keys(fixture)
-                wait_frame("wireless-masked",lambda p:dots(p,len(fixture)),keep=False)
+                wait_frame(suite+"-masked",lambda p:dots(p,len(fixture)),keep=False)
                 chord("ret")
                 deadline=time.monotonic()+15
                 while locker():
-                    require(time.monotonic()<deadline,"locked wireless test did not return")
+                    require(time.monotonic()<deadline,"locked device test did not return")
                     time.sleep(.2)
                 time.sleep(1)
             exercise(vm,frame,save,click,chord,lock_during_prompt)
-            require(original==session(),"wireless controls changed the desktop session")
+            require(original==session(),"device controls changed the desktop session")
         elif suite=="account":
             def rotate():
                 global fixture

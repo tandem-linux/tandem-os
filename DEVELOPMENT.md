@@ -143,6 +143,23 @@ sudo env TANDEM_QA_DESKTOP=wireless TANDEM_QA_WIFI_PERSONAL=1 \
 sudo env TANDEM_QA_DESKTOP=planning bash tests/lab-lock.sh "$disk" "$digest" gpu
 ~~~
 
+### 蓝牙数字比对
+
+登录虚拟机的控制中心及设备设置可以发起数字比对。选中未配对设备，核对设备名称、地址尾号和两端六位数字。确认相同后点击「数字相同，配对」。默认选择「取消」，按 Tab 切换选择，空格执行，Esc 放弃。回车不会同意配对，锁屏或等待 25 秒会取消待核对的请求。当前只处理本次本机主动配对的数字比对，未提供输入 PIN 或永久信任的选项。
+
+[BlueZ 配对代理](https://bluez.readthedocs.io/en/latest/agent-api/)只为本次操作注册，桌面不申请默认代理。其他应用的操作仍由系统管理。测试基盘额外包含 `bluez-test-tools`，普通镜像不含模拟器。下方测试在仅有回环接口且没有既有蓝牙设备的临时客体中，使用 `btvirt -l2 -B` 建立两个虚拟 BR/EDR 控制器。发起端从桌面点击「配对」。对端的测试代理只处理预期控制器的请求。客体在内存中以两种缩放读取弹窗数字，两次均与对端相同才允许按确认按钮。数字不会写到日志或截图。
+
+~~~bash
+disk=/mnt/h/tandem-linux/vm-login/debian13-20261228-043617-Ft0vo1/tandem.qcow2
+digest=0a019fd5fe56a99f1d890c05f4a625da260d391cacbcbe139e8a5309197efcc6
+sudo env TANDEM_QA_DESKTOP=bluetooth TANDEM_QA_BT_CONFIRM=1 \
+    bash tests/lab-lock.sh "$disk" "$digest" gpu
+sudo env TANDEM_QA_DESKTOP=bluetooth TANDEM_QA_BT_CONFIRM=1 TANDEM_QA_BT_LOCK=1 \
+    bash tests/lab-lock.sh "$disk" "$digest" gpu
+~~~
+
+第二条命令改为在确认前发起系统锁屏。对端不会同意配对。测试会在移除虚拟控制器之前核对两端断开、没有配对记录和永久信任，再解锁回到同一桌面。重建后需替换基盘和独立校验的摘要。
+
 ### 蓝牙设备的单独断开
 
 在控制中心点蓝牙详情和「扫描」，找到已连接的设备后点「断开」。此操作会中断这个设备的所有蓝牙服务，保留配对记录和适配器电源。设备变化时需要重新扫描。
