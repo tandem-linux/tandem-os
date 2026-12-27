@@ -117,6 +117,17 @@ bash "$here/package.sh" "$app" "$version" "$out/tandem-desktop-vm.deb"
 install -m644 "$out/tandem-desktop-vm.deb" "$mnt/tmp/payload.deb"
 chroot "$mnt" dpkg -i /tmp/payload.deb
 unlink "$mnt/tmp/payload.deb"
+if [[ ${TANDEM_TRAVEL_DEMO:-0} == 1 ]]; then
+    # Register the example only in explicitly requested demo images. The
+    # desktop still checks the actual contract and asks before reading a copy.
+    travel="$mnt/usr/lib/tandem/checklists/net.example.Travel"
+    [[ ! -e $travel && ! -L $travel && -x $app/aci-manager ]]
+    install -d -m755 "$travel"
+    install -m644 "$app/sdk/python/reviewable_inbox.py" "$travel/provider.py"
+    printf '{"id":"net.example.Travel","name":"出行备忘","profile":"tandem.checklist.v2","sha256":"%s"}\n' \
+        "$(sha256sum "$travel/provider.py" | cut -d' ' -f1)" >"$travel/app.json"
+    (cd "$mnt" && sha256sum usr/lib/tandem/checklists/net.example.Travel/{app.json,provider.py}) >"$out/travel.sha256"
+fi
 printf 'tandem-vm\n' >"$mnt/etc/hostname"
 printf 'LANG=C.UTF-8\n' >"$mnt/etc/default/locale"
 if [[ ${TANDEM_DESKTOP_SERVICES:-0} == 1 ]]; then

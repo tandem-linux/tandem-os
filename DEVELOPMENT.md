@@ -63,6 +63,23 @@ sudo env TANDEM_QA_WAIT_LOGOUT=1 bash tests/lab-lock.sh "$disk" "$digest" gpu
 
 验收只在新写入层内生成临时测试密码。测试会确认登录前没有用户桌面，再验证登录页明暗切换、大小写提示、用户登录、输入法、音频和索引服务、锁屏、注销、再次登录和桌面设置持久性。不会读构建时的初始密码。
 
+### 出行备忘与副本核对
+
+在上面的构建命令中加入 `TANDEM_TRAVEL_DEMO=1`，使用包含 `reviewable_inbox.py` 的新附加组件。它将示例提供方和声明安装在客体的 `/usr/lib/tandem/checklists/net.example.Travel/`，在镜像目录生成 `travel.sha256`。默认构建仅提供 SDK，未向桌面注册此应用。此选项只在构建基盘时生效，单独更换桌面包不会安装示例。
+
+1. 登录后，打开「文件」中的「图片」，点左下角「设置搜索索引」，确认目录为 `/home/tandem/Pictures`，开启「图片文字」并建立索引。
+2. 按 **Ctrl+Shift+K** 输入「把差旅报销截图交给出行备忘」。核对应用编号 `net.example.Travel` 后选择方案，确认仅在图片目录查找。检查交通和住宿两张图片，确认保存原清单。
+3. 点「核对应用」。确认标题、两条未完成项和应用编号。只有点「确认创建副本」后才交给应用。另点「核对副本」才会读取该副本。此页面只做本机对照，不会把修改同步到另一边。
+
+独立复验使用带图形登录、后台索引、图片文字和 JPEG 支持的测试环境。在 WSL 中从本仓库运行以下命令。测试会在临时客体中调用示例应用自己的编辑接口，保持项目总数不变，只改第一项，再从桌面读回。测试后删除临时写入层。
+
+```bash
+disk=/mnt/h/tandem-linux/vm-login/debian13-20261228-001710-eL7EGW/tandem.qcow2
+digest=18262d4b76c3d8208e40b10bb3e82a51b626bd272910ba67f51c22f7c7ba912d
+sudo env TANDEM_QA_REVIEW=1 bash tests/lab-lock.sh "$disk" "$digest"
+sudo env TANDEM_QA_REVIEW=1 bash tests/lab-lock.sh "$disk" "$digest" gpu
+```
+
 ### 移动设备
 
 启用桌面服务的镜像包括 UDisks2、dosfstools 和 exfatprogs。使用带这些组件的新基盘。只升级桌面安装包不会替旧基盘加装系统软件。打开「文件」，插入可识别的移动存储后，侧栏会显示「移动设备」。窄窗口点底部「设备」。确认挂载后进入卷内，卸载成功后返回个人文件。若文件正在使用，先关闭占用它的应用，再点「卸载」。虚拟机不会自动接入 Windows 实体磁盘。

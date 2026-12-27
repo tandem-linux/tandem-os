@@ -28,7 +28,8 @@ app=$TANDEM_BUILD_DIR/root/build/tandem-os/apps/desktop
 exec 8>"$TANDEM_BUILD_DIR/.native.lock"
 flock -n 8 || { echo 'The native build is still in use.' >&2; exit 1; }
 src=${TANDEM_SOURCE:-$PWD/../tandem-os}
-for item in inbox.py check_inbox.py INBOX.md markdown_tasks.py test_markdown_tasks.py MARKDOWN_TASKS.md tandem_aci.py _workflow_plan.py workflow.py; do
+for item in inbox.py check_inbox.py INBOX.md markdown_tasks.py test_markdown_tasks.py MARKDOWN_TASKS.md \
+            reviewable_inbox.py test_reviewable_inbox.py REVIEWABLE_INBOX.md tandem_aci.py _workflow_plan.py workflow.py; do
     cmp "$src/services/aci/sdk/python/$item" "$TANDEM_EXTRAS/sdk/python/$item" ||
         { echo 'Rebuild the SDK payload with stage-agent.sh.' >&2; exit 2; }
 done

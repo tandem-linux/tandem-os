@@ -78,6 +78,12 @@ if [[ -n ${TANDEM_QA_SHARE:-} ]]; then
         { echo 'Use a standalone login test and a staged server archive.' >&2; exit 2; }
     kind=${BASH_REMATCH[1]}-$kind
 fi
+if [[ ${TANDEM_QA_REVIEW:-0} == 1 ]]; then
+    [[ $TANDEM_VM_LOGIN == sddm && ${TANDEM_QA_USB:-0} == 0 && -z ${TANDEM_QA_SHARE:-} &&
+       -s ${image%/*}/travel.sha256 && ! -L ${image%/*}/travel.sha256 ]] ||
+        { echo 'Use a standalone review run with a travel demo image.' >&2; exit 2; }
+    kind=review-$kind
+fi
 out=$(mktemp -d "$lab/$kind-$(date +%Y%m%d-%H%M%S)-XXXXXXXX")
 state=$(mktemp -d /tmp/tandem-qa-lock-XXXXXXXX)
 run="$state/run"
@@ -504,6 +510,18 @@ if gpu:
 original=sign_in("a") if manual else session()
 before=desktop_frame("00-desktop")
 require(not empty(before),"desktop was not ready before the shortcut")
+if os.environ.get("TANDEM_QA_REVIEW")=="1":
+    # A dedicated task run shares only the fresh login fixture. Leave the
+    # saved checklist on the disposable overlay until teardown.
+    try:
+        runpy.run_path("tests/guest-review.py")["exercise"](vm,frame,save,click,chord)
+        require(original==session(),"Checklist review changed the desktop session")
+    except Exception:
+        save("review-unexpected",frame())
+        raise
+    if gpu:
+        viewer.close()
+    sys.exit(0)
 usb=os.environ.get("TANDEM_QA_USB") in ("1","multi")
 share=bool(os.environ.get("TANDEM_QA_SHARE"))
 if share:
