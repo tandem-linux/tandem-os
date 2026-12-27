@@ -14,6 +14,7 @@ Item {
     Connections {
         target:desk
         function onAssistantEnabledChanged(){if(fly.key==="brand")fly.hide()}
+        function onTaskCenterEnabledChanged(){if(fly.key==="brand")fly.hide()}
     }
     Connections {
         target:fly.menuLayer
@@ -86,6 +87,11 @@ Item {
                 assistant.objectName="brand-assistant"
                 doc.push(assistant)
             }
+            if(desk.tasks.available){
+                var center=action("任务中心",desk.openTasks,"Ctrl Shift J",!desk.taskCenterEnabled)
+                center.objectName="brand-task-center"
+                doc.push(center)
+            }
             return doc.concat([null,widgets,overview,stage,home,
             action("通知中心",function(){desk.openPanel("notifications")}),null,
             action("欢迎页",desk.welcome),action("锁定屏幕",desk.lockScreen,"Ctrl Alt L",!systemServices.lockAvailable),
@@ -101,7 +107,14 @@ Item {
         case "file":
             if(f&&f.content&&f.content.archive===false){
                 if(id==="trash")return [op("还原所选项目","restore"),op("快速查看","quick"),op("手记废纸篓","library")]
-                if(id==="files")return [op("新建文件夹","new-folder"),op("新建标签页","tab"),null,op("打开","open"),op("快速查看","quick"),op("重命名","rename"),op("信息与权限","info"),op("移入废纸篓…","delete"),null,op("搜索与索引…","index"),op("连接服务器…","connect"),op("手记资料库","library")]
+                if(id==="files"){
+                    doc.push(op("新建文件夹","new-folder"),op("新建标签页","tab"),null)
+                    if(desk.tasks.available && !f.content.view.trash){
+                        if(f.content.view.taskSelection.length)doc.push(op("将所选图片整理成手记…","task-selection"))
+                        doc.push(op(f.content.view.query?"带搜索词去任务中心…":"任务中心…","task"),null)
+                    }
+                    return doc.concat([op("打开","open"),op("快速查看","quick"),op("重命名","rename"),op("信息与权限","info"),op("移入废纸篓…","delete"),null,op("搜索与索引…","index"),op("连接服务器…","connect"),op("手记资料库","library")])
+                }
             }
             if(id==="trash")return [op("还原所选项目","restore"),op("清空废纸篓…","empty-trash")]
             if(id==="files")return [op("新建文件夹","new-folder"),op("新建手记","new-note"),op("导入文本…","import"),null,op("打开","open"),op("重命名","rename"),op("导出图片…","export"),op("移入废纸篓","delete")]

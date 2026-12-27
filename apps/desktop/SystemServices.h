@@ -254,6 +254,7 @@ signals:
     void changed();
     void lockedChanged();
     void windowSessionChanged();
+    void taskSessionInvalidated();
     void feedback(QString message);
     void lockResult(bool success,QString message);
 
@@ -285,6 +286,7 @@ private slots:
         invalidateSession();
     }
     void invalidateSession() {
+        emit taskSessionInvalidated();
         ++sessionGeneration;
         ++reviewEpoch;
         observedIdle=false;

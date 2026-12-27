@@ -59,6 +59,7 @@ if [[ ${TANDEM_BUILD_MENU:-0} == 1 ]]; then
 fi
 "$moc" main.cpp -o "$tmp/main.moc"
 "$moc" NativeTask.h -o "$tmp/moc_task.cpp"
+"$moc" TaskSession.h -o "$tmp/moc_session.cpp"
 for pair in WishStream:wish WeatherNetwork:weather SystemServices:system WidgetsBackend:widgets NotificationService:notifications FileOps:fileops FileSupport:filesupport WindowActions:windows IndexClient:indexclient; do
     "$moc" "${pair%:*}.h" -o "$tmp/moc_${pair#*:}.cpp"
 done

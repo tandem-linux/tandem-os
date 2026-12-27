@@ -62,6 +62,7 @@ Item {
     property alias upperWindows: windowLayer
     property alias overlayMap: contentTexture
     property alias library: repository
+    property alias tasks: taskRunner
     property alias wishes: wishStore
     property alias widgets: tiles
     property alias dock: bottom
@@ -77,6 +78,7 @@ Item {
     }
     readonly property real controlsX: top.controlsX
     Library {id:repository}
+    TaskController {id:taskRunner}
     WishStore {id:wishStore}
     readonly property var labels: ({files:"文件",notes:"手记",settings:"设置",studio:"许愿画室",trash:"废纸篓",about:"关于 tandem OS",keys:"键盘快捷键",guide:"使用台前调度",launcher:"启动器"})
     readonly property var sizes: ({files:[1100,718],notes:[815,530],studio:[765,550],settings:[610,520],trash:[895,557],about:[475,330],keys:[500,430],guide:[490,320]})
@@ -111,6 +113,38 @@ Item {
     property var savedDesktop:[]
     property bool ready:false
     readonly property bool assistantEnabled: windowActions.localAvailable===true && !windowActions.hosting && !desk.inWelcome && !systemServices.locked && !desk.requestedPower && !tiles.modalOpen
+    readonly property bool taskCenterEnabled: taskRunner.available && !inWelcome && !systemServices.locked && !requestedPower && !tiles.modalOpen && !windowActions.hosting && !windowActions.localBusy
+    onTaskCenterEnabledChanged:if(!taskCenterEnabled && panel==="taskCenter")dismiss()
+    readonly property var taskView: {
+        if(!active || active.appId!=="files" || active.closing || !active.visible ||
+           active.minimized || active.parked || !active.content)return null
+        var fm=active.content
+        return !fm.archive && !fm.overlay && fm.view && fm.view.live ? fm.view : null
+    }
+    property var taskOrigin:null
+    readonly property bool taskSelectionValid: !taskOrigin || (!!taskView &&
+        taskView===taskOrigin.view && taskView.taskEpoch===taskOrigin.epoch && taskView.taskScopeCurrent())
+    onTaskSelectionValidChanged:if(taskOrigin && !taskSelectionValid && panel==="taskCenter"){
+        dismiss()
+        toast("文件选区或授权已变化，已关闭任务")
+    }
+    // Dismiss synchronously on invalidation. Release the old view after
+    // the validity binding has unwound, never during its own evaluation.
+    onPanelChanged:if(panel!=="taskCenter" && taskOrigin)
+        Qt.callLater(function(){if(panel!=="taskCenter")taskOrigin=null})
+    function openTasks(text,selection){
+        if(!taskCenterEnabled)return
+        var source=taskView, refs=selection || []
+        if(refs.length && (!source || refs!==source.taskSelection || !source.verifyTaskSelection())){
+            toast("图片或授权已变化，请重新选图")
+            return
+        }
+        var prompt=text===undefined?(source?source.query:""):text
+        openPanel("taskCenter")
+        if(panel!=="taskCenter")return
+        taskOrigin=refs.length?{view:source,epoch:source.taskEpoch}:null
+        if(panel==="taskCenter")taskRunner.prepare(prompt,refs)
+    }
     // Only the view that opened a discovery session may release its rows.
     // A settings window can stay open behind Control Center.
     property QtObject deviceBrowser: null
@@ -158,7 +192,7 @@ Item {
     property string message:""
     function toast(text){message=text;messageTimer.restart()}
     function presentBanner(a){
-        if(systemServices.locked||inWelcome||panel==="controls"||panel==="notifications")return
+        if(systemServices.locked||inWelcome||panel==="controls"||panel==="notifications"||panel==="taskCenter")return
         banner=a;bannerTimer.restart()
     }
     function alert(id,title,text){
@@ -357,7 +391,7 @@ Item {
     function dismiss(){if(panel)forceActiveFocus();panel="";if(menu.visible)menu.hide()}
     function openPanel(which){
         var already=panel===which;dismiss()
-        if(which==="notifications"||which==="controls"){bannerTimer.stop();banner=null}
+        if(which==="notifications"||which==="controls"||which==="taskCenter"){bannerTimer.stop();banner=null}
         if(!already){panel=which;if(which==="search"||which==="launcher")finder.begin();else if(which==="overview")overview.begin()}
     }
     function openWifi() {
@@ -581,6 +615,7 @@ Item {
     }
     ControlPanel {id:controls;z:160;visible:desk.panel==="controls"}
     LocalAgent {z:170;visible:desk.panel==="assistant"}
+    TaskCenter {id:taskSheet;z:170;visible:desk.panel==="taskCenter"}
     Finder {id:finder;z:170;visible:desk.panel==="search"||desk.panel==="launcher"}
     Overview {id:overview;z:170;visible:desk.panel==="overview"}
     ActivityCenter {id:center;z:175}
@@ -615,6 +650,7 @@ Item {
     Shortcut {sequence:"Ctrl+Shift+N";enabled:!desk.active||desk.active.appId!=="files";onActivated:desk.openPanel("notifications")}
     Shortcut {sequence:"Ctrl+Alt+W";onActivated:desk.welcome()}
     Shortcut {sequence:"Ctrl+K";onActivated:desk.openPanel("search")}
+    Shortcut {sequence:"Ctrl+Shift+J";enabled:desk.taskCenterEnabled;onActivated:desk.openTasks()}
     Shortcut {sequence:"Ctrl+Shift+K";enabled:desk.assistantEnabled
         onActivated:desk.openPanel("assistant")}
     Shortcut {sequence:"F3";onActivated:desk.toggleOverview()}
@@ -628,10 +664,18 @@ Item {
     Shortcut {sequence:"Alt+S";onActivated:desk.toggleStage()}
     Shortcut {sequence:"Alt+Left";onActivated:desk.tile(desk.active,"left")}
     Shortcut {sequence:"Alt+Right";onActivated:desk.tile(desk.active,"right")}
-    Shortcut {sequence:"Ctrl+W";onActivated:{if(!desk.active||!desk.active.content||!desk.active.content.closeTab||!desk.active.content.closeTab())desk.close(desk.active)}}
+    Shortcut {sequence:"Ctrl+W";onActivated:{
+        if(desk.panel==="taskCenter")desk.dismiss()
+        else if(!desk.active||!desk.active.content||!desk.active.content.closeTab||!desk.active.content.closeTab())desk.close(desk.active)
+    }}
     Shortcut {sequence:"Ctrl+Q";onActivated:bridge.exitDesktop()}
     Shortcut {sequence:"Ctrl+M";onActivated:desk.minimize(desk.active)}
     Shortcut {sequence:"F11";onActivated:bridge.fullScreen()}
     Shortcut {sequence:"Alt+`";onActivated:if(desk.frames.length)desk.focusWindow(desk.frames[(desk.frames.indexOf(desk.active)+1)%desk.frames.length],true)}
-    Shortcut {sequence:"Esc";enabled:!!desk.panel||menu.visible;onActivated:if(desk.panel==="launcher")finder.leaveFolder();else if(desk.panel==="controls" && controls.detail)controls.back();else desk.dismiss()}
+    Shortcut {sequence:"Esc";enabled:!!desk.panel||menu.visible;onActivated:{
+        if(desk.panel==="launcher")finder.leaveFolder()
+        else if(desk.panel==="controls" && controls.detail)controls.back()
+        else if(desk.panel==="taskCenter" && taskSheet.previewing)taskSheet.closePicture()
+        else desk.dismiss()
+    }}
 }

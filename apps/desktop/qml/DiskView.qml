@@ -16,7 +16,16 @@ FocusScope {
     property string rowsGrant:""
     property string selectionGrant:""
     property var selectedProbe:null
-    onSelectedChanged:if(!selected.length){photoIds=({});selectionGrant="";selectedProbe=null}
+    // Separate from the four-photo album grant. Only an explicit selection
+    // can bind task references, never a pathname restored by navigation.
+    property var taskSelection:[]
+    property int taskEpoch:0
+    onTaskSelectionChanged:taskEpoch++
+    onSelectedChanged:{
+        if(!selected.length){photoIds=({});selectionGrant="";selectedProbe=null}
+        if(taskSelection.length && (selected.length!==taskSelection.length ||
+            taskSelection.some(function(ref,i){return ref.path!==v.selected[i]})))taskSelection=[]
+    }
     property int anchor:-1
     property string query:""
     property string category:""
@@ -115,6 +124,48 @@ FocusScope {
         else{future=future.concat([saveState()]);past=past.slice(0,-1)}
         openState(list[list.length-1]);forceActiveFocus()
     }
+    function bindTaskPictures(paths,extend){
+        if(!desk.tasks.available || !indexed || loading || !paths.length || paths.length>150 ||
+           (hits && !rowsGrant) || (rowsGrant && rowsGrant!==fileIndex.grantId))return []
+        var root=fileIndex.root, key=fileIndex.directoryKey(root), refs=[]
+        if(!key)return []
+        var visibleRows=Object.create(null)
+        shown.forEach(function(r){if(r.kind==="photo"&&!r.link)visibleRows[r.path]=r})
+        for(var i=0;i<paths.length;++i){
+            var path=paths[i], row=visibleRows[path]
+            if(!row || !path.startsWith(root+"/"))return []
+            // Remote and embedded index rows must carry the version the
+            // index actually checked. A plain folder uses the same native
+            // ReferenceImage version at the moment of selection.
+            var version=rowsGrant?row.sourceVersion:fileOps.referenceIdentity(path)
+            if(!version)return []
+            if(!rowsGrant){
+                var info=fileOps.info(path)
+                if(!info.regular || info.modified!==row.modified || info.size!==row.size)return []
+            }
+            var oldIndex=extend?selected.indexOf(path):-1
+            if(oldIndex>=0 && (!taskSelection[oldIndex] || taskSelection[oldIndex].version!==version))return []
+            var ref={path:path,version:version,root:root,directoryKey:key,
+                     grant:fileIndex.grantId,indexRevision:fileIndex.revision}
+            if(!taskSession.valid(ref))return []
+            refs.push(ref)
+        }
+        return refs
+    }
+    function taskScopeCurrent(){
+        var ref=taskSelection[0]
+        return !!ref && indexed && ref.root===fileIndex.root && ref.grant===fileIndex.grantId &&
+               ref.indexRevision===fileIndex.revision && taskSelection.length===selected.length
+    }
+    function verifyTaskSelection(){
+        if(!taskScopeCurrent() || taskSelection.some(function(ref,i){
+            return v.selected[i]!==ref.path || !taskSession.valid(ref)
+        })){
+            if(taskSelection.length)taskSelection=[]
+            return false
+        }
+        return true
+    }
     function selectPaths(paths,extend){
         if((rowsGrant&&(!fileIndex.online||rowsGrant!==fileIndex.grantId))||
            (extend&&selected.length&&selectionGrant!==rowsGrant)){
@@ -131,9 +182,11 @@ FocusScope {
             var key=paths[0]
             if(!extend||selected.indexOf(key)<0)selectedProbe=makeProbe(key)
         }else selectedProbe=null
+        var taskRefs=bindTaskPictures(paths,extend)
         photoIds=ids
         selectionGrant=paths.length?rowsGrant:""
         selected=paths
+        taskSelection=taskRefs
     }
     function choose(path,mods){
         var i=shown.findIndex(function(r){return r.path===path})
@@ -232,6 +285,7 @@ FocusScope {
             return !!v.photoIds[p] && (!valid[p] || fileOps.photoIdentity(p)!==v.photoIds[p])
         })
         selected=stale?[]:selected.filter(function(p){return valid[p]})
+        if(taskSelection.length)verifyTaskSelection()
         if(pending){
             var target=pending;pending=""
             var idx=shown.findIndex(function(r){return r.path===target})
@@ -274,6 +328,7 @@ FocusScope {
     }
     Connections{
         target:fileIndex
+        function onChanged(){if(v.taskSelection.length && !v.taskScopeCurrent())v.taskSelection=[]}
         function onResults(tag,entries,err){if(tag===v.request&&v.verifyReference())v.apply(entries,err,err?"":fileIndex.grantId)}
         function onRefreshed(){if(v.hits)debounce.restart()}
     }

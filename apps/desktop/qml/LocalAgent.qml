@@ -65,6 +65,20 @@ Glass {
         Caption {text:"本机助手";strong:true;px:17;height:parent.height}
         Caption {text:sheet.pid>0 ? "申请连接" : "Qwen3  ·  离线";px:13;color:desk.muted;height:parent.height}
     }
+    // Explicit handoff only. The window assistant keeps its original four
+    // intents and never receives a directory, query result or image path.
+    TaskButton {
+        objectName:"local-assistant-tasks"
+        visible:desk.tasks.available && !sheet.busy && sheet.width>=380
+        enabled:desk.taskCenterEnabled
+        x:sheet.width-width-60;y:16;height:32;subtle:true;foreground:sheet.blue
+        readonly property bool bound:!field.text.trim() && !!desk.taskView && !!desk.taskView.taskSelection.length
+        text:bound?"整理选图":"图片与手记"
+        onClicked:{
+            if(bound)desk.openTasks("",desk.taskView.taskSelection)
+            else desk.openTasks(field.text.trim()||undefined,[])
+        }
+    }
     TileButton {
         objectName:"local-assistant-close"
         x:parent.width-52; y:17; height:32; width:32; radius:16

@@ -101,6 +101,9 @@ FocusScope {
     function canCommand(k){
         if(k==="local"||k==="library")return !notes
         if(archive)return !!older.item&&older.item.canCommand(k)
+        if(k==="task" || k==="task-selection")
+            return !trash && !view.trash && !overlay && desk.taskCenterEnabled &&
+                   (k==="task" || !!view.taskSelection.length)
         if(k==="back")return view.past.length>0
         if(k==="forward")return view.future.length>0
         if(k==="up")return !view.virtualPlace&&view.place!=="/"
@@ -124,7 +127,9 @@ FocusScope {
         if(archive)return older.item&&older.item.command(k)
         if(overlay||!canCommand(k))return false
         var r=view.item
-        if(k==="back"||k==="forward")view.history(k==="forward")
+        if(k==="task")desk.openTasks(view.query,[])
+        else if(k==="task-selection")desk.openTasks("",view.taskSelection)
+        else if(k==="back"||k==="forward")view.history(k==="forward")
         else if(k==="up")view.go(fileOps.parent(view.place),view.place)
         else if(k==="search"){field.forceActiveFocus();field.selectAll()}
         else if(k==="tab")changeTab(-1,true)
@@ -259,6 +264,13 @@ FocusScope {
             Keys.onEscapePressed:{view.escapeSearch();if(!view.reference)view.forceActiveFocus();event.accepted=true}
         }
         FileButton{objectName:"fm-image-search";visible:!fm.trash&&actions.room>=422;iconName:"scan";tip:"以图搜图";onClicked:fm.command("picture")}
+        FileButton {
+            objectName:"fm-task";visible:desk.tasks.available&&!fm.trash&&!fm.view.trash&&actions.room>=530
+            readonly property bool bound:!!fm.view.taskSelection.length
+            text:bound?"整理选图":"任务中心";tip:bound?"仅将所选图片整理成手记":"将搜索文字带入任务中心"
+            prominent:true;quiet:true;enabled:fm.canCommand(bound?"task-selection":"task")
+            onClicked:fm.command(bound?"task-selection":"task")
+        }
         FileButton{objectName:"fm-more";iconName:"more";tip:"更多操作";onClicked:fm.context(false)}
     }
     Item{
@@ -328,6 +340,20 @@ FocusScope {
     }
     Menu{
         id:popup;palette.window:desk.paper;palette.text:desk.ink;palette.windowText:desk.ink
+        MenuItem {
+            objectName:"fm-action-task-selection";text:"将所选图片整理成手记…"
+            visible:desk.tasks.available&&!fm.trash&&!!fm.view.taskSelection.length
+            height:visible?implicitHeight:0
+            enabled:visible&&fm.canCommand("task-selection")
+            onTriggered:fm.command("task-selection")
+        }
+        MenuItem {
+            objectName:"fm-action-task";text:fm.view.query?"带搜索词去任务中心…":"任务中心…"
+            visible:desk.tasks.available&&!fm.trash&&!fm.view.trash
+            height:visible?implicitHeight:0
+            enabled:visible&&fm.canCommand("task")
+            onTriggered:fm.command("task")
+        }
         Repeater{
             model:fm.trash?[["restore","还原"],["quick","快速查看"],["library","手记废纸篓"]]:fm.menuForEntry?
                 [["open","打开"],["quick","快速查看"],["reveal","所在文件夹"],["similar","查找相似图片"],

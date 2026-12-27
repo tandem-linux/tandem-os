@@ -112,12 +112,66 @@ Item {
         newlyCreatedNote=key
         return key
     }
+    // Write the document, source links and creation receipt in the same commit.
+    // A retry of the same task must never create a second document.
+    function createTaskNote(title,body,refs,taskId) {
+        if(!taskId || !Array.isArray(refs) || !refs.length || !String(body||"").trim()){
+            error="草稿不完整，请重新查找";return ""
+        }
+        for(var i=0;i<entries.length;i++){
+            var previous=entries[i]
+            if(previous.taskId!==taskId)continue
+            if(!taskUndoable(previous.id) || previous.name!==title.trim() || previous.text!==body ||
+               JSON.stringify(previous.sources)!==JSON.stringify(refs)){
+                error="这份草稿已经保存或撤销，请查看手记";return ""
+            }
+            error="";return previous.id
+        }
+        if(!folderOK("notebook")){error="请先从废纸篓还原「我的手记」";return ""}
+        error=checkName("notebook",title,"")
+        if(error)return ""
+        var now=Date.now(),key=uid()
+        var doc={id:key,parent:"notebook",type:"note",name:title.trim(),text:body,
+                 modified:now,trashed:false,sources:clone(refs),taskId:taskId,
+                 taskCreated:now,taskReceipt:key}
+        return commit(entries.concat([doc]))?key:""
+    }
+    function lastTaskNote() {
+        for(var i=entries.length-1;i>=0;--i){
+            var o=entries[i]
+            if(o.type==="note" && o.taskId && !o.taskUndone && !hidden(o))return o
+        }
+        return null
+    }
+    function taskUndoable(key) {
+        var o=get(key)
+        return !!(o && o.type==="note" && o.taskId && o.taskReceipt===key &&
+                  o.modified===o.taskCreated && o.parent==="notebook" && !hidden(o))
+    }
+    function undoTaskNote(key) {
+        if(!taskUndoable(key)){error="手记已修改或移走，无法撤销创建";return false}
+        // Keep it recoverable in the same trash as a manually removed note.
+        return change(key,function(n){n.trashed=true;n.removed=Date.now();n.taskUndone=true})
+    }
     function createFolder(parent,name) {return create(parent,name,"folder","")}
     function change(key,fun) {
         var next=entries.slice(),i=next.findIndex(function(o){return o.id===key})
         if(i<0){error="项目不存在";return false}
-        var o=clone(next[i]);fun(o);next[i]=o
+        var o=clone(next[i]);fun(o)
+        // Discard even when an edit is later reverted or a note moved back.
+        delete o.taskReceipt
+        next[i]=o
         return commit(next)
+    }
+    function checkSource(key,index,done) {
+        var note=get(key)
+        if(!note || note.type!=="note" || hidden(note) || !Array.isArray(note.sources) ||
+           !Number.isInteger(index) || index<0 || index>=note.sources.length || typeof done!=="boolean")return false
+        return change(key,function(n){
+            if(!Array.isArray(n.sourceChecks))n.sourceChecks=[]
+            n.sourceChecks[index]=done
+            n.modified=Date.now()
+        })
     }
     function saveNote(key,text) {
         var o=get(key);if(!o||o.type!=="note"||hidden(o))return false
@@ -161,6 +215,7 @@ Item {
         while(queue.length){
             var a=queue.pop(),n=clone(a.item)
             n.id=uid();n.parent=a.parent;n.modified=Date.now()
+            delete n.taskReceipt;delete n.taskId;delete n.taskCreated;delete n.taskUndone
             if(!rootId){rootId=n.id;n.name=availableName(dest,n.name,"")}
             next.push(n)
             if(n.type==="folder"){

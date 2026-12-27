@@ -48,7 +48,7 @@ done
 install -m755 "$root"/{tandem-os,tandem-indexd,tandem-wish-gateway,run-indexd.sh,run.sh} "$app/"
 agentdeps=
 if [[ -f "$root/tools/tandem-agent" ]]; then
-    for executable in tandem-windows aci-cli aci-mcp aci-manager; do
+    for executable in tandem-windows tandem-tasks aci-cli aci-mcp aci-manager; do
         check_amd64 "$root/$executable"
         install -m755 "$root/$executable" "$app/"
     done

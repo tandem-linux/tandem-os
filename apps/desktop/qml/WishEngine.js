@@ -15,6 +15,24 @@ function find(parts, id) {
     return null
 }
 function taskPart(id, text) { return part(id,"CheckBox",{label:lit(text.slice(0,90)),value:{path:"/"+id}}) }
+// Local A2UI projection of a saved note. Paths and OCR text stay in Notes.
+// Neither metadata nor user text is interpreted as a generation prompt.
+function sourceChecklist(id, sources, checked) {
+    var components=[], ids=[], values=[]
+    sources.forEach(function(source, i){
+        var key="source_"+i
+        var name=String(source.name||"").replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g," ")
+            .replace(/</g,"＜").replace(/>/g,"＞")
+        var date=/^\d{4}-\d{2}-\d{2}$/.test(source.date)?source.date+"   ":""
+        ids.push(key)
+        components.push(taskPart(key,(i+1)+".  "+date+name))
+        values.push({key:key,valueBoolean:checked[i]===true})
+    })
+    components.push(column(ids,"list"))
+    return [{surfaceUpdate:{surfaceId:id,components:components}},
+            {dataModelUpdate:{surfaceId:id,path:"/",contents:values}},
+            {beginRendering:{surfaceId:id,root:"root"}}]
+}
 function numberWord(s) {
     if(/^\d+$/.test(s))return Number(s)
     var digits="零一二三四五六七八九", count=0, unit=0

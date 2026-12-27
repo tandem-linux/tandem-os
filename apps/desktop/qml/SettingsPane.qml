@@ -9,7 +9,8 @@ Item {
     objectName: "settingsPane_"+appId
     function command(key){if(key==="settings"){desk.showApp("settings");return true}return false}
     readonly property var shortcuts: (windowActions.localAvailable===true ?
-        [["本机助手","Ctrl + Shift + K"]] : []).concat([
+        [["本机助手","Ctrl + Shift + K"]] : []).concat(desk.tasks.available?
+        [["任务中心","Ctrl + Shift + J"]] : []).concat([
         ["搜索","Ctrl + K"],["启动器","Alt + L"],["显示或恢复桌面","Alt + D"],
         ["任务总览","F3"],["总览中轮选窗口","Alt + Tab"],
         ["切换桌面","Ctrl + Alt + ← / →"],["移动窗口到相邻桌面","Ctrl + Alt + Shift + ← / →"],

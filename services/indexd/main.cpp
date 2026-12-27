@@ -78,7 +78,7 @@ class Daemon final : public QLocalServer {
     QJsonObject state() const {
         return {{"op","state"},{"version",FileIndex::protocolVersion},{"revision",index.revision()},
                 {"root",index.root()},{"grantId",index.grantId()},{"status",index.status()},
-                {"referenceSearch",true},
+                {"referenceSearch",true},{"reviewSearch",true},
                 {"modelStatus",index.modelStatus()},{"busy",index.busy()},
                 {"paused",index.paused()},{"lowBattery",index.lowBattery()},
                 {"ocr",index.ocr()},{"ocrAvailable",index.ocrAvailable()},{"count",index.count()}};
@@ -128,7 +128,8 @@ class Daemon final : public QLocalServer {
         const bool stale=revision!=index.revision();
         if (op=="search") {
             const bool versioned=obj.contains("imageVersion");
-            if (obj.size()!=(versioned?7:6) || !stringField(obj,"tag",256) || obj["tag"].toString().isEmpty() ||
+            const bool review=obj["review"].toBool();
+            if (obj.size()!=(versioned?7:6)+int(review) || !stringField(obj,"tag",256) || obj["tag"].toString().isEmpty() ||
                 (versioned&&(!stringField(obj,"imageVersion",128)||obj["imageVersion"].toString().isEmpty()||
                              obj["image"].toString().isEmpty())) ||
                 !stringField(obj,"query",4096) || !pathField(obj,"scope") || !pathField(obj,"image"))
@@ -143,7 +144,7 @@ class Daemon final : public QLocalServer {
                 const QString key=QString::number(++serial);
                 pending.insert(key,request);
                 index.search(key,obj["query"].toString(),obj["scope"].toString(),obj["image"].toString(),
-                             obj["imageVersion"].toString());
+                             obj["imageVersion"].toString(),review);
             }
         } else if (op=="apply" || op=="options") {
             const bool selected=op=="apply";

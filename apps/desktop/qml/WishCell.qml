@@ -8,7 +8,7 @@ Item {
     property string componentKey: ""
     property string kind: ""
     property bool embedded: false
-    readonly property var store: desk.wishes
+    property var store: desk.wishes
     readonly property var part: store.lookup(appId,componentKey)
     readonly property var spec: part ? (part.component[kind]||{}) : ({})
     implicitHeight: loader.item ? loader.item.implicitHeight : 0

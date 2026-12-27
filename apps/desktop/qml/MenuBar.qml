@@ -31,7 +31,7 @@ Item {
         return a
     }
     Row{
-        x:Math.round(bar.width*.0122);height:parent.height;spacing:2
+        id:menus;x:Math.round(bar.width*.0122);height:parent.height;spacing:2
         Rectangle{
             height:parent.height-7;width:logo.width+16;radius:7;anchors.verticalCenter:parent.verticalCenter
             color:brand.containsMouse||menu.key==="brand"?desk.hover:"transparent"
@@ -55,6 +55,16 @@ Item {
                 Timer{id:pending;interval:85;onTriggered:if(menuButton.hovered&&menu.visible&&menu.key!==modelData[0])menuButton.clicked()}
             }
         }
+    }
+    TileButton {
+        objectName:"task-center-launch"
+        anchors.right:status.left;anchors.verticalCenter:parent.verticalCenter
+        text:"任务中心";height:bar.height-7;radius:8;px:bar.px
+        base:desk.panel==="taskCenter"?desk.hover:"transparent"
+        // Reserve the assistant and status controls' existing positions.
+        visible:desk.tasks.available && status.x>menus.x+menus.width+width+8
+        enabled:desk.taskCenterEnabled
+        onClicked:desk.openTasks()
     }
     Row{
         id:status

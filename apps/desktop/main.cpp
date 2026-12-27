@@ -40,6 +40,7 @@
 #include "NotificationService.h"
 #include "FileSupport.h"
 #include "IndexClient.h"
+#include "TaskSession.h"
 #include "FileOps.h"
 #include <pwd.h>
 #include <unistd.h>
@@ -311,7 +312,10 @@ int main(int argc,char **argv){
                           && !args.contains("--aci-windows") && !args.contains("--agent-workspace"));
     QObject::connect(&index,&IndexClient::scopeChanged,&actions,&WindowActions::indexScopeChanged);
     actions.indexScopeChanged(index.online()?index.grantId():QString());
+    auto taskImages=new TaskImages;
+    TaskSession taskSession(index,*taskImages);
     QQuickView view;
+    view.engine()->addImageProvider("task-source",taskImages);
     view.engine()->addImageProvider("native",new NativeThumbnails);
     view.setTitle("tandem OS");
     view.setResizeMode(QQuickView::SizeRootObjectToView);
@@ -319,6 +323,7 @@ int main(int argc,char **argv){
     service.reset(new Host(&view,system,assets,args.contains("--fresh")));
     Host &host=*service;
     auto ctx=view.rootContext();
+    ctx->setContextProperty("taskSession",&taskSession);
     ctx->setContextProperty("windowActions",&actions);
     ctx->setContextProperty("nativeTasks",nativeTasks);
 #ifdef TANDEM_BUILD_MENU
@@ -365,6 +370,7 @@ int main(int argc,char **argv){
 #include "main.moc"
 #include "moc_wish.cpp"
 #include "moc_task.cpp"
+#include "moc_session.cpp"
 #include "moc_weather.cpp"
 #include "moc_system.cpp"
 #include "moc_widgets.cpp"

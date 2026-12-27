@@ -818,7 +818,7 @@ class IndexWorker final : public QObject {
             tick->start(4);
         }else publish(limited?"同步完成 · 部分目录需手动刷新":QString("已索引 %1 项").arg(known),false,true);
     }
-    void find(const QString &tag,QString text,QString scope,const QString &reference,const QString &version){
+    void find(const QString &tag,QString text,QString scope,const QString &reference,const QString &version,bool review){
         auto deliver=[&](QVariantList rows={},QString err={}){
             QMetaObject::invokeMethod(ui,[u=ui,v=epoch,tag,rows,err]{
                 if(u->generation==v)emit u->results(tag,rows,err);
@@ -829,6 +829,18 @@ class IndexWorker final : public QObject {
         scope=scope.isEmpty()?root:QDir::cleanPath(scope);
         if(!below(scope,root)){deliver({},"此位置不在索引目录内");return;}
         Query q(text);
+        if(review && q.kind!="photo"){deliver({},"请指定要查找的图片");return;}
+        // A complete basename is an exact request. Date and colour words
+        // inside that name are literal, and nearby names must not be checked.
+        QString basename;
+        if(review && q.original.endsWith("图片")){
+            const auto candidate=q.original.left(q.original.size()-2);
+            const auto ext=QFileInfo(candidate).suffix();
+            if(QStringList{"png","jpg","jpeg","webp","bmp","gif","tif","tiff","heic","avif"}.contains(ext)){
+                basename=candidate;
+                q=Query("图片");
+            }
+        }
         QByteArray sample,feature,word,imageWords;
         if(!reference.isEmpty()){
             // A separately chosen reference may legitimately be outside
@@ -876,6 +888,7 @@ class IndexWorker final : public QObject {
             qint64 id=list.number(0),mtime=list.number(7)/1000000;
             auto name=list.text(2).toLower(),kind=list.text(3);
             if(!q.kind.isEmpty()&&q.kind!=kind)continue;
+            if(!basename.isEmpty()&&name!=basename)continue;
             if(q.start&&(mtime<q.start||mtime>=q.end))continue;
             if(!q.color.isEmpty()&&!list.text(10).contains(q.color))continue;
             const QString path=list.text(1);
@@ -908,7 +921,8 @@ class IndexWorker final : public QObject {
             float screenSimilarity=-1;
             QString why;
             bool literal=false;
-            if(q.key.isEmpty()){
+            if(!basename.isEmpty()){score=100;why="文件名";}
+            else if(q.key.isEmpty()){
                 why=q.original.isEmpty()?"最近修改":"筛选结果";score=5;
             }else if(name.contains(q.key)){score=100;why="文件名";}
             else if(list.text(9).contains(q.key)){score=94;why="拼音";}
@@ -962,11 +976,14 @@ class IndexWorker final : public QObject {
                     const int position=body.indexOf(q.key.section(' ',0,0),0,Qt::CaseInsensitive);
                     const int from=qMax(0,position-25);
                     snippet=QString(from?"…":"")+body.mid(from,110);
-                }else if(hit.screenSimilarity>=0)snippet=verify.text(6);
+                }else if(hit.screenSimilarity>=0 || (review && ocr))snippet=verify.text(6);
+                // Bind to the same stat used to validate the row, even if a
+                // writer touches the file immediately after validation.
                 entries.append(QVariantMap{{"path",hit.path},{"name",QFileInfo(hit.path).fileName()},
                     {"kind",verify.text(0)},{"size",qint64(st.st_size)},{"modified",ns(st.st_mtim)/1000000},
                     {"link",false},{"reason",hit.reason},
-                    {"snippet",snippet}});
+                    {"snippet",snippet},
+                    {"sourceVersion", verify.text(0)=="photo" ? ReferenceImage::version(st) : QString()}});
             }
             verify.reset();
         }
@@ -1015,9 +1032,9 @@ public:
             start();
         });
     }
-    void query(quint64 v,const QString &tag,const QString &text,const QString &scope,const QString &reference,const QString &version){
+    void query(quint64 v,const QString &tag,const QString &text,const QString &scope,const QString &reference,const QString &version,bool review){
         if(v!=epoch||abort())return;
-        try{find(tag,text,scope,reference,version);}
+        try{find(tag,text,scope,reference,version,review);}
         catch(const SqlError &){
             QMetaObject::invokeMethod(ui,[u=ui,v,tag]{
                 if(u->generation==v)emit u->results(tag,{},"搜索暂不可用，请重试");
@@ -1100,6 +1117,29 @@ bool FileIndex::persistClear(bool pending){
     return cfg.status()==QSettings::NoError;
 }
 QString FileIndex::directoryKey(const QString &path){return selectedKey(path);}
+bool FileIndex::checkSource(const QVariantMap &source,QByteArray *bytes) {
+    const auto root=source.value("root").toString(), path=source.value("path").toString();
+    const auto key=source.value("directoryKey").toString(), version=source.value("version").toString();
+    if(key.isEmpty() || version.isEmpty() || !allowedRootName(root) ||
+       !path.startsWith(root+"/") || path.contains(QChar::Null) || QDir::cleanPath(path)!=path)
+        return false;
+    const auto relative=path.mid(root.size()+1);
+    for(const auto &part: relative.split('/'))if(excluded(part))return false;
+    Fd base(openSafe(root,O_DIRECTORY|O_RDONLY));
+    if(rootKey(base.value)!=key)return false;
+    const auto name=QFile::encodeName(relative);
+    for(int i=name.indexOf('/');i>=0;i=name.indexOf('/',i+1)){
+        Fd parent(beneath(base.value,name.left(i),O_RDONLY|O_DIRECTORY));
+        if(parent.value<0)return false;
+    }
+    Fd file(beneath(base.value,name,O_RDONLY));
+    if(ReferenceImage::version(file.value)!=version)return false;
+    if(bytes){
+        *bytes=readBounded(file.value,ReferenceImage::limit,ReferenceImage::limit);
+        if(bytes->isEmpty() || ReferenceImage::version(file.value)!=version)return false;
+    }
+    return true;
+}
 void FileIndex::detach(){
     advanceRevision();
     // Retain the path for a deliberate re-selection or purge, but never
@@ -1205,9 +1245,9 @@ void FileIndex::setOcr(bool on){
     if(on&&!ocrAvailable()){message="请先安装 Tesseract 与语言包";emit changed();return;}
     if(recognize!=on){recognize=on;configure(true);}
 }
-void FileIndex::search(QString tag,QString query,QString scope,QString imagePath,QString imageVersion){
+void FileIndex::search(QString tag,QString query,QString scope,QString imagePath,QString imageVersion,bool review){
     if(!worker||purgePending){emit results(tag,{},message);return;}
-    QMetaObject::invokeMethod(worker,[w=worker,v=generation,tag,query,scope,imagePath,imageVersion]{
-        w->query(v,tag,query,scope,imagePath,imageVersion);
+    QMetaObject::invokeMethod(worker,[w=worker,v=generation,tag,query,scope,imagePath,imageVersion,review]{
+        w->query(v,tag,query,scope,imagePath,imageVersion,review);
     },Qt::QueuedConnection);
 }

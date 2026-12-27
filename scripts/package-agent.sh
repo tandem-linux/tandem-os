@@ -22,12 +22,12 @@ dir=$tmp/$name
 mkdir -p "$dir/tools"
 cp -a "$qt" "$dir/runtime"
 cp -a "$notices" "$dir/third-party"
-cp -a "$app"/{assets,qml,run.sh,tandem-os,tandem-windows,aci-manager,aci-cli,aci-mcp,THIRD_PARTY.md} "$dir/"
+cp -a "$app"/{assets,qml,run.sh,tandem-os,tandem-windows,tandem-tasks,aci-manager,aci-cli,aci-mcp,THIRD_PARTY.md} "$dir/"
 cp -a "$app"/tools/{tandem-agent,window-demo,local-assistant,tandem_host.py,local_plan.py,intent.mjs,local_wish.py,studio.mjs} "$dir/tools/"
 mkdir "$dir/tools/wish-model"
 cp workers/wish-model/{frames.mjs,planner.mjs} "$dir/tools/wish-model/"
-cp docs/AGENT.md "$app/MCP-SANDBOX.md" "$dir/"
-for exe in run.sh tandem-os tandem-windows aci-manager aci-cli aci-mcp tools/tandem-agent tools/window-demo;do
+cp docs/{AGENT,TASKS}.md "$app/MCP-SANDBOX.md" "$dir/"
+for exe in run.sh tandem-os tandem-windows tandem-tasks aci-manager aci-cli aci-mcp tools/tandem-agent tools/window-demo;do
     test -x "$dir/$exe"
 done
 find "$dir" -type d -exec chmod 755 {} +

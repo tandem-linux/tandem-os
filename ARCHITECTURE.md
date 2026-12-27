@@ -63,6 +63,10 @@ flowchart TD
 | **L4 Agent Runtime** | `tandem-linux/tandem-os` | `workers/{wish-model,semantic}/`、`experiments/aci/`、`apps/desktop/tools/` | 本机 Qwen3 与 BGE 向量推理、跨会话模型互斥、MCP Host、Bubblewrap 沙盒隔离、锁屏/切桌/休眠撤权 |
 | **L5 桌面体验层** | `tandem-linux/tandem-os` | `apps/desktop/` | 公共 B 版玻璃窗框、菜单栏/Dock/启动器/控制中心/小组件、文管、手记、许愿画室、本机确认与撤销 UI |
 
+## 从桌面到总线再回到桌面
+
+[任务中心](docs/TASKS.md)在 Qt 前台绑定目录授权、选区版本和一次性确认。[任务调度器](services/task-actions/README.md)使用私有 ACI 管理器发现和调用索引、复核、手记三个提供方。手记中的原图核对清单由本机 A2UI 消息驱动，数据保存在同一份手记中。外部开发者可用 [Python SDK](services/aci/sdk/python/README.md) 或 Rust SDK 接入各自的管理器。
+
 ## 后续演进边界
 
 - **对外预览包分发（不公开主仓源码）**：新增 `tandem-linux/tandem-releases`（零源码，只挂 Releases 产物、校验值、验收说明与 Issues）。

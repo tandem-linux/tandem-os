@@ -6,6 +6,8 @@ Item {
     required property WindowBar windowBar
     property var library: desk.library
     property string currentId: ""
+    property bool reviewing: false
+    onCurrentIdChanged:reviewing=false
     property string query: ""
     property bool showList: false
     property bool loading: false
@@ -17,6 +19,10 @@ Item {
         return library && library.ready ? library.notes(query) : []
     }
     readonly property string activeNoteId: currentId
+    readonly property var sources: {
+        var doc=library && library.ready ? library.get(currentId) : null
+        return doc && Array.isArray(doc.sources) ? doc.sources : []
+    }
     signal exportRequested(string key)
 
     function sync() {
@@ -73,7 +79,7 @@ Item {
         } else if(key==="search"){showList=true;Qt.callLater(function(){searchField.forceActiveFocus();searchField.selectAll()})}
         else if(key==="rename"){showList=false;Qt.callLater(function(){titleField.forceActiveFocus();titleField.selectAll()})}
         else if(key==="delete"){if(library.remove(currentId))desk.toast("已移入废纸篓")}
-        else if(key==="select-all"){showList=false;bodyField.forceActiveFocus();bodyField.selectAll()}
+        else if(key==="select-all"){showList=false;reviewing=false;bodyField.forceActiveFocus();bodyField.selectAll()}
         else if(key==="export")exportRequested(currentId)
         return true
     }
@@ -130,8 +136,8 @@ Item {
                 id:noteRow
                 width:noteList.width;height:58;radius:8
                 color:modelData.id===editor.currentId?(desk.dark?"#3a4e69":"#dce8f5"):rowMouse.containsMouse?desk.hover:"transparent"
-                Text {x:10;y:8;width:parent.width-20;text:modelData.name;color:desk.ink;font.pixelSize:14;font.weight:Font.DemiBold;elide:Text.ElideRight}
-                Text {x:10;y:32;width:parent.width-20;text:String(modelData.text||"").trim().replace(/\s+/g," ")||"空白手记";color:desk.muted;font.pixelSize:11;elide:Text.ElideRight}
+                Text {x:10;y:8;width:parent.width-20;text:modelData.name;textFormat:Text.PlainText;color:desk.ink;font.pixelSize:14;font.weight:Font.DemiBold;elide:Text.ElideRight}
+                Text {x:10;y:32;width:parent.width-20;text:String(modelData.text||"").trim().replace(/\s+/g," ")||"空白手记";textFormat:Text.PlainText;color:desk.muted;font.pixelSize:11;elide:Text.ElideRight}
                 MouseArea{id:rowMouse;anchors.fill:parent;hoverEnabled:true;onClicked:editor.navigate(modelData.id)}
             }
             Text{anchors.centerIn:parent;visible:noteList.count===0;text:"没有匹配的手记";font.pixelSize:12;color:desk.muted}
@@ -144,19 +150,31 @@ Item {
             visible:!!editor.currentId;anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top;anchors.bottom:parent.bottom
             anchors.leftMargin:Math.max(15,Math.min(36,paper.width*0.065));anchors.rightMargin:anchors.leftMargin
             Text{
-                id:meta;y:20;width:parent.width;color:desk.muted;font.pixelSize:11
+                id:meta;y:20;width:Math.max(0,parent.width-(reviewToggle.visible?reviewToggle.width+6:0));color:desk.muted;font.pixelSize:11
                 text:{var r=editor.library?editor.library.revision:0;var n=editor.library?editor.library.get(editor.currentId):null;return n?Qt.formatDateTime(new Date(n.modified),"M月d日")+" · "+editor.library.parentName(n.parent):""}
                 elide:Text.ElideRight
+            }
+            TaskButton {
+                id:reviewToggle;objectName:"note-review";anchors.right:parent.right;y:9;height:32
+                visible:editor.sources.length>0
+                text:(editor.reviewing?"返回正文":"核对原图")+"  "+checklist.completed+"/"+editor.sources.length
+                foreground:desk.dark?"#accfff":"#285e9e"
+                onClicked:editor.reviewing=!editor.reviewing
             }
             TextField{
                 id:titleField;property string noteId:"";objectName:"noteTitle";anchors.top:meta.bottom;anchors.topMargin:5;width:parent.width;height:47
                 padding:0;font.pixelSize:Math.max(22,Math.min(30,width*0.08));font.weight:Font.DemiBold;color:desk.ink
                 selectByMouse:true;maximumLength:100;background:null;placeholderText:"手记标题"
                 onEditingFinished:editor.saveTitle()
-                onAccepted:{editor.saveTitle();bodyField.forceActiveFocus()}
+                onAccepted:{editor.saveTitle();if(editor.reviewing)checklist.forceActiveFocus();else bodyField.forceActiveFocus()}
+            }
+            SourceChecklist {
+                id:checklist;noteId:editor.currentId;visible:editor.reviewing
+                anchors.top:titleField.bottom;anchors.topMargin:8;anchors.bottom:sourceBar.top;anchors.bottomMargin:12;width:parent.width
             }
             ScrollView{
-                anchors.top:titleField.bottom;anchors.topMargin:8;anchors.bottom:parent.bottom;anchors.bottomMargin:12;width:parent.width
+                visible:!editor.reviewing
+                anchors.top:titleField.bottom;anchors.topMargin:8;anchors.bottom:sourceBar.top;anchors.bottomMargin:12;width:parent.width
                 clip:true;contentWidth:availableWidth
                 TextArea{
                     id:bodyField;objectName:"noteBody";wrapMode:TextEdit.Wrap;selectByMouse:true;textFormat:TextEdit.PlainText
@@ -166,6 +184,38 @@ Item {
                             var o=editor.library.get(editor.currentId)
                             if(o&&o.text!==text)editor.savedLabel=editor.library.saveNote(editor.currentId,text)?"已保存":"保存失败"
                         }
+                    }
+                }
+            }
+            Item {
+                id:sourceBar
+                anchors.bottom:parent.bottom;width:parent.width
+                visible:editor.sources.length>0;height:visible?48:0
+                Rectangle {width:parent.width;height:1;color:desk.line}
+                Caption {id:sourceCount;anchors.verticalCenter:parent.verticalCenter;px:12;color:desk.muted;text:"原图 "+editor.sources.length}
+                ListView {
+                    id:links
+                    anchors.left:sourceCount.right;anchors.leftMargin:10;anchors.right:parent.right
+                    y:7;height:40;clip:true;orientation:ListView.Horizontal;spacing:6
+                    model:editor.sources
+                    ScrollBar.horizontal:ScrollBar{}
+                    delegate:Button {
+                        id:link
+                        objectName:"note-source-"+index
+                        width:Math.min(links.width,Math.max(94,Math.min(192,sourceLabel.implicitWidth+22)))
+                        height:32;padding:0;hoverEnabled:true
+                        Accessible.name:"在文件中定位原图 "+modelData.name
+                        background:Rectangle {
+                            radius:8;color:link.hovered||link.down?desk.hover:desk.paper
+                            border.color:link.visualFocus?desk.accent:desk.line
+                        }
+                        contentItem:Caption {
+                            id:sourceLabel;leftPadding:9;rightPadding:9;px:12
+                            text:(index+1)+" · "+modelData.name
+                            color:desk.dark?"#accfff":"#285e9e"
+                        }
+                        onActiveFocusChanged:if(activeFocus)links.positionViewAtIndex(index,ListView.Contain)
+                        onClicked:desk.tasks.openSource(modelData)
                     }
                 }
             }

@@ -61,7 +61,14 @@ dbus-run-session -- bash -eu -c '
         sleep .05
     done
     if [[ -z ${WAYLAND_DISPLAY:-} ]];then tail -12 "$1/sway.log";exit 1;fi
-    if [[ "$2" == launcher ]];then python3 -B tests/agent-session.py
+    if [[ "$2" == tasks ]];then
+        unset QT_QUICK_BACKEND
+        export QT_QPA_PLATFORM=wayland LIBGL_ALWAYS_SOFTWARE=1
+        extra=()
+        if [[ -n ${TANDEM_TASK_CAPTURES:-} ]]; then extra+=(--output "$TANDEM_TASK_CAPTURES"); fi
+        timeout 210 python3 -B tests/task-center.py "${extra[@]}"
+        timeout 210 python3 -B tests/task-center.py --theme dark --service "${extra[@]}"
+    elif [[ "$2" == launcher ]];then python3 -B tests/agent-session.py
     elif [[ "$2" == studio ]];then
         TANDEM_TEST_CANCEL_FIRST=1 python3 -B tests/wish-replay.py --studio --theme "${TANDEM_TEST_THEME:-light}"
     elif [[ "$2" == studio-faults ]];then
