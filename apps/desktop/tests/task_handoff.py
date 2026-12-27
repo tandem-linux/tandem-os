@@ -5,7 +5,7 @@ from pathlib import Path
 import string
 import subprocess
 import sys
-from task_review_copy import check_review_copy
+from task_review_copy import APP_ID, check_review_copy
 
 
 def markdown_bytes(title, items):
@@ -78,6 +78,10 @@ def check_handoff(run, tap, find, wait, capture, start, stop, inbox):
         tap("inbox-switch")
         wait(lambda: find("inbox-target-"+inbox_id) and find("inbox-target-"+markdown_id))
         assert not find("inbox-create") and not find("inbox-undo")
+        for ident in (inbox_id, markdown_id):
+            assert "仅可核对副本状态" in find("inbox-target-"+ident)[1]
+        if target == APP_ID:
+            assert "可核对副本内容" in find("inbox-target-"+target)[1]
         if screenshot:
             capture("handoff-targets")
         tap("inbox-target-"+target)
@@ -255,6 +259,22 @@ def check_handoff(run, tap, find, wait, capture, start, stop, inbox):
     check_inbox_draft()
     capture("handoff-review")
     if os.environ.get("TANDEM_TEST_REVIEW_COPY") == "1" or os.environ.get("TANDEM_TEST_SAVE_COPY") == "1":
+        # This fixture has one v2 app alongside two status-only built-ins.
+        # Even a single match still needs a choice and a separate approval.
+        tap("inbox-close")
+        assistant()
+        run("text", text="把当前清单交给能核对副本的清单应用")
+        tap("local-assistant-submit")
+        target = "local-goal-app-"+APP_ID
+        wait(lambda: find("local-goal-question") and find(target))
+        assert not any(find("local-goal-app-"+ident) for ident in (inbox_id, markdown_id))
+        assert not find("inbox-create") and not find("inbox-read-copy") and not rows()
+        capture("goal-reviewable-app")
+        tap(target)
+        check_inbox_draft()
+        assert APP_ID in find("inbox-app")[1] and not find("inbox-read-copy")
+        tap("inbox-close")
+        tap("wish-inbox")
         check_review_copy(tap, find, wait, capture, inbox, switch, check_inbox_draft, provider)
         return
     tap("inbox-close")

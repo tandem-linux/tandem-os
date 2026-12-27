@@ -35,8 +35,18 @@ function appGoal(s) {
     return {source:"search",app:target,topic:image[1],noun:image[2]}
 }
 
-// Copy only the address supplied by discovery. Never construct a target
-// from the user's words or default to a different app on a failed lookup.
+// Only a live third-party catalog entry can offer a content comparison.
+// The same wording appears in the planner and the manual app chooser.
+function canCompareCopy(app) {
+    return app.read_copy===true && app.id!=="org.example.Inbox" && app.id.indexOf("org.tandem.")!==0
+}
+
+function copyLabel(app) {
+    return canCompareCopy(app)?"可核对副本内容":"仅可核对副本状态"
+}
+
+// Never construct a target from the user's words or default to a different
+// app on a failed lookup.
 function destinations(target,apps) {
     if(!apps || !apps.length || apps.length>8)return []
     var generic=target==="清单应用", markdown=/^markdown *清单$/i.test(target)
@@ -50,7 +60,7 @@ function destinations(target,apps) {
         if(markdown && a.id!=="org.tandem.Markdown" && /^markdown *清单$/i.test(a.name))return []
         if(target==="本机待办" && a.name===target && a.id!=="org.example.Inbox")return []
         if(generic || (markdown?a.id==="org.tandem.Markdown":byId?a.id===target:a.name===target))
-            matches.push({id:a.id,name:a.name,binding:a.binding})
+            matches.push(a)
     }
     return matches
 }
@@ -127,9 +137,15 @@ function propose(text,caps,route,plan) {
     var apps=[]
     if(named){
         if(caps.inbox!==true)return blocked("清单应用暂不可用。")
-        apps=destinations(request.app,caps.apps)
+        var compare=/^(?:能|可|可以|支持)(?:核对|对照)副本(?:内容)?的清单应用$/.test(request.app)
+        var target=compare?"清单应用":request.app
+        apps=destinations(target,caps.apps)
+        if(compare){
+            apps=apps.filter(canCompareCopy)
+            if(!apps.length)return blocked("未找到能核对副本内容的应用。如只需核对状态，请把目标改为“清单应用”。")
+        }
         if(!apps.length)return blocked("未找到可用的清单应用。请核对应用名称或完整 ID。")
-        if(request.app!=="清单应用" && apps.length!==1)
+        if(target!=="清单应用" && apps.length!==1)
             return blocked("发现同名清单应用，请使用完整应用 ID 指定目标。")
     }
     var n=caps.selected, source=request.source
@@ -172,8 +188,10 @@ function propose(text,caps,route,plan) {
             var action=current?{kind:"inbox-current"}:
                 search?{kind:"search",prompt:builtin?search.intent.prompt:search.list,inbox:true}:
                        {kind:"selection",output:"list",inbox:true}
-            if(!builtin)action.checklistTarget=app
-            return {id:"app-"+app.id,label:app.name,detail:app.id,steps:path.slice(),intent:action}
+            // The next review will rediscover the provider and verify its binding.
+            if(!builtin)action.checklistTarget={id:app.id,name:app.name,binding:app.binding}
+            return {id:"app-"+app.id,label:app.name,detail:app.id+" · "+copyLabel(app),
+                    steps:path.slice(),intent:action}
         })
         var subject=current?"当前清单的未完成项":search?"“"+search.query+"”的清单":"所选 "+n+" 张图片的清单"
         return {question:subject+(options.length>1?"要交给哪个应用？":"要交给「"+apps[0].name+"」吗？"),choices:options}

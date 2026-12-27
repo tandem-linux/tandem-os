@@ -210,6 +210,49 @@ const observed=propose('把这些图片交给出行备忘',{...caps,apps:[tempor
 temporary.binding='new'
 assert.deepEqual({...observed.choices[0].intent.checklistTarget},travel)
 
+// A request for a capability is a filter over this discovery, never a
+// destination name, a stored capability, or permission to read the copy.
+const capable=Object.freeze({...travel,read_copy:true})
+const mixed=Object.freeze([inbox,markdown,capable])
+const filter='能核对副本的清单应用'
+const compare='把当前清单交给'+filter
+const ordinary=ask('把当前清单交给清单应用',{...current,apps:mixed}).choices
+assert.deepEqual(ordinary.map(c=>c.intent),ask('把当前清单交给清单应用',currentApps).choices.map(c=>c.intent))
+for(const choice of ordinary.slice(0,2))assert.match(choice.detail,/仅可核对副本状态/)
+assert.match(ordinary[2].detail,/可核对副本内容/)
+for(const text of [compare,'把未完成项交给可核对副本的清单应用',
+                   '请帮我把当前清单的未完成项交给支持核对副本内容的清单应用。',
+                   '把当前清单交给可以对照副本的清单应用','把当前清单交给出行备忘']){
+    const choice=target(text,travel,{...current,apps:mixed})
+    assert.deepEqual(choice,ordinary[2])
+    assert.deepEqual(choice.intent,{kind:'inbox-current',checklistTarget:travel})
+}
+const selected='把选中的图片交给'+filter
+assert.deepEqual(target(selected,travel,{...manual,apps:mixed}).intent,
+                 {kind:'selection',output:'list',inbox:true,checklistTarget:travel})
+const filteredSearch='把差旅报销截图交给'+filter
+assert.deepEqual(target(filteredSearch,travel,{...none,apps:mixed},route,plan).intent,
+                 {kind:'search',prompt:listPrompt,inbox:true,checklistTarget:travel})
+blocked(ask(filteredSearch,{apps})) // No matching capability, so no search planning.
+blocked(ask(filteredSearch,{...manual,apps:mixed},route,plan))
+blocked(ask(selected,{...current,apps:mixed}))
+blocked(ask(compare,{apps:mixed}))
+blocked(ask(compare,{...current,apps:mixed,inbox:false}))
+
+const multiple=ask(compare,{...current,apps:[...mixed,{...duplicate,read_copy:true}]})
+assert.deepEqual(multiple.choices.map(c=>c.intent.checklistTarget),[travel,duplicate])
+assert.deepEqual(multiple.choices.map(c=>c.id),[travel,duplicate].map(a=>'app-'+a.id))
+for(const list of [[],apps,[{...travel,name:filter}],[capable,travel],
+                   [{...markdown,read_copy:true},{...inbox,read_copy:true}],
+                   ...[1,'true',null,false].map(read_copy=>[{...travel,read_copy}])]){
+    const result=ask(compare,{...current,apps:list})
+    blocked(result)
+    assert.match(result.question,/未找到能核对副本内容/)
+}
+for(const text of ['不要'+compare,compare+'并自动创建',compare+'或本机待办',
+                   '把这些图片交给不能核对副本的清单应用','把所有图片交给'+filter])
+    blocked(ask(text,{...current,apps:mixed},route,plan))
+
 for(const text of ['把这些图片交给未知应用','把差旅报销截图交给 出行','把选中的图片交给 net.example.travel',
                    '把当前清单交给','不要把这些图片交给出行备忘','把这些图片交给出行备忘和本机待办',
                    '把差旅报销截图交给出行备忘，再分享给同事','把这些图片保存为 Markdown 清单并删除原图',
@@ -232,4 +275,4 @@ for(const text of [null,'','继续上次任务','查看窗口','把选中的图�
 }
 assert.equal(needsApps(search),false)
 assert.deepEqual(one(ask(search,{apps},route,plan)),one(ask(search,{},route,plan)))
-console.log('PASS offline goals, scoped choices, app identity, checked search and legacy routing')
+console.log('PASS offline goals, scoped choices, live copy capability, app identity, checked search and legacy routing')

@@ -1,6 +1,7 @@
 import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Window 2.15
+import "TaskGoal.js" as Goal
 
 Glass {
     id: sheet
@@ -310,7 +311,7 @@ Glass {
                 TaskButton {
                     id:choice;objectName:"inbox-target-"+modelData.id
                     implicitWidth:body.width;height:Math.max(54,choiceLabel.implicitHeight+14)
-                    text:modelData.name+"\n"+modelData.id
+                    text:modelData.name+"\n"+modelData.id+" · "+Goal.copyLabel(modelData)
                     contentItem:Caption {
                         id:choiceLabel;text:choice.text;textFormat:Text.PlainText
                         px:sheet.compact?13:14;color:sheet.blue;strong:true

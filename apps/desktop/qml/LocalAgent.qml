@@ -125,9 +125,11 @@ Glass {
                 if(row.id==="org.example.Inbox" && row.name==="本机待办")
                     apps.push({id:row.id,name:row.name,binding:row.binding})
                 else {
-                    // Live capabilities never become part of the saved destination.
-                    var target={id:row.id,name:row.name,binding:row.binding}
-                    if(Target.valid(target))apps.push(target)
+                    var app={id:row.id,name:row.name,binding:row.binding}
+                    if(!Target.valid(app))continue
+                    // Only this proposal sees the capability. TaskGoal projects the saved identity.
+                    if(row.read_copy===true)app.read_copy=true
+                    apps.push(app)
                 }
             }
             if(!sheet.showPlan(apps))sheet.staleGoal()
@@ -513,7 +515,9 @@ Glass {
                 sheet.modelReady && Pair.request(field.text,!!desk.lookup("notes"))?
                 "先核对要打开的窗口。分屏和相册还需单独授权与确认。":
                 Goal.needsApps(field.text)?
-                "先核对可用应用，写入前还会逐项预览。也可以说“把差旅报销截图保存为 Markdown 清单”。":
+                "先核对可用应用，写入前还会逐项预览。"+(/(?:交给|保存为) *清单应用。?$/.test(field.text.trim())?
+                    "想对照内容，可以把目标改为“能核对副本的清单应用”。":
+                    "也可以说“把差旅报销截图保存为 Markdown 清单”。"):
                 /本机待办/.test(field.text)?
                 "本机待办会单独核对清单标题和未完成项，确认后才会创建。":
                 field.text==="继续上次任务"?"打开最近一次保存的任务回执。不会重新读取图片或自动执行。":
