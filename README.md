@@ -2,12 +2,12 @@
 
 ## 快速上手
 
-本构建机的完整 GPU 登录版位于 `H:\tandem-linux\vm-login\debian13-20261228-023532-FIE0zJ`，可在设置中改密和选择锁屏时间，也能直接整理所选照片，无需创建索引。
+本构建机的完整 GPU 登录版位于 `H:\tandem-linux\vm-login\debian13-20261228-030040-ZEBmvR`，可在设置中改密和选择锁屏时间，也能直接整理所选照片，无需创建索引。
 
 在 `tandem-distro` 目录打开 **PowerShell 7**，运行下方命令。
 
 ~~~powershell
-.\login.ps1 gpu build debian13-20261228-023532-FIE0zJ open
+.\login.ps1 gpu build debian13-20261228-030040-ZEBmvR open
 ~~~
 
 1. 首次启动会校验基盘并创建独立的写入层，可能需要几十秒。以后用同一条命令继续上次的工作。若窗口已打开，直接切回该窗口。
@@ -25,12 +25,12 @@
 
 | PowerShell 7 命令 | 用途 |
 | --- | --- |
-| `.\login.ps1 gpu build debian13-20261228-023532-FIE0zJ open` | 首次启动、关机后继续，或连接运行中的桌面 |
-| `.\login.ps1 gpu build debian13-20261228-023532-FIE0zJ info` | 查看运行或暂停状态，以及 KVM 是否启用 |
-| `.\login.ps1 gpu build debian13-20261228-023532-FIE0zJ check` | 核实登录页或桌面及实际渲染器。暂停时请先恢复 |
-| `.\login.ps1 gpu build debian13-20261228-023532-FIE0zJ view` | 仅重新连接已运行的虚拟机 |
-| `.\login.ps1 gpu build debian13-20261228-023532-FIE0zJ wake` | 查看器关闭时也能恢复暂停，仍须解锁 |
-| `.\login.ps1 gpu build debian13-20261228-023532-FIE0zJ stop` | 请求正常关机，保留本版本的文件。暂停时先恢复再关机 |
+| `.\login.ps1 gpu build debian13-20261228-030040-ZEBmvR open` | 首次启动、关机后继续，或连接运行中的桌面 |
+| `.\login.ps1 gpu build debian13-20261228-030040-ZEBmvR info` | 查看运行或暂停状态，以及 KVM 是否启用 |
+| `.\login.ps1 gpu build debian13-20261228-030040-ZEBmvR check` | 核实登录页或桌面及实际渲染器。暂停时请先恢复 |
+| `.\login.ps1 gpu build debian13-20261228-030040-ZEBmvR view` | 仅重新连接已运行的虚拟机 |
+| `.\login.ps1 gpu build debian13-20261228-030040-ZEBmvR wake` | 查看器关闭时也能恢复暂停，仍须解锁 |
+| `.\login.ps1 gpu build debian13-20261228-030040-ZEBmvR stop` | 请求正常关机，保留本版本的文件。暂停时先恢复再关机 |
 
 [指定登录镜像版本](DEVELOPMENT.md#指定登录镜像版本) · [暂停与恢复](DEVELOPMENT.md#暂停与恢复) · [本版验证记录](ACCEPTANCE.md#2026-12-28-账户与登录) · [历史版本与验证](#历史版本与验证)
 

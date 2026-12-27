@@ -90,7 +90,7 @@ if [[ ${TANDEM_QA_SAVE_COPY:-0} == 1 ]]; then
 fi
 if [[ -n ${TANDEM_QA_DESKTOP:-} ]]; then
     [[ $TANDEM_VM_LOGIN == sddm && ${TANDEM_QA_USB:-0} == 0 && -z ${TANDEM_QA_SHARE:-} &&
-       ${TANDEM_QA_REVIEW:-0} == 0 && $TANDEM_QA_DESKTOP =~ ^(notices|audio|calendar|reminder|refresh|followup|pause|files|layout|intent|account|manual)$ &&
+       ${TANDEM_QA_REVIEW:-0} == 0 && $TANDEM_QA_DESKTOP =~ ^(notices|audio|calendar|reminder|refresh|followup|pause|files|layout|intent|account|manual|wireless)$ &&
        ( $TANDEM_QA_DESKTOP != pause || -s ${image%/*}/vm-pause.sha256 ) &&
        ( $TANDEM_QA_DESKTOP != refresh || $TANDEM_VM_GPU == 1 ) &&
        -f tests/guest-$TANDEM_QA_DESKTOP.py ]] ||
@@ -625,13 +625,16 @@ if suite=="pause":
     sys.exit(0)
 if suite:
     # A dedicated feature run shares only the fresh login fixture.
-    require(suite in ("review","audio","calendar","notices","reminder","refresh","followup","files","layout","intent","account","manual"),"Unknown feature test")
+    require(suite in ("review","audio","calendar","notices","reminder","refresh","followup","files","layout","intent","account","manual","wireless"),"Unknown feature test")
     try:
         exercise=runpy.run_path("tests/guest-"+suite+".py")["exercise"]
         if suite=="reminder":
             exercise(vm,frame,save,click,chord,lambda:login_again(original))
         elif suite=="manual":
             exercise(vm,frame,save,click,chord,lambda:login_again(original),send)
+        elif suite=="wireless":
+            exercise(vm,frame,save,click,chord)
+            require(original==session(),"wireless controls changed the desktop session")
         elif suite=="account":
             def rotate():
                 global fixture

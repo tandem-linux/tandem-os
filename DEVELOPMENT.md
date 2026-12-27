@@ -64,6 +64,22 @@ sudo env TANDEM_QA_WAIT_LOGOUT=1 bash tests/lab-lock.sh "$disk" "$digest" gpu
 
 验收只在新写入层内生成临时测试密码。测试会确认登录前没有用户桌面，再验证登录页明暗切换、大小写提示、用户登录、输入法、音频和索引服务、锁屏、注销、再次登录和桌面设置持久性。不会读构建时的初始密码。
 
+### 交付记录和无线网络
+
+使用带 `TANDEM_TRAVEL_DEMO=1` 的登录镜像。按[出行备忘与副本核对](#出行备忘与副本核对)创建副本后，在 **Ctrl+Shift+J → 交付记录** 中点「核对状态」。该页仅核对指定目标的当前状态。关闭面板会清除核对结果。预览或取消不会新增记录。
+
+无线测试只适用于本脚本全新创建的无网卡临时客体。测试前核对 QEMU 参数、写入层和系统网卡，随后在客体内用 `mac80211_hwsim` 模拟两块无线网卡。一块由 NetworkManager 管理，另一块用 wpa_supplicant 提供开放热点 `MAPLE`，systemd-networkd 在本机分配测试地址。全程无转发、无默认路由，不会连接宿主无线网络。普通登录版默认没有网卡，无法在其中直接搜索到这个测试热点。
+
+~~~bash
+disk=/mnt/h/tandem-linux/vm-login/debian13-20261228-030040-ZEBmvR/tandem.qcow2
+digest=84faaed8937806f177a363e27db658b112704ae2fe76d1c343ab19fb475bd4fa
+for mode in '' gpu; do
+    sudo env TANDEM_QA_REVIEW=1 TANDEM_QA_DELIVERIES=1 TANDEM_QA_PROVIDER_ISOLATION=1 \
+        bash tests/lab-lock.sh "$disk" "$digest" ${mode:+"$mode"}
+    sudo env TANDEM_QA_DESKTOP=wireless bash tests/lab-lock.sh "$disk" "$digest" ${mode:+"$mode"}
+done
+~~~
+
 ### 账户与登录
 
 登录后从 Dock 打开「设置」，点「账户与登录」右侧的「管理」。这里可以修改当前本机用户的密码，或把自动锁屏设为 1、5、15 分钟。当前时限和下次登录时限会分别显示。**Ctrl+Q** 或品牌菜单中的「注销…」都要明确确认。按 **Esc** 可以返回，回车不会直接注销。

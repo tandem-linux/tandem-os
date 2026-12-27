@@ -80,7 +80,7 @@ def exercise(vm, frame, save, click, chord):
 
     def verify(phase):
         return json.loads(run(r"""
-            python3 -IB - "$1" <<'PY'
+            python3 -IB - "$1" "$2" <<'PY'
 import hashlib,json,re,sys,subprocess
 from pathlib import Path
 phase=sys.argv[1]
@@ -135,6 +135,12 @@ else:
     for name in ("差旅报销-交通凭证.png","差旅报销-住宿凭证.png"):
         assert any(label.endswith(name) for label in items)
     result["original"]=digest(doc)
+if sys.argv[2]=="1":
+    deliveries=read("tandem.deliveries.v1",[])
+    if phase in ("empty","draft"):
+        assert not deliveries
+    else:
+        assert deliveries==[dict(taskId=doc["taskId"],listId=doc["id"],app=doc["taskChecklistTarget"])]
 if phase in ("empty","draft"):
     assert not (store/"inbox.sqlite3").exists()
 else:
@@ -155,7 +161,7 @@ else:
                        stdout=subprocess.DEVNULL,check=True)
 print(json.dumps(result))
 PY
-        """, phase))
+        """, phase, os.environ.get("TANDEM_QA_DELIVERIES","0")))
 
     run('test "$(ls /sys/class/net)" = lo; test "$(id -un)" = tandem')
     verify("empty")
@@ -265,3 +271,17 @@ PY
     if verify("changed") != changed:
         raise RuntimeError("Closing the panel modified an application")
     print("PASS named goal, separate approvals, exact original, same-count user edit and read-only review", flush=True)
+    if os.environ.get("TANDEM_QA_DELIVERIES")=="1":
+        chord("ctrl","shift","j")
+        capture("13-receipt",1)
+        click(951,242)
+        capture("14-deliveries")
+        verify_text("401,388 322x104","netexampletravel")
+        click(983,450)
+        capture("15-status",2)
+        verify_text("402,441 232x56","副本已修改","chi_sim")
+        chord("esc")
+        capture("16-back")
+        if verify("changed")!=changed:
+            raise RuntimeError("Delivery status altered the original or its copy")
+        print("PASS on-demand third-party status and back without changing either application",flush=True)
