@@ -39,6 +39,31 @@ def check_scaled_updates():
     check(active, scene.resize(size, Image.Resampling.BILINEAR))
 
 
+def check_window_damage():
+    size = (1440, 900)
+    full = (0, 0, *size)
+    for target in (size, (1152, 720)):
+        scene = Image.new("RGB", size, "#26374e")
+        active = present(None, scene, target)
+        for i, (boxes, local) in enumerate([
+                ([(41, 57, 905, 557)], True),  # exactly a third
+                ([(17, 41, 989, 641)], True),  # 45%
+                ([(792, 0, 1440, 900)], True),
+                ([(17, 41, 990, 641)], False),
+                ([(0, 0, 640, 400), (800, 500, 1440, 900)], False)]):
+            regions = []
+            for box in boxes:
+                scene.paste((20+i*40, 147, 192), box)
+                regions = transport._accumulate(regions, box, size)
+            assert regions == (boxes if local else [full])
+            # Test the painter's own cutoff, independent of snapshot policy.
+            damage = boxes[0] if len(boxes) == 1 else boxes
+            with patch.object(active, "_tile", wraps=active._tile) as tile:
+                assert present(active, scene, target, damage) is active
+                assert tile.call_count == int(local)
+            check(active, scene.resize(target, Image.Resampling.BILINEAR))
+
+
 def check_bursts():
     size = (1440, 900)
     rng = random.Random(1546)
@@ -142,6 +167,7 @@ def run(source, n, bursts=False):
         active = present(active, changed, size)
         check(active, changed)
         check_scaled_updates()
+        check_window_damage()
         check_bursts()
         print("PASS native, scaled updates, disjoint bursts, edges, strips, size changes and full redraw")
         if bursts:

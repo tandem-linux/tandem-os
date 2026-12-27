@@ -55,6 +55,14 @@ def _area(box, pad=0):
     return (box[2] - box[0] + pad) * (box[3] - box[1] + pad)
 
 
+def local_redraw(boxes, size):
+    """One Tk tile stays cheaper up to 45%. Multiple tiles cost more."""
+    area = size[0] * size[1]
+    if len(boxes) == 1:
+        return 20 * _area(boxes[0]) <= 9 * area
+    return 0 < len(boxes) <= MAX_REGIONS and 3 * sum(map(_area, boxes)) < area
+
+
 def _accumulate(regions, box, size):
     full = (0, 0, *size)
     if box == full or (regions and regions[0] == full):
@@ -69,9 +77,7 @@ def _accumulate(regions, box, size):
             box = union
             regions.pop(i)
     regions.append(box)
-    if len(regions) > MAX_REGIONS or 3 * sum(map(_area, regions)) >= size[0]*size[1]:
-        return [full]
-    return regions
+    return regions if local_redraw(regions, size) else [full]
 
 
 class LatestFrame:

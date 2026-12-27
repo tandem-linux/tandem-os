@@ -1,6 +1,11 @@
 """Tk drawing on the UI thread. Keep the displayed image across updates."""
 from PIL import Image, ImageTk
 
+if __package__:
+    from .transport import local_redraw
+else:
+    from transport import local_redraw
+
 
 def next_draw_ms(elapsed):
     """Charge a GPU redraw to the 7 ms poll interval. Always yield to Tk."""
@@ -31,7 +36,7 @@ class _Screen(ImageTk.PhotoImage):
     def partial(self, scene, size, damage):
         boxes = damage if isinstance(damage, list) else [damage]
         area = scene.width * scene.height
-        if not boxes or 3 * sum((r-x)*(b-y) for x, y, r, b in boxes) >= area:
+        if not local_redraw(boxes, scene.size):
             return False
         # Each scaled tile resamples whole rows and columns. Several narrow
         # strips can cost more than a full redraw even with little dirty area.
