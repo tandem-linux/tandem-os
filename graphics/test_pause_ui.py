@@ -11,7 +11,7 @@ import sys
 import tkinter as tk
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zlib
 
 from PIL import Image, ImageTk
@@ -22,6 +22,28 @@ sys.path.insert(0, str(folder))
 viewer = runpy.run_path(str(folder / "viewer.pyw"))["draw"].__globals__
 PAUSED, RUNNING, FAILED = (b"TANDEM_VM_"+name+b"\n" for name in (b"PAUSED", b"RUNNING", b"WAKE_FAILED"))
 WAKE = {"type": "tandem-wake"}
+
+
+class Activation(unittest.TestCase):
+    def test_missing_or_open(self):
+        api=Mock()
+        api.FindWindowW.return_value=0
+        activate=viewer["activate_viewer"]
+        self.assertFalse(activate("exact title", api))
+        api.FindWindowW.assert_called_once_with("TkTopLevel","exact title")
+        api.SetForegroundWindow.assert_not_called()
+        handle=2**34+7
+        api.FindWindowW.return_value=handle
+        api.IsIconic.return_value=False
+        self.assertTrue(activate("exact title", api))
+        api.ShowWindowAsync.assert_not_called()
+        api.SetForegroundWindow.assert_called_once_with(handle)
+        api.FlashWindow.assert_not_called()
+        api.IsIconic.return_value=True
+        api.SetForegroundWindow.return_value=False
+        self.assertTrue(activate("exact title", api))
+        api.ShowWindowAsync.assert_called_once_with(handle,9)
+        api.FlashWindow.assert_called_once_with(handle,True)
 
 
 class HiddenCanvas(tk.Canvas):

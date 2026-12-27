@@ -196,6 +196,25 @@ sudo env TANDEM_QA_DESKTOP=followup bash tests/lab-lock.sh "$disk" "$digest"
 sudo env TANDEM_QA_DESKTOP=followup bash tests/lab-lock.sh "$disk" "$digest" gpu
 ```
 
+### 从初始桌面分屏、调节音量和打开终端
+
+- 首次登录后直接按 **Ctrl+Shift+K**，输入「打开文件和手记，左右分屏」。核对要打开或恢复的窗口，点「打开并继续」。随后仍需点「允许本次」，核对预览并确认分屏。撤销后保留两个窗口。准备窗口的固定方案会跳过模型分类，常规窗口语句仍经过本机模型。
+- 有可用的 PipeWire 输出时，在助手中输入「把音量调到 30%」，确认设备和目标值。恢复按钮显示原来的百分比，只在当前面板有效。正常登录优先使用可用的 WSLg 播放服务。复验脚本为测试客体加上独立虚拟声卡和 WAV 后端，所有音量变化只发生在测试客体内。
+- 按 **Alt+L** 选择「终端」，或按 **Ctrl+K** 查找 `foot`。运行的是登录用户的 shell。空闲时按 **Ctrl+D** 可退出并回到桌面。
+
+在独立登录版复验时，使用下列操作。重新构建前请重新运行 `stage-agent.sh`，让 `tandem-tasks` 包含 `--audio` 支持。分屏还需要本机助手、MCP、图形登录及软件包的完整依赖。
+
+~~~bash
+disk=/mnt/h/tandem-linux/vm-login/debian13-20261228-032122-8NUkKe/tandem.qcow2
+digest=a9ca409bd12d0e05cae0c5ee385d7688d5c3f95089b65c6e461c0bfbdff9abde
+for mode in '' gpu; do
+    sudo env TANDEM_QA_DESKTOP=layout TANDEM_QA_OPEN_PAIR=1 TANDEM_QA_LAYOUT_TIMES=1 \
+        bash tests/lab-lock.sh "$disk" "$digest" ${mode:+"$mode"}
+    sudo env TANDEM_QA_DESKTOP=audio TANDEM_QA_VOLUME=1 bash tests/lab-lock.sh "$disk" "$digest" ${mode:+"$mode"}
+    sudo env TANDEM_QA_DESKTOP=terminal bash tests/lab-lock.sh "$disk" "$digest" ${mode:+"$mode"}
+done
+~~~
+
 ### 一句话分屏和固定临时相册
 
 登录后打开「手记」，再打开「文件」，让两个窗口都留在当前桌面。在文件中手动选中一至四张普通本机照片。按 **Ctrl+Shift+K**，输入「把文件和手记左右分屏，用选中的照片做一个临时相册」。核对助手意图后点「允许本次」，再核对分屏方向和照片缩略图，确认后点「分屏并固定」。点击临时相册可换图，在撤销入口有效期间点「撤销」可同时收起临时相册并恢复原有两窗布局。

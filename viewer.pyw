@@ -16,6 +16,32 @@ from graphics.transport import LatestFrame, _accumulate, compose, next_batch, re
 from graphics.paint import next_draw_ms, present
 from graphics.vm_help import split_edition
 
+
+def activate_viewer(title, user32=None):
+    """Only for a build-specific title, which includes the display mode."""
+    if user32 is None:
+        if sys.platform != "win32":
+            return False
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.WinDLL("user32")
+        user32.FindWindowW.argtypes = (wintypes.LPCWSTR, wintypes.LPCWSTR)
+        user32.FindWindowW.restype = wintypes.HWND
+        for name in ("IsIconic", "SetForegroundWindow"):
+            getattr(user32, name).argtypes = (wintypes.HWND,)
+        user32.ShowWindowAsync.argtypes = (wintypes.HWND, ctypes.c_int)
+        user32.FlashWindow.argtypes = (wintypes.HWND, wintypes.BOOL)
+    window = user32.FindWindowW("TkTopLevel", title)
+    if not window:
+        return False
+    if user32.IsIconic(window):
+        user32.ShowWindowAsync(window, 9)  # SW_RESTORE
+    if not user32.SetForegroundWindow(window):
+        user32.FlashWindow(window, True)
+    return True
+
+
+build = title = ""
 displays = {
     "--gpu": ("-gpu", "GPU · VirGL · 开发版"),
     "--gl-lab": ("-gl", "GPU · VirGL"),
@@ -461,6 +487,8 @@ def draw():
     else:
         frame = latest.take()
     if frame is False:
+        if build:
+            root.title("已断开  ·  " + title)
         screen.itemconfig(message, text="登录版连接已结束或查看器已打开。可以关闭此窗口。" if edition in ("--login", "--login-gpu")
                          else "虚拟机连接已结束。可以关闭此窗口。")
         return
@@ -523,8 +551,11 @@ if __name__ == "__main__":
         suffix += "-" + build
         label = build + "  ·  " + label
     accelerated = edition not in ("", "--login")
+    title = "Tandem OS  ·  Debian 13  |  "+label
+    if build and activate_viewer(title):
+        raise SystemExit(0)
     root = tk.Tk()
-    root.title("Tandem OS  ·  Debian 13  |  "+label)
+    root.title(title)
     width = min(1440, root.winfo_screenwidth()-90, int((root.winfo_screenheight()-130)*1.6))
     root.geometry(f"{width}x{int(width/1.6)}")
     root.minsize(600, 375)

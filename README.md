@@ -2,18 +2,19 @@
 
 ## 快速上手
 
-本构建机的完整 GPU 登录版位于 `H:\tandem-linux\vm-login\debian13-20261228-030040-ZEBmvR`，可在设置中改密和选择锁屏时间，也能直接整理所选照片，无需创建索引。
+本构建机的完整 GPU 登录版位于 `H:\tandem-linux\vm-login\debian13-20261228-032122-8NUkKe`，可在设置中改密和选择锁屏时间，也能直接整理所选照片，无需创建索引。
 
-在 `tandem-distro` 目录打开 **PowerShell 7**，运行下方命令。
+在本机构建目录双击 **[open-login.cmd](open-login.cmd)** 即可打开这份 GPU 登录版。也可在 `tandem-distro` 目录打开 **PowerShell 7**，运行下方命令。
 
 ~~~powershell
-.\login.ps1 gpu build debian13-20261228-030040-ZEBmvR open
+.\login.ps1 gpu build debian13-20261228-032122-8NUkKe open
 ~~~
 
 1. 首次启动会校验基盘并创建独立的写入层，可能需要几十秒。以后用同一条命令继续上次的工作。若窗口已打开，直接切回该窗口。
 2. 登录账户为 `tandem`。按 **F1** 打开提示，再点「显示密码」。这里只能查看当前基盘的初始密码。改过密码后请用新密码。点击虚拟机窗口，输入密码并按回车。
 3. 从「设置 → 账户与登录 → 管理」更改密码或选择空闲锁屏时间。新时限在下次登录后生效。[操作说明](DEVELOPMENT.md#账户与登录)
 4. 试试 **Ctrl+Shift+K**，输入「明天早上九点提醒我交报销单」，核对日期、时间和正文后确认。点「查看日历」可检查结果，确认前按 **Esc** 可放弃。
+5. 初次登录时还可以说「打开文件和手记，左右分屏」。有可用音频输出时，试试「把音量调到 30%」。按 **Alt+L** 可选择「终端」，空闲时按 **Ctrl+D** 返回。[复验说明](DEVELOPMENT.md#从初始桌面分屏调节音量和打开终端)
 
 **关闭查看器后虚拟机仍在运行。** 要释放内存，先保存工作，再用下表的 `stop` 关机。虚拟机默认无网卡，宿主保留管理通道，只适合演示和测试数据。
 
@@ -25,12 +26,12 @@
 
 | PowerShell 7 命令 | 用途 |
 | --- | --- |
-| `.\login.ps1 gpu build debian13-20261228-030040-ZEBmvR open` | 首次启动、关机后继续，或连接运行中的桌面 |
-| `.\login.ps1 gpu build debian13-20261228-030040-ZEBmvR info` | 查看运行或暂停状态，以及 KVM 是否启用 |
-| `.\login.ps1 gpu build debian13-20261228-030040-ZEBmvR check` | 核实登录页或桌面及实际渲染器。暂停时请先恢复 |
-| `.\login.ps1 gpu build debian13-20261228-030040-ZEBmvR view` | 仅重新连接已运行的虚拟机 |
-| `.\login.ps1 gpu build debian13-20261228-030040-ZEBmvR wake` | 查看器关闭时也能恢复暂停，仍须解锁 |
-| `.\login.ps1 gpu build debian13-20261228-030040-ZEBmvR stop` | 请求正常关机，保留本版本的文件。暂停时先恢复再关机 |
+| `.\login.ps1 gpu build debian13-20261228-032122-8NUkKe open` | 首次启动、关机后继续，或连接运行中的桌面 |
+| `.\login.ps1 gpu build debian13-20261228-032122-8NUkKe info` | 查看运行或暂停状态，以及 KVM 是否启用 |
+| `.\login.ps1 gpu build debian13-20261228-032122-8NUkKe check` | 核实登录页或桌面及实际渲染器。暂停时请先恢复 |
+| `.\login.ps1 gpu build debian13-20261228-032122-8NUkKe view` | 仅重新连接已运行的虚拟机 |
+| `.\login.ps1 gpu build debian13-20261228-032122-8NUkKe wake` | 查看器关闭时也能恢复暂停，仍须解锁 |
+| `.\login.ps1 gpu build debian13-20261228-032122-8NUkKe stop` | 请求正常关机，保留本版本的文件。暂停时先恢复再关机 |
 
 [指定登录镜像版本](DEVELOPMENT.md#指定登录镜像版本) · [暂停与恢复](DEVELOPMENT.md#暂停与恢复) · [本版验证记录](ACCEPTANCE.md#2026-12-28-账户与登录) · [历史版本与验证](#历史版本与验证)
 
