@@ -4,7 +4,9 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import socket
+import stat
 import sys
 import time
 import uuid
@@ -128,12 +130,12 @@ def check():
     sys.exit(f"No active Tandem desktop. {last}\nCheck serial.log and 'bash vm.sh logs'.")
 
 
-def upgrade(source):
-    """Copy a trusted, local VM package over the private virtio channel."""
+def upload_package(src):
+    """Copy an open package over the private virtio channel."""
     guest_path = "/root/tandem-" + uuid.uuid4().hex + ".deb"
     digest = hashlib.sha256()
     agent = Channel("qga", timeout=30)
-    with Path(source).open("rb") as src:
+    try:
         f = agent.call("guest-file-open", path=guest_path, mode="wb")
         try:
             while data := src.read(128 * 1024):
@@ -144,8 +146,16 @@ def upgrade(source):
                     raise OSError("Short write on guest disk")
         finally:
             agent.call("guest-file-close", handle=f)
-            agent.f.close()
-            agent.s.close()
+    finally:
+        agent.f.close()
+        agent.s.close()
+    return guest_path, digest.hexdigest()
+
+
+def upgrade(source):
+    """Keep the original, non-staged lab upgrade and health-check interface."""
+    with Path(source).open("rb") as src:
+        guest_path, digest = upload_package(src)
     install = r"""
 set -eu
 trap 'unlink "$1"' EXIT
@@ -159,12 +169,145 @@ dpkg --verify tandem-desktop-vm
 systemctl start tandem-vm
 dpkg-query -W tandem-desktop-vm
 """
-    result = execute(["/bin/bash", "-c", install, "--", guest_path, digest.hexdigest()], user=False)
+    result = execute(["/bin/bash", "-c", install, "--", guest_path, digest], user=False)
     if result[0]:
         report(result)
     sys.stdout.buffer.write(result[1])
     sys.stderr.buffer.write(result[2])
     check()
+
+
+# Executed by the guest agent, never by the host package manager. The
+# orchestrator owns the disposable overlay and checks desktop health separately.
+GUEST_DESKTOP = r"""
+import hashlib
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+PACKAGE = "tandem-desktop-vm"
+
+
+def require(ok, message):
+    if not ok:
+        raise SystemExit(message)
+
+
+def command(*args, silent=False):
+    result = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True,
+                            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
+                                 "LC_ALL": "C", "DEBIAN_FRONTEND": "noninteractive"})
+    require(result.returncode == 0, f"{args[0]} {args[1]} failed")
+    if silent:
+        # Both --audit and --verify can report problems with a zero exit code.
+        require(not result.stdout and not result.stderr, f"{args[0]} {args[1]} reported changes")
+    return result.stdout
+
+
+def field(*args):
+    value = command(*args).decode("ascii")
+    require(value.endswith("\n") and value.count("\n") == 1, "Expected a single package record")
+    return value[:-1]
+
+
+def installed():
+    # Pending numbered status fragments can survive an interrupted dpkg run
+    # even if the last complete status record still says installed.
+    require(not any(p.name.isdecimal() for p in Path("/var/lib/dpkg/updates").iterdir()),
+            "Interrupted package configuration")
+    command("dpkg", "--audit", silent=True)
+    require(field("dpkg", "--print-architecture") == "amd64", "Unexpected guest architecture")
+    fmt = r"-f=${Package}\t${Architecture}\t${Status}\t${Version}\n"
+    row = field("dpkg-query", "-W", fmt, PACKAGE).split("\t")
+    require(len(row) == 4 and row[:3] == [PACKAGE, "amd64", "install ok installed"],
+            "The VM desktop is not fully installed")
+    command("dpkg", "--validate-version", row[3], silent=True)
+    # package.sh ships DEBIAN/md5sums. A missing manifest must not turn
+    # --verify into an empty, successful check of no desktop files.
+    manifest = command("dpkg-query", "--control-show", PACKAGE, "md5sums")
+    require(any(re.fullmatch(rb"[0-9a-f]{32}  opt/tandem/tandem-os", line) for line in manifest.splitlines()),
+            "Missing VM desktop integrity manifest")
+    command("dpkg", "--verify", PACKAGE, silent=True)
+    return row[3]
+
+
+def install(path, digest):
+    with path.open("rb") as stream:
+        require(hashlib.file_digest(stream, "sha256").hexdigest() == digest,
+                "Guest SHA-256 mismatch")
+    require(Path("/etc/systemd/system/tandem-vm.service").is_file(), "Not a Tandem VM")
+    require(field("dpkg-deb", "-f", path, "Package") == PACKAGE, "Unexpected package")
+    require(field("dpkg-deb", "-f", path, "Architecture") == "amd64", "Unexpected architecture")
+    candidate = field("dpkg-deb", "-f", path, "Version")
+    command("dpkg", "--validate-version", candidate, silent=True)
+    current = installed()
+    command("dpkg", "--compare-versions", candidate, "gt", current)
+    command("dpkg", "--no-act", "--install", path)
+    command("systemctl", "stop", "tandem-vm")
+    command("dpkg", "--install", path)
+    require(installed() == candidate, "Unexpected installed VM desktop version")
+    command("systemctl", "start", "tandem-vm")
+    return candidate
+
+
+if len(sys.argv) == 1:
+    version = installed()
+else:
+    package = Path(sys.argv[1])
+    try:
+        version = install(package, sys.argv[2])
+    finally:
+        package.unlink()
+print(version)
+"""
+
+
+def require_trial(expected):
+    """Only a fresh, explicitly marked private trial may receive an install."""
+    if not state.is_absolute() or state.resolve(strict=True) != state:
+        sys.exit("Expected an absolute private trial state directory")
+    folder = state.stat()
+    if (not stat.S_ISDIR(folder.st_mode) or folder.st_uid != os.geteuid()
+            or stat.S_IMODE(folder.st_mode) != 0o700):
+        sys.exit("Expected private trial state permissions")
+    fd = os.open(state / "candidate-only", os.O_NOFOLLOW | os.O_RDONLY | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as marker:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1
+                or stat.S_IMODE(info.st_mode) != 0o600 or marker.read(66) != (expected + "\n").encode()):
+            sys.exit("Unmarked trial or unexpected candidate digest")
+    endpoint = (state / "qga.sock").lstat()
+    if not stat.S_ISSOCK(endpoint.st_mode) or endpoint.st_uid != os.geteuid() or endpoint.st_nlink != 1:
+        sys.exit("Expected a private trial guest-agent socket")
+
+
+def desktop_version(*guest_args):
+    code, out, err = execute(["/usr/bin/python3", "-IB", "-c", GUEST_DESKTOP, *guest_args],
+                             user=False)
+    if code or err or not re.fullmatch(rb"[0-9][0-9a-zA-Z.+:~-]*\n", out):
+        sys.stderr.buffer.write(err)
+        sys.exit("Guest desktop validation failed")
+    sys.stdout.buffer.write(out)
+
+
+def install_candidate(source, expected):
+    if not re.fullmatch(r"[0-9a-f]{64}", expected):
+        sys.exit("Expected a lowercase SHA-256 digest")
+    path = Path(source)
+    if not path.is_absolute() or path.suffix != ".deb" or path.resolve(strict=True) != path:
+        sys.exit("Expected an absolute local .deb path")
+    require_trial(expected)
+    fd = os.open(path, os.O_NOFOLLOW | os.O_RDONLY | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as src:
+        if not stat.S_ISREG(os.fstat(fd).st_mode) or hashlib.file_digest(src, "sha256").hexdigest() != expected:
+            sys.exit("Candidate SHA-256 mismatch")
+        src.seek(0)
+        guest_path, sent = upload_package(src)
+    if sent != expected:
+        sys.exit("Candidate changed during transfer")
+    require_trial(expected)
+    desktop_version(guest_path, expected)
 
 
 def stream_gpu():
@@ -302,12 +445,27 @@ def sessions():
 
 
 def main():
+    if action == "install-candidate":
+        if len(args) != 2:
+            sys.exit("Expected an absolute .deb path and SHA-256 digest")
+        return install_candidate(*args)
+    if action == "verify-desktop":
+        if args:
+            sys.exit("Unexpected arguments for verify-desktop")
+        return desktop_version()
     if action == "sessions":
         return sessions()
-    if action == "gpu-display":
-        return stream_gpu()
-    if action == "display":
-        return display()
+    if action in ("gpu-display", "display"):
+        import fcntl
+        fd = os.open(state, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                sys.exit("VM state is busy")
+            return stream_gpu() if action == "gpu-display" else display()
+        finally:
+            os.close(fd)
     if action == "upgrade" and len(args) == 1:
         upgrade(args[0])
     if action == "exec" and args:

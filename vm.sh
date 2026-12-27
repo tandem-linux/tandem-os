@@ -9,6 +9,18 @@ state=${TANDEM_VM_STATE_DIR:-$state}
 [[ $state == /* && ! -L $state && $state != / ]] || exit 2
 umask 077
 mkdir -p "$state"
+# A directory lock survives replacement of the active session marker. Never
+# leave a lock file behind in the temporary state used by tests/lab.sh.
+exec 9<"$state"
+case ${1:-help} in
+    stage-upgrade|rollback|select-upgrade|history)
+        # These commands acquire their own lock, including when invoked directly.
+        exec python3 -IB updates.py "$state" "$@" 9<&- ;;
+    start|gui|resume|resume-headless|open-headless|smoke|task-test|pinyin-test)
+        lock_mode=-x ;;
+    *) lock_mode=-s ;;
+esac
+flock -n "$lock_mode" 9 || { echo "The session is busy. Wait for the current operation." >&2; exit 75; }
 ctl() {
     if [[ ${TANDEM_VM_GPU:-0} == 1 && $1 == check ]]; then
         python3 vm.py "$state" check || return 1
@@ -37,10 +49,19 @@ ctl() {
 }
 running() { [[ -s $state/qemu.pid ]] && ctl ping >/dev/null 2>&1; }
 boot() {
-    if running; then echo "A Tandem VM is already running." >&2; return 2; fi
+    # A busy or slow monitor does not establish that the guest has stopped.
+    local marker
+    for marker in qemu.pid qmp.sock qga.sock video.sock; do
+        if [[ -e $state/$marker || -L $state/$marker ]]; then
+            echo "VM not confirmed stopped. Check $state/$marker." >&2; return 2
+        fi
+    done
     local base out accel display card
     local -a extra=()
     if [[ ${2:-} == resume ]]; then
+        if [[ -e $state/upgrades.json || -L $state/upgrades.json ]]; then
+            [[ $(python3 -IB updates.py "$state" open-mode) == resume ]] || return 1
+        fi
         out=$(cat "$state/path")
         [[ -f $out/session.qcow2 ]] || exit 2
     else
@@ -62,7 +83,13 @@ boot() {
         extra=(-chardev "socket,id=tvideo,path=$state/video.sock,server=on,wait=off"
              -device virtserialport,id=tvideoport,chardev=tvideo,name=org.tandem.display.0)
     fi
-    printf '%s\n' "$out" >"$state/path"
+    if [[ ${2:-} != resume ]]; then
+        # Record the complete path before daemonizing. A launch interrupted
+        # after forking must not leave the marker pointing at a different VM.
+        marker=$(mktemp "$state/path.XXXXXXXX")
+        printf '%s\n' "$out" >"$marker"
+        mv -T "$marker" "$state/path"
+    fi
     qemu-system-x86_64 -name 'Tandem OS / Debian 13' -machine q35 "${accel[@]}" \
         -m "${TANDEM_VM_RAM:-4096}" -smp 4 -no-reboot -nic none \
         -drive "file=$out/session.qcow2,if=virtio,format=qcow2,cache=writeback" \
@@ -72,22 +99,29 @@ boot() {
         -qmp "unix:$state/qmp.sock,server=on,wait=off" -pidfile "$state/qemu.pid" \
         -chardev "socket,path=$state/qga.sock,server=on,wait=off,id=qga" \
         -device virtio-serial-pci -device virtserialport,chardev=qga,name=org.qemu.guest_agent.0 \
-        "${extra[@]}" -daemonize
+        "${extra[@]}" -daemonize 9<&-
     echo "VM files: $out"
 }
 stop() {
-    running || return 0
-    ctl stop
+    if running; then ctl stop; fi
     for _ in {1..45}; do
-        if ! running; then return 0; fi
+        if [[ ! -e $state/qemu.pid && ! -e $state/qmp.sock && ! -e $state/qga.sock && ! -e $state/video.sock ]]; then return 0; fi
         sleep 1
     done
     echo "Guest is still shutting down. See $(cat "$state/path")/serial.log" >&2
     return 1
 }
+open_session() {
+    if [[ -e $state/upgrades.json || -L $state/upgrades.json ]]; then
+        boot "$1" resume
+    else
+        boot "$1"
+    fi
+}
 case ${1:-help} in
     start) boot none ;;
-    gui) boot gtk,gl=off ;;
+    gui) open_session gtk,gl=off ;;
+    open-headless) open_session none ;;
     resume) boot gtk,gl=off resume ;;
     resume-headless) boot none resume ;;
     stop) stop ;;
@@ -104,6 +138,6 @@ case ${1:-help} in
         boot none
         trap stop EXIT
         source tests/pinyin.sh ;;
-    check|capture|exec|info|logs|key|click|upgrade) ctl "$@" ;;
-    *) echo "Usage: bash vm.sh {gui|start|resume|resume-headless|check|capture|exec command [args...]|logs|info|key qcode ...|click x y|upgrade package.deb|stop|smoke|task-test|pinyin-test}" >&2; exit 2 ;;
+    check|capture|exec|info|logs|key|click|upgrade|verify-desktop) ctl "$@" ;;
+    *) echo "Usage: bash vm.sh {gui|start|resume|resume-headless|check|capture|exec command [args...]|logs|info|key qcode ...|click x y|upgrade package.deb|stage-upgrade ABSOLUTE.deb SHA256|history|rollback [number]|select-upgrade NUMBER before|after|verify-desktop|stop|smoke|task-test|pinyin-test}" >&2; exit 2 ;;
 esac

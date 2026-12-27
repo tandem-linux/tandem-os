@@ -1,10 +1,12 @@
 # GPU 候选版与中文输入
 
+所有版本均支持[离线试装、回退和切回新版](UPDATES.md)。某个版本开始使用试装后，关机再执行该版本的 `open` 会恢复所选会话。要主动新建写入层，请使用 `start`。
+
 ## 集成预览版
 
 在本目录用 PowerShell 7 执行 `.\gpu.ps1 sessions` 查看已知的本地会话。命令不需 root，直接向各自的 QEMU 查询运行状态和 KVM，然后读取对应进程的常驻内存。数字含共享页，不能等同于 Windows 实际可回收的内存。仅有写入层目录不会被报告为正在运行。`no socket` 表示没有可查询的套接字，`unavailable` 表示无法核实状态。此命令不会启动、停止或连接任何查看器。
 
-运行 `.\gpu.ps1 preview open` 打开「GPU · VirGL · 集成预览版」。如果已有关联的窗口，切回它即可。关闭窗口后用 `.\gpu.ps1 preview view` 重连。正常关机用 `.\gpu.ps1 preview stop`。需要继续使用关机前的文件与撤销记录时，依次运行 `.\gpu.ps1 preview resume`、`.\gpu.ps1 preview view`。关机后 `preview open` 会从当前版本创建新的写入层，旧数据仍留在之前的写入层。
+运行 `.\gpu.ps1 preview open` 打开「GPU · VirGL · 集成预览版」。如果已有关联的窗口，切回它即可。关闭窗口后用 `.\gpu.ps1 preview view` 重连。正常关机用 `.\gpu.ps1 preview stop`。需要继续使用关机前的文件与撤销记录时，依次运行 `.\gpu.ps1 preview resume`、`.\gpu.ps1 preview view`。未启用试装时，关机后 `preview open` 会从当前版本创建新的写入层，旧数据仍留在之前的写入层。
 
 - 在「文件」中手选同一目录的 1 至 32 个普通文件。按 **Ctrl+Shift+K** 输入 `把选中的文件移到文稿`。核对两个实际目录和文件列表，点击确认才会移动。
 - 按 **F6** 打开双栏。在另一栏打开已有文件夹后，回到来源一栏选中文件，输入 `把选中的文件移到另一栏`。仅允许家目录内同一文件系统上的移动，不覆盖同名文件。
@@ -24,7 +26,7 @@ sudo bash tests/lab.sh move-image "$disk" "$digest"
 
 在本目录执行 `.\gpu.ps1 rename open`，等待标题带有「GPU · VirGL · 文件助手版」的窗口出现。首次使用不需要配置索引。打开「文件」左侧的「图片」，点选一张凭证，按住 Shift 再点相邻的另一张。按 **Ctrl+Shift+K**，选「所选文件加前缀」，点「分析」。逐项核对新名称，确认后执行。需要恢复时，在同一助手内选择「撤销上次批量改名」，再次核对并确认。
 
-关闭窗口后可用 `.\gpu.ps1 rename view` 重新连接。关机用 `.\gpu.ps1 rename stop`。关机后想找回上次的文件和撤销历史，请依次运行 `.\gpu.ps1 rename resume` 和 `.\gpu.ps1 rename view`。关机后直接使用 `rename open` 会创建新写入层。
+关闭窗口后可用 `.\gpu.ps1 rename view` 重新连接。关机用 `.\gpu.ps1 rename stop`。关机后想找回上次的文件和撤销历史，请依次运行 `.\gpu.ps1 rename resume` 和 `.\gpu.ps1 rename view`。未启用试装时，关机后直接使用 `rename open` 会创建新写入层。
 
 沿用下文待办版的准备步骤及 `out` 目录，在编译和打包时分别执行 `sudo bash tests/lab-native.sh rename` 和 `sudo env TANDEM_EXTRAS="$out" TANDEM_AI_DIR="$HOME/tandem-qwen-test/debian13" bash build-inbox.sh rename`。文件助手版的构建目录、初始磁盘和会话指针均独立。成品验收使用全新写入层和系统自带的三张样图，手动窗口不参与。
 
@@ -38,15 +40,15 @@ sudo bash tests/lab.sh rename-image "$disk" "$digest"
 
 在 PowerShell 7 进入 `tandem-distro`，运行 `.\gpu.ps1 inbox open`。窗口标题含「GPU · VirGL · 待办版」。首次试用时，按 **Ctrl+Shift+J**，进入「搜索与索引」，授权图片目录 `/home/tandem/Pictures` 并启用「图片文字」。等三张样图索引完成，再按 **Ctrl+Shift+K**，点「手记和清单」和「分析」。核对检索范围、原图和识别文字后确认保存。点「打开清单」再选「本机待办」可以单独确认创建未勾选的项目。
 
-本版在下表所有命令的 `gpu.ps1` 后加 `inbox`。例如 `.\gpu.ps1 inbox check` 验证桌面，`.\gpu.ps1 inbox renderer` 检查渲染器。关闭查看器后用 `.\gpu.ps1 inbox view` 重连。用 `.\gpu.ps1 inbox stop` 正常关机后，想继续原来的工作请依次运行 `.\gpu.ps1 inbox resume`、`.\gpu.ps1 inbox view`。没有运行中的会话时，`inbox open` 创建全新写入层。
+本版在下表所有命令的 `gpu.ps1` 后加 `inbox`。例如 `.\gpu.ps1 inbox check` 验证桌面，`.\gpu.ps1 inbox renderer` 检查渲染器。关闭查看器后用 `.\gpu.ps1 inbox view` 重连。用 `.\gpu.ps1 inbox stop` 正常关机后，想继续原来的工作请依次运行 `.\gpu.ps1 inbox resume`、`.\gpu.ps1 inbox view`。未启用试装且没有运行中的会话时，`inbox open` 创建全新写入层。
 
 ## 在 Windows 中试用
 
-本机已为候选版准备了单独的 H 盘目录和 WSL2 构建环境。打开 PowerShell 7，进入 `tandem-distro` 目录执行 `.\gpu.ps1 open`。默认在没有运行中 GPU 会话时新建写入层。若上次已正常关机，希望继续使用其中的文件，请改用 `.\gpu.ps1 resume`，然后运行 `.\gpu.ps1 view`。
+本机已为候选版准备了单独的 H 盘目录和 WSL2 构建环境。打开 PowerShell 7，进入 `tandem-distro` 目录执行 `.\gpu.ps1 open`。未启用试装且没有运行中 GPU 会话时，默认新建写入层。若上次已正常关机，希望继续使用其中的文件，请改用 `.\gpu.ps1 resume`，然后运行 `.\gpu.ps1 view`。
 
 | 命令 | 用途 |
 | --- | --- |
-| `.\gpu.ps1 open` | 启动新候选会话或连接已运行的 GPU 会话，等待登录后打开 Windows 查看器 |
+| `.\gpu.ps1 open` | 连接或启动 GPU 会话，试装后恢复所选写入层，等待登录后打开 Windows 查看器 |
 | `.\gpu.ps1 view` | 仅连接已运行的 GPU 虚拟机，每次只连接一个查看器 |
 | `.\gpu.ps1 start` | 新建独立写入层并无窗口启动 |
 | `.\gpu.ps1 resume` | 使用上次 GPU 会话的写入层无窗口启动 |

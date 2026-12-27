@@ -4,10 +4,10 @@ set -euo pipefail
 cd -- "$(dirname "$0")"
 [[ $EUID == 0 ]] || { echo "Run gpu.sh as root in Ubuntu WSL." >&2; exit 2; }
 case ${1:-help} in
-    start|resume-headless|info|stop|check|capture|exec|logs|key|click|pinyin-test|task-test) ;;
+    start|open-headless|resume-headless|info|stop|check|capture|exec|logs|key|click|pinyin-test|task-test|stage-upgrade|rollback|select-upgrade|history|verify-desktop) ;;
     resume) shift; set -- resume-headless "$@" ;;
     renderer) set -- exec env QT_QPA_PLATFORM=wayland tandem-gl-probe ;;
-    *) echo 'Usage: bash gpu.sh {start|resume|info|stop|check|renderer|capture|exec|logs|key|click|pinyin-test|task-test}' >&2; exit 2 ;;
+    *) echo 'Usage: bash gpu.sh {start|resume|info|stop|check|renderer|capture|exec|logs|key|click|pinyin-test|task-test|stage-upgrade ABSOLUTE.deb SHA256|rollback [number]|select-upgrade NUMBER before|after|history|verify-desktop}' >&2; exit 2 ;;
 esac
 uid=${TANDEM_DEV_UID:-1000}
 [[ $uid =~ ^[1-9][0-9]*$ ]]
@@ -38,7 +38,10 @@ if [[ $1 == info && ! -S $TANDEM_VM_STATE_DIR/qmp.sock ]]; then
     echo "No GPU VM is running." >&2
     exit 1
 fi
-TANDEM_IMAGE=$(realpath -e "$TANDEM_BUILD_DIR/current/tandem.qcow2")
-[[ $TANDEM_IMAGE == "$TANDEM_VM_DIR"/debian13-*/tandem.qcow2 ]]
-export TANDEM_IMAGE
+if [[ $1 == start || $1 == pinyin-test || $1 == task-test ||
+      ( $1 == open-headless && ! -e $TANDEM_VM_STATE_DIR/upgrades.json ) ]]; then
+    TANDEM_IMAGE=$(realpath -e "$TANDEM_BUILD_DIR/current/tandem.qcow2")
+    [[ $TANDEM_IMAGE == "$TANDEM_VM_DIR"/debian13-*/tandem.qcow2 ]]
+    export TANDEM_IMAGE
+fi
 exec bash launch.sh "$uid" "$@"

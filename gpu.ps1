@@ -32,7 +32,7 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $pythonw)) {
 Invoke-TandemGpu info *> $null
 if ($LASTEXITCODE -ne 0) {
     if ($args[0] -eq 'view') { throw 'No GPU VM is running. Start it first.' }
-    Invoke-TandemGpu start
+    Invoke-TandemGpu open-headless
     if ($LASTEXITCODE -ne 0) { throw 'Unable to start the GPU VM.' }
 }
 Invoke-TandemGpu check

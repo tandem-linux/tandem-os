@@ -1,5 +1,7 @@
 # tandem OS · 本地 Debian 13 虚拟机
 
+[离线试装桌面包与回退](UPDATES.md) · [升级验收记录](ACCEPTANCE.md)
+
 **集成预览版**　进入本目录执行 `.\gpu.ps1 preview open`。打开「文件」中的「图片」，点选两张凭证。按 **Ctrl+Shift+K** 输入 `把选中的文件移到文稿`，分析后核对目的地再确认。使用 `撤销上次移动` 可核对反向路径。该版保留批量改名、任务中心和独立待办。可先运行 `.\gpu.ps1 sessions` 检查已有会话和内存占用。详见[集成预览版](DEVELOPMENT.md#集成预览版)。
 
 **试用文件助手**　进入本目录执行 `.\gpu.ps1 rename open`。打开「文件」里的图片目录，点选两张凭证，按 **Ctrl+Shift+K**，选择「所选文件加前缀」并点「分析」。核对两对名称并确认。可用「撤销上次批量改名」复核和恢复。这个版本保留任务中心与本机待办功能，拥有独立写入层。见[启动与冷启动复验方法](DEVELOPMENT.md#文件助手版)。
@@ -16,7 +18,7 @@
 
 | 命令 | 作用 |
 | --- | --- |
-| `.\vm.ps1 gui` | 用 WSLg 打开图形窗口，从全新的写入层启动 |
+| `.\vm.ps1 gui` | 用 WSLg 打开图形窗口。默认新建写入层，启用离线试装后恢复所选会话 |
 | `.\vm.ps1 view` | 用 Windows Python 窗口连接已运行的虚拟机，关闭窗口后虚拟机继续运行 |
 | `.\vm.ps1 stop` | 请求 Debian 正常关机，保留本次写入层 |
 | `.\vm.ps1 resume` | 重新打开上次启动的虚拟机，继续使用其中的文件 |
@@ -31,9 +33,13 @@
 | `.\vm.ps1 click 720 450` | 在默认分辨率下单击指定像素 |
 | `.\vm.ps1 smoke` | 自动启动、等待桌面、截图并正常关机 |
 | `.\vm.ps1 task-test` | 从干净写入层热键启动任务中心，保存手记、重启再撤销，记录截图与源文件校验值。要求包含任务组件和样本 |
-| `.\vm.ps1 upgrade /mnt/h/.../tandem-desktop-vm.deb` | 在运行中的本地测试虚拟机内安装可信升级包并重启桌面服务。先保存未完成的工作 |
+| `.\vm.ps1 stage-upgrade /mnt/h/.../tandem-desktop-vm.deb SHA256` | 在关机后复制会话并试装新版，通过桌面检查和冷启动后才切换 |
+| `.\vm.ps1 history` | 查看当前会话和已验收的升级记录 |
+| `.\vm.ps1 rollback` | 在关机后切换到最近一次相关升级的另一侧。两边写入相互独立 |
+| `.\vm.ps1 verify-desktop` | 核验已启动虚拟机的桌面包状态与文件，输出版本号 |
+| `.\vm.ps1 upgrade /mnt/h/.../tandem-desktop-vm.deb` | 早期测试脚本在临时虚拟机内原地安装，直接重启桌面，无法通过该命令回退 |
 
-启动器读取 WSL 默认用户，解析镜像目录后立即切到普通用户，只为这个进程添加 KVM 设备组，不修改账户或设备权限。如果 PowerShell 限制执行脚本，本机 Ubuntu 默认用户的 UID 为 1000，可在此目录直接运行 `wsl.exe -d Ubuntu -u root -- bash launch.sh 1000 gui`。用 `stop` 正常关机。请先关机再切换模式。每次使用 `start`、`gui`、`smoke` 或 `task-test` 都会创建独立写入层，并让 `resume` 指向最新会话。
+启动器读取 WSL 默认用户，解析镜像目录后立即切到普通用户，只为这个进程添加 KVM 设备组，不修改账户或设备权限。如果 PowerShell 限制执行脚本，本机 Ubuntu 默认用户的 UID 为 1000，可在此目录直接运行 `wsl.exe -d Ubuntu -u root -- bash launch.sh 1000 gui`。用 `stop` 正常关机。请先关机再切换模式。每次使用 `start`、`smoke` 或 `task-test` 都会创建独立写入层，并让 `resume` 指向最新会话。
 
 默认启用项目的 5 分钟锁屏。每份镜像的测试账户使用单独生成的密码，仅保存在构建环境 `/var/tmp/tandem-distro/<镜像目录名>.unlock`，供本机管理员需要时查看。虚拟硬盘一旦重新启动就会自动登录，适合存放演示数据。不要用它存放私人资料。
 
@@ -60,7 +66,7 @@
 - `tandem.qcow2` 是独立的 BIOS 启动盘，逻辑容量 8 GiB。相邻的 `SHA256SUMS`、`packages.tsv`、`payload.sha256` 记录镜像校验值、Debian 包版本和应用文件校验值。可在 Linux 中进入镜像目录执行 `sha256sum -c SHA256SUMS`。
 - 每个 `run-*` 目录存放写入层 `session.qcow2`、串口日志和截图。写入层依赖原始镜像的绝对路径，保留会话时请一起保留原始镜像。Windows 启动器的当前会话目录记录在 WSL 用户的 `~/.local/state/tandem-vm/path`。直接以 root 使用 Linux 脚本时，测试状态单独存放于 `/var/tmp/tandem-distro/run`。
 - 测试通道为宿主运行用户私有目录下的 QMP 与 QEMU Guest Agent Unix 套接字。客户机代理本身有管理权限。不要在日志可能记录命令的测试通道中传入密码、令牌或其他敏感信息。
-- `tandem-desktop-vm.deb` 只用于本地测试虚拟机中的应用升级。该包不会更新内核、引导器或外部模型。升级前确认 SHA256SUMS，选择已保存数据的测试会话，在 `upgrade` 后用 `check` 和 `capture` 检查桌面。镜像、运行记录与模型不写入源码目录。
+- `tandem-desktop-vm.deb` 只用于本地测试虚拟机中的应用升级。该包不会更新内核、引导器或外部模型。优先使用[独立写入层试装](UPDATES.md)，从可信构建记录取得 SHA-256。镜像、运行记录与模型不写入源码目录。
 
 ## 在 Ubuntu 或 Debian 重新构建
 
