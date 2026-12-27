@@ -1,5 +1,6 @@
 """Exercise the opt-in checklist example in a disposable, offline login guest."""
 import json
+import os
 import re
 import time
 
@@ -113,7 +114,19 @@ result={}
 if phase=="empty":
     assert not lists
 else:
-    doc,=lists
+    if phase in ("followup","archived"):
+        assert len(lists)==2
+        doc,=[entry for entry in lists if entry.get("taskInboxRequested")]
+        added,=[entry for entry in lists if entry["id"]!=doc["id"]]
+        assert added["taskId"]!=doc["taskId"] and added["title"]=="跟进 · "+doc["title"]
+        assert "taskChecklistTarget" not in added and "taskInboxRequested" not in added
+        box,=[p["component"]["CheckBox"] for p in added["components"] if "CheckBox" in p["component"]]
+        assert box["label"]["literalString"]=="补交住宿明细"
+        assert added["data"][box["value"]["path"]] is False
+        assert added["taskStatus"]==("created" if phase=="followup" else "undone")
+        result["followup"]=digest({k:v for k,v in added.items() if k not in ("modified","taskStatus")})
+    else:
+        doc,=lists
     assert doc["taskInboxRequested"] is True and doc["taskStatus"]=="created"
     assert doc["taskChecklistTarget"]==dict(id=key,name="出行备忘",binding=digest([key,"出行备忘",profile,hashes]))
     checks=[p["component"]["CheckBox"] for p in doc["components"] if "CheckBox" in p["component"]]
@@ -128,7 +141,7 @@ else:
     cmd=[sys.executable,"-IB",sdk/"reviewable_inbox.py"]
     row=json.loads(subprocess.check_output([*cmd,"list",store]))
     assert row["count"]==2 and row["title"]==doc["title"]
-    if phase=="changed":
+    if phase in ("changed","followup","archived"):
         items[0]="补交住宿明细"
         assert row["status"]=="changed" and row["version"]==2
     else:
@@ -196,6 +209,28 @@ PY
     verify_text("701,272 352x344", "补交住宿明细", "chi_sim")
     if verify("changed") != changed or changed["original"] != original:
         raise RuntimeError("Comparison modified an application")
+    if os.environ.get("TANDEM_QA_SAVE_COPY")=="1":
+        # The sole unmatched copy row is the first item in this 1440x900
+        # fixture. A match alone must not select or persist any content.
+        click(953,511)
+        capture("12-selected")
+        click(*button((795,548,1030,745)))
+        capture("13-followup-preview",2)
+        verify_text("461,281 515x225","补交住宿明细","chi_sim")
+        if verify("changed")!=changed:
+            raise RuntimeError("Preview changed an application")
+        click(*button((830,401,1005,561)))
+        capture("14-followup-receipt",2)
+        created=verify("followup")
+        if {k:created[k] for k in changed}!=changed:
+            raise RuntimeError("Original or application copy changed during save")
+        x,y=button((901,439,1050,593))
+        click(x-88,y)
+        capture("15-followup-undone",2)
+        if verify("archived")!=created:
+            raise RuntimeError("Undo changed more than the follow-up record")
+        print("PASS one selected difference, independent preview, separate receipt and isolated undo",flush=True)
+        return
     chord("esc")
     capture("12-closed", 1)
     if verify("changed") != changed:

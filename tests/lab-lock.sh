@@ -84,6 +84,10 @@ if [[ ${TANDEM_QA_REVIEW:-0} == 1 ]]; then
         { echo 'Use a standalone review run with a travel demo image.' >&2; exit 2; }
     kind=review-$kind
 fi
+if [[ ${TANDEM_QA_SAVE_COPY:-0} == 1 ]]; then
+    [[ ${TANDEM_QA_REVIEW:-0} == 1 ]] || { echo 'Saving a copy requires the review run.' >&2; exit 2; }
+    kind=save-$kind
+fi
 if [[ -n ${TANDEM_QA_DESKTOP:-} ]]; then
     [[ $TANDEM_VM_LOGIN == sddm && ${TANDEM_QA_USB:-0} == 0 && -z ${TANDEM_QA_SHARE:-} &&
        ${TANDEM_QA_REVIEW:-0} == 0 && $TANDEM_QA_DESKTOP =~ ^(notices|audio|calendar|reminder|refresh|followup|pause|files)$ &&

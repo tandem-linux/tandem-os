@@ -81,6 +81,19 @@ sudo env TANDEM_QA_REVIEW=1 bash tests/lab-lock.sh "$disk" "$digest"
 sudo env TANDEM_QA_REVIEW=1 bash tests/lab-lock.sh "$disk" "$digest" gpu
 ```
 
+### 另存跟进清单
+
+在支持跟进清单的构建中，原清单已完成而副本仍保留的条目也会显示在仅副本一侧。勾选确实需要跟进的项目，点「另存跟进清单」，核对本次读取的文字，再点「确认另存」。新回执支持打开、撤销或另设提醒。没有勾选就不会进入另存预览。若应用修改过副本，先取消勾选并点「再次核对副本」可查看最新内容。
+
+以下复验在临时客体里使用示例应用的编辑功能，把第一项改为「补交住宿明细」，只把这一行另存为新清单，再从独立回执撤销。每一步都重新核对原清单和应用副本。
+
+```bash
+disk=/mnt/h/tandem-linux/vm-login/debian13-20261228-014931-iCRXuN/tandem.qcow2
+digest=25ddc9c6c6cc194f6d269c51a6516afad6b0366e0589c9c1f51b9fe44d823a67
+sudo env TANDEM_QA_REVIEW=1 TANDEM_QA_SAVE_COPY=1 bash tests/lab-lock.sh "$disk" "$digest"
+sudo env TANDEM_QA_REVIEW=1 TANDEM_QA_SAVE_COPY=1 bash tests/lab-lock.sh "$disk" "$digest" gpu
+```
+
 ### 声音、通知与日历
 
 登录桌面后点击控制中心，在音量数值旁点右箭头。选择输出设备旁的「使用」，新音频流将使用选定设备。在设置的「设备与输出」中也可查看列表。测试镜像默认只有一个虚拟输出，实际设备名取决于启动方式。锁屏或应用结束时，旧通知的操作按钮会失效。
