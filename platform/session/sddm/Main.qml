@@ -49,7 +49,7 @@ Rectangle {
         pending=""
         focusInput()
         if(action!=="确认"+approved)return
-        if(approved==="睡眠" && sddm.canSuspend)sddm.suspend()
+        if(approved==="睡眠" && config.PowerMode!=="session-only" && sddm.canSuspend)sddm.suspend()
         else if(approved==="重新启动" && sddm.canReboot)sddm.reboot()
         else if(approved==="关机" && sddm.canPowerOff)sddm.powerOff()
     }
@@ -201,9 +201,11 @@ Rectangle {
         anchors.bottom:parent.bottom;anchors.bottomMargin:12
         spacing:6
         Repeater{
-            model:screen.pending?["取消","确认"+screen.pending]:["睡眠","重新启动","关机"]
+            model:screen.pending?["取消","确认"+screen.pending]:
+                  config.PowerMode==="session-only"?["重新启动","关机"]:["睡眠","重新启动","关机"]
             Pill{
-                text:modelData;enabled:!screen.busy&&(!!screen.pending||[sddm.canSuspend,sddm.canReboot,sddm.canPowerOff][index])
+                text:modelData;enabled:!screen.busy&&(!!screen.pending||
+                    (text==="睡眠"?sddm.canSuspend:text==="重新启动"?sddm.canReboot:sddm.canPowerOff))
                 onClicked:screen.power(text)
             }
         }

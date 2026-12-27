@@ -4,7 +4,8 @@ Item {
     property real splash:startAnimation?1:0
     readonly property bool asking:!!desk.requestedPower
     readonly property bool open:desk.inWelcome||systemServices.locked
-    readonly property string powerTitle:desk.requestedPower==="suspend"?"睡眠":desk.requestedPower==="reboot"?"重新启动":"关机"
+    readonly property string sleepTitle:systemServices.vmPause?"暂停虚拟机":"睡眠"
+    readonly property string powerTitle:desk.requestedPower==="suspend"?sleepTitle:desk.requestedPower==="reboot"?"重新启动":"关机"
     visible:splash>0||wall.opacity>0||asking
     enabled:visible
     function reveal(){
@@ -68,7 +69,7 @@ Item {
         }
         Row {x:26;y:parent.height-60;spacing:9
             TileButton{objectName:"welcome-lock";symbol:"lock";base:"#66091429";over:"#aa091429";fg:"white";text:"锁屏";enabled:systemServices.lockAvailable;onClicked:desk.lockScreen()}
-            TileButton{text:"睡眠";base:"#66091429";over:"#aa091429";fg:"white";enabled:systemServices.canSuspend;onClicked:desk.askPower("suspend")}
+            TileButton{text:welcome.sleepTitle;base:"#66091429";over:"#aa091429";fg:"white";enabled:systemServices.canSuspend;onClicked:desk.askPower("suspend")}
         }
         Row {anchors.right:parent.right;anchors.rightMargin:26;y:parent.height-60;spacing:9
             TileButton{text:"重新启动";base:"#66091429";over:"#aa091429";fg:"white";enabled:systemServices.canReboot;onClicked:desk.askPower("reboot")}
@@ -88,13 +89,19 @@ Item {
         anchors.fill:parent;visible:welcome.asking;color:"#75051324"
         MouseArea{anchors.fill:parent;acceptedButtons:Qt.AllButtons;onClicked:desk.requestedPower=""}
         Rectangle {
-            anchors.centerIn:parent;width:362;height:182;color:desk.paper;radius:22
+            anchors.centerIn:parent;width:Math.min(362,parent.width-24);height:182;color:desk.paper;radius:22
             MouseArea{anchors.fill:parent}
             Caption{x:24;y:23;strong:true;text:"确认"+welcome.powerTitle+"？";px:22}
-            Caption{x:24;y:66;px:14;color:desk.muted;text:desk.requestedPower==="suspend"?"将请求系统进入睡眠。":"将影响整台电脑。请先保存所有工作。"}
+            Caption {
+                x:24;y:66;width:parent.width-48;px:14;color:desk.muted
+                wrapMode:Text.Wrap;elide:Text.ElideNone
+                text:desk.requestedPower!=="suspend"?"将影响整台电脑。请先保存所有工作。":
+                     systemServices.vmPause?"先锁定屏幕，再暂停虚拟机。按 F2 恢复。":
+                     systemServices.lockBeforeSleep?"将先锁定屏幕，锁定成功后才会请求睡眠。":"将请求系统进入睡眠。"
+            }
             Row {anchors.right:parent.right;anchors.rightMargin:22;y:119;spacing:9
                 TileButton{width:87;height:39;text:"取消";base:desk.hover;onClicked:desk.requestedPower=""}
-                TileButton{width:112;height:39;selected:true;text:welcome.powerTitle;onClicked:{var op=desk.requestedPower;desk.requestedPower="";desk.saveSession();systemServices.power(op)}}
+                TileButton{width:112;height:39;selected:true;text:welcome.powerTitle;onClicked:{var op=desk.requestedPower;desk.requestedPower="";desk.saveSession();systemServices.power(op,desk.dark)}}
             }
         }
     }

@@ -29,7 +29,10 @@ sudo apt install ./tandem-os_4.0.0-1_amd64.deb
 - 登录管理器加载 /usr/share/wayland-sessions/tandem.desktop，运行 /opt/tandem/session/start.sh。也可在本机独立 TTY 通过 PAM 登录后以普通用户手动运行该入口。请勿在其他图形桌面内启动第二个登录会话。
 - 入口使用独立的 sway.conf，禁用 Xwayland，不启动外部应用菜单、面板或其他桌面。Sway 负责显示器、输入和合成。tandem OS 负责其自有窗口、工作空间、菜单和 Dock。
 - 桌面通过 run.sh --notifications 启动，只在通知总线名空闲时提供通知服务。会话优先沿用用户 D-Bus，没有可用的总线时使用 dbus-run-session。许愿网关不会自动启动。
-- Super + L、空闲 5 分钟和 logind 的锁定信号会请求 swaylock。睡眠前由 swayidle -w 的 before-sleep 处理器等待 swaylock 确认锁定后转入后台。桌面菜单的手动锁定设置 TANDEM_LOCKER=swaylock，通过就绪信号确认锁定。密码验证由系统 PAM 和 swaylock 负责。
+- Super + L、空闲 5 分钟和 logind 的锁定信号会请求 swaylock。外部发起的睡眠由 `swayidle -w` 的 `before-sleep` 处理器等待锁屏确认。桌面菜单的手动锁定通过就绪信号确认锁定。密码验证由系统 PAM 和 swaylock 负责。
+- 在上述 Sway 会话内从桌面菜单或欢迎页点「睡眠」并确认，桌面会先撤销当前助手审批并重新向 logind 查询权限。只在允许非交互睡眠时启动本次锁屏。收到本次 `--ready-fd` 就绪信号后，重新检查登录会话、电源状态与锁屏进程，再调用一次 `Suspend(false)`。授权需交互、锁屏失败、等待超过 8 秒、会话状态变化或提前解锁都会放弃未发出的睡眠请求。锁屏后系统拒绝睡眠，会在解锁后提示。其他桌面沿用各自的电源和锁屏策略。
+- 配套的 Debian 13 登录镜像检测到专用暂停设备时设置 `TANDEM_VM_PAUSE=1`。欢迎页（Ctrl+Alt+W）和桌面菜单会显示「暂停虚拟机」。客体收到同样的 logind 请求后，由镜像提供的 systemd 服务核实本次锁屏并请求宿主暂停虚拟 CPU。查看器按 F2 或点「恢复」后仍需解锁。暂停期间保留内存，不能关闭宿主或当作保存磁盘快照。仅设置环境变量不会安装这些服务。该镜像的 SDDM 主题配置 `PowerMode=session-only`，登录前隐藏睡眠入口。
+- 在 Debian 13 的 KVM 软件渲染和 VirGL 登录桌面上已复验取消、暂停、恢复、原生锁屏和返回同一桌面。虚拟机暂停不覆盖物理设备的睡眠与唤醒。实体机的电源与显卡恢复需单独验证。
 - 此保护依赖活动的本地 logind 会话、支持会话锁协议的合成器和正常工作的 swaylock。logind 的 InhibitDelayMaxSec 限制了睡眠前的最大等待时间。强制休眠、锁屏程序失败或缺失 logind 时无法保证睡眠前锁定。首次使用请先在目标设备上验证手动锁屏、密码解锁和睡眠恢复。离开机器前应确认锁屏实际生效。
 - 如果空闲监控进程意外退出，启动器关闭对应的桌面与 Sway 会话。会话清理只处理本次启动的进程和 IPC 套接字。桌面运行需要可用的 Wayland 图形驱动。电源、背光、网络等权限仍受系统策略限制，详见 SYSTEM.md。
 

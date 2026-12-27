@@ -2,6 +2,7 @@
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QFile>
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
@@ -78,7 +79,11 @@ public:
     // logind may have withdrawn the session while the compositor's own
     // locker has not sent ready yet. A hint can veto input but must never
     // be presented as proof that swaylock acquired the display.
-    bool blockPointerPress() const { return lockPending || verifiedLock || lockedHint; }
+    bool blockPointerPress() const { return sleepRequest || lockPending || verifiedLock || lockedHint; }
+    Q_PROPERTY(bool lockBeforeSleep READ lockBeforeSleep CONSTANT)
+    bool lockBeforeSleep() const { return useSway(); }
+    Q_PROPERTY(bool vmPause READ vmPause CONSTANT)
+    bool vmPause() const { return useSway() && qgetenv("TANDEM_VM_PAUSE")=="1"; }
     TD_BOOL(canPowerOff)
     TD_BOOL(canReboot)
     TD_BOOL(canSuspend)
@@ -228,20 +233,25 @@ public:
             mediaDelay.start();
         });
     }
-    Q_INVOKABLE void power(QString action) {
+    Q_INVOKABLE void power(QString action,bool dark=false) {
+        if (powerPending || sleepRequest) return;
         QString method;
         if (action=="suspend" && canSuspend()) method="Suspend";
         if (action=="reboot" && canReboot()) method="Reboot";
         if (action=="poweroff" && canPowerOff()) method="PowerOff";
         if (method.isEmpty()) return fail("此会话不允许该电源操作");
-        if (powerPending) return;
+        if (method=="Suspend" && useSway()) return lockForSleep(dark);
+        requestPower(method,true);
+    }
+private:
+    void requestPower(const QString &method,bool interactive) {
         const unsigned transition=method=="Suspend" ? Sleep : Shutdown;
         const auto owner=loginGeneration;
         const bool alreadyWaiting=awaitingPower & transition;
         awaitingPower|=transition;
         powerPending=true;
         invalidateSession(); // Revoke before even requesting interactive authorization.
-        call(system,login,loginPath,manager,method,{true},[this,owner,transition,alreadyWaiting](Reply r){
+        call(system,login,loginPath,manager,method,{interactive},[this,owner,transition,alreadyWaiting,interactive](Reply r){
             if (owner!=loginGeneration) return;
             powerPending=false;
             // Success may precede PrepareFor*(true). A lost reply also does
@@ -249,18 +259,24 @@ public:
             // this request without seeing its matching transition.
             if (!alreadyWaiting && refusedPower(r)) awaitingPower&=~transition;
             invalidateSession();
-            if (!ok(r)) fail("电源操作失败",r);
-        },90000,true);
+            if (!ok(r)) {
+                if (interactive) fail("电源操作失败",r);
+                else if (vmPause()) sleepNotice(refusedPower(r) ? "系统未允许暂停虚拟机。" : "未能确认虚拟机是否已暂停，请检查查看器状态。");
+                else sleepNotice(refusedPower(r) ? "系统未允许本次睡眠。" : "未能确认睡眠结果，请检查系统电源状态。");
+            }
+        },90000,interactive);
     }
+public:
     // Revalidate login1 at the moment the local user accepts a request.
     bool windowSessionActive() const {
-        return powerWatch && observedIdle && !powerPending && !awaitingPower && !preparingPower
+        return powerWatch && observedIdle && !powerPending && !sleepRequest && !awaitingPower && !preparingPower
                && observedUnlocked && activeSession && hintKnown && !lockedHint && !lockPending && !locked()
                && !locker && !saverActive && !sessionPath.isEmpty() && system.isConnected();
     }
     QString windowSessionStatus() const {
         if (preparingPower & Shutdown) return "准备关机或重启，已暂停访问";
-        if (preparingPower & Sleep) return "准备睡眠，已暂停访问";
+        if (preparingPower & Sleep) return vmPause() ? "虚拟机准备暂停，已停止访问" : "准备睡眠，已暂停访问";
+        if (sleepRequest) return vmPause() ? "正在锁定屏幕，准备暂停虚拟机" : "正在锁定屏幕，准备睡眠";
         if (powerPending || awaitingPower) return "等待系统确认电源状态";
         if (!powerWatch || !observedIdle) return "尚未确认系统电源状态";
         return "需要已解锁的本机登录会话";
@@ -282,7 +298,7 @@ public:
     }
     Q_INVOKABLE void lock() { lock(false); }
     Q_INVOKABLE void lock(bool isDark) {
-        if (lockPending || locker) return;
+        if (lockPending || locker || sleepRequest) return;
         if (locked()) { emit lockResult(true,"会话已锁定"); return; }
         lockPending=true;emit windowSessionChanged();
         if (!lockAvailable()) return finishLock(false,lockStatus());
@@ -336,13 +352,16 @@ private slots:
         invalidateSession();
     }
     void invalidateSession() {
-        emit taskSessionInvalidated();
+        const bool cancelSleep=sleepRequest!=0;
+        sleepRequest=0;
         ++sessionGeneration;
         ++reviewEpoch;
         observedIdle=false;
         hintKnown=false;
+        emit taskSessionInvalidated();
         emit windowSessionChanged();
         queue(sessionDelay);
+        if (cancelSleep) sleepNotice("登录或电源状态已变化，"+cancelledSleep());
     }
 
 private:
@@ -1227,7 +1246,8 @@ private:
 
     enum PowerTransition : unsigned { Sleep=1, Shutdown=2 };
     unsigned preparingPower=0,awaitingPower=0;
-    quint64 loginGeneration=0,reviewEpoch=0;
+    quint64 loginGeneration=0,reviewEpoch=0,sleepRequest=0;
+    QString unlockNotice;
     bool powerWatch=false,observedIdle=false,observedUnlocked=false;
     bool powerPending=false,activeSession=false,hintKnown=false,lockedHint=false;
     bool lockPending=false,verifiedLock=false,saverActive=false;
@@ -1236,6 +1256,55 @@ private:
     QPointer<QProcess> locker;
     bool useSway() const {
         return qgetenv("TANDEM_LOCKER")=="swaylock" && !qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY");
+    }
+    QString cancelledSleep() const {
+        return vmPause() ? "已取消虚拟机暂停请求。" : "已取消睡眠。";
+    }
+    void sleepNotice(const QString &message) {
+        // A toast under an authenticated lock would expire before it is seen.
+        if (locker && locked()) unlockNotice=message;
+        else fail(message);
+    }
+    void lockForSleep(bool dark) {
+        if (lockPending || locker || locked()) return;
+        if (!windowSessionActive()) return fail("无法确认当前登录会话，"+cancelledSleep());
+        if (!lockAvailable()) return fail("无法锁定屏幕，"+cancelledSleep());
+        // Revoke before the first asynchronous check. Only this request can
+        // consume a ready signal from the new locker, never an earlier lock.
+        const auto ticket=sleepRequest=++reviewEpoch;
+        emit taskSessionInvalidated();
+        emit windowSessionChanged();
+        call(system,login,loginPath,manager,"CanSuspend",{},[this,ticket,dark](Reply r){
+            if (ticket!=sleepRequest) return;
+            const auto answer=first(r).toString();
+            if (answer!="yes") {
+                sleepRequest=0;
+                invalidateSession();
+                const QString action=vmPause() ? "暂停虚拟机" : "睡眠";
+                return fail(answer=="challenge" ?
+                    action+"需要额外授权，当前桌面无法在锁屏后完成授权。" : "无法确认"+action+"权限，"+cancelledSleep());
+            }
+            lockPending=true;
+            startSway(dark);
+        });
+    }
+    void suspendIfLocked() {
+        const auto ticket=sleepRequest;
+        if (!ticket) return;
+        // Losing Wayland keyboard focus is expected. Recheck the local
+        // login and power state, and keep the locker alive throughout.
+        all(system,login,sessionPath,loginSession,[this,ticket](Reply sessionReply){
+            if (ticket!=sleepRequest) return;
+            if (!localUnlocked(map(sessionReply))) return invalidateSession();
+            all(system,login,loginPath,manager,[this,ticket](Reply powerReply){
+                if (ticket!=sleepRequest) return;
+                if (!idlePower(powerReply) || !locked() || !locker || locker->state()!=QProcess::Running ||
+                        !canSuspend() || !system.isConnected()) return invalidateSession();
+                sleepRequest=0;
+                // No polkit interaction is possible behind a session lock.
+                requestPower("Suspend",false);
+            });
+        });
     }
     void transitionPower(unsigned flag,bool active) {
         // Keep independent latches. A periodic idle snapshot cannot undo a
@@ -1306,6 +1375,7 @@ private:
         all(system,login,loginPath,manager,[this,gen](Reply r){
             if (gen!=sessionGeneration) return;
             const bool idle=idlePower(r);
+            if (sleepRequest && !idle) return invalidateSession();
             if (!idle && observedIdle) {
                 observedIdle=false;
                 ++reviewEpoch;
@@ -1325,6 +1395,7 @@ private:
         });
     }
     void sessionState(QString path,QVariantMap m,bool idle=false) {
+        if (sleepRequest && (sessionPath!=path || !idle || !localUnlocked(m))) return invalidateSession();
         if (sessionPath!=path) { ++reviewEpoch;observedUnlocked=false;emit windowSessionChanged(); }
         sessionPath=path;
         observedIdle=idle;
@@ -1369,6 +1440,11 @@ private:
     }
     void finishLock(bool success,QString message) {
         lockPending=false;
+        if (!success && sleepRequest) {
+            sleepRequest=0;
+            invalidateSession();
+            message+="，"+cancelledSleep();
+        }
         refreshLockStatus();
         emit lockResult(success,message);
     }
@@ -1389,10 +1465,21 @@ private:
         locker=p;
         p->setReadChannel(QProcess::StandardOutput);
         p->setStandardErrorFile(QProcess::nullDevice());
-        connect(p,&QProcess::readyReadStandardOutput,this,[this,p]{
-            if (locker!=p || !p->canReadLine() || p->readLine()!="\n") return;
+#ifdef TANDEM_SYSTEM_TEST
+        constexpr int readyTimeout=600;
+#else
+        constexpr int readyTimeout=8000;
+#endif
+        QElapsedTimer started;
+        started.start();
+        connect(p,&QProcess::readyReadStandardOutput,this,[this,p,started]{
+            if (locker!=p || locked() || !p->canReadLine() || p->readLine()!="\n") return;
+            if (lockPending && started.elapsed()>=readyTimeout)
+                finishLock(false,"未收到 swaylock 锁定确认");
             verify(true);
+            if (!lockPending) return refreshLockStatus(); // Late lock, no late suspend.
             finishLock(true,"会话已锁定");
+            suspendIfLocked();
         });
         connect(p,&QProcess::errorOccurred,this,[this,p](QProcess::ProcessError e){
             if (e!=QProcess::FailedToStart) return;
@@ -1408,11 +1495,17 @@ private:
             locker=nullptr;
             verify(false);
             if (lockPending) finishLock(false,"swaylock 未能锁定此会话");
+            else if (sleepRequest) invalidateSession();
             else if (!wasReady || code || status!=QProcess::NormalExit)
                 fail("swaylock 异常退出，请检查会话状态");
             refreshLockStatus();
+            if (!unlockNotice.isEmpty()) {
+                const auto text=unlockNotice;
+                unlockNotice.clear();
+                fail(text);
+            }
         });
-        QTimer::singleShot(8000,p,[this,guard=QPointer<SystemServices>(this),p]{
+        QTimer::singleShot(readyTimeout,p,[this,guard=QPointer<SystemServices>(this),p]{
             if (guard && locker==p && lockPending) finishLock(false,"未收到 swaylock 锁定确认");
         });
         QString file=QCoreApplication::applicationDirPath()+"/assets/wallpaper-"+(dark?"dark":"light")+".jpg";

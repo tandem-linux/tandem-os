@@ -21,6 +21,8 @@ struct Fixture : QDBusVirtualObject {
     bool wired=false;
     int ethernetState=100;
     int next=0,saver=0,power=0;
+    QString canSuspend="yes";
+    const SystemServices *expectLocked=nullptr;
     int sessionReads=0;
     int timeReads=0;
     QVariantMap timeProperties;
@@ -184,10 +186,14 @@ struct Fixture : QDBusVirtualObject {
         if (method=="Lock" && m.interface()=="org.freedesktop.ScreenSaver") {
             ++saver;locked=true;return done();
         }
-        if (method=="CanPowerOff" || method=="CanSuspend") return send("yes");
+        if (method=="CanPowerOff") return send("yes");
+        if (method=="CanSuspend") return send(canSuspend);
         if (method=="CanReboot") return send("no");
         if (method=="Suspend" || method=="PowerOff") {
             VERIFY(m.path()=="/org/freedesktop/login1" && m.interface()=="org.freedesktop.login1.Manager");
+            VERIFY(m.signature()=="b" && m.arguments()[0].toBool()==!expectLocked);
+            VERIFY(m.isInteractiveAuthorizationAllowed()==!expectLocked);
+            if (expectLocked) VERIFY(method=="Suspend" && expectLocked->locked());
             ++power;
             if (powerReply!=QDBusError::NoError) return bus.send(m.createErrorReply(powerReply,"fixture"));
             return done();
@@ -272,16 +278,19 @@ static void verifyTime(SystemServices &api,Fixture &fake,QDBusConnection &bus) {
     qInfo()<<"timedated: read-only activation, missing service, mixed NTP states, invalid properties, service loss: OK";
 }
 
-static void verifyPower(SystemServices &api,Fixture &fake,const QDBusConnection &bus,int &failed) {
-    const QString login="org.freedesktop.login1";
+static void verifyPrivatePowerBus(const QDBusConnection &bus) {
     // Even inside the throwaway bus, issue calls only while our own fake
     // owns login1 as seen by the very connection used by SystemServices.
+    auto who=QDBusMessage::createMethodCall("org.freedesktop.DBus","/org/freedesktop/DBus",
+                                            "org.freedesktop.DBus","GetNameOwner");
+    who<<QStringLiteral("org.freedesktop.login1");
+    const auto owner=QDBusConnection::systemBus().call(who,QDBus::Block,1000);
+    VERIFY(owner.type()==QDBusMessage::ReplyMessage && owner.arguments().value(0).toString()==bus.baseService());
+}
+
+static void verifyPower(SystemServices &api,Fixture &fake,const QDBusConnection &bus,int &failed) {
     auto request=[&](const QString &action){
-        auto who=QDBusMessage::createMethodCall("org.freedesktop.DBus","/org/freedesktop/DBus",
-                                                "org.freedesktop.DBus","GetNameOwner");
-        who<<login;
-        const auto owner=QDBusConnection::systemBus().call(who,QDBus::Block,1000);
-        VERIFY(owner.type()==QDBusMessage::ReplyMessage && owner.arguments().value(0).toString()==bus.baseService());
+        verifyPrivatePowerBus(bus);
         VERIFY(api.windowSessionActive());
         api.power(action);
         VERIFY(!api.windowSessionActive()); // Before processing the method reply.
@@ -384,6 +393,128 @@ static void verifyPower(SystemServices &api,Fixture &fake,const QDBusConnection 
     qInfo()<<"PASS late pre-sleep approval rejected after wake, silent and malformed Manager state denied";
 }
 
+static void verifySwaySleep(SystemServices &api,Fixture &fake,const QDBusConnection &bus) {
+    const int before=fake.power;
+    VERIFY(api.lockBeforeSleep() && !api.vmPause());
+    fake.expectLocked=&api;
+    fake.powerReply=QDBusError::NoError;
+    qunsetenv("TANDEM_TEST_LOCK_FAIL");
+    QStringList notices,errors;
+    int revoked=0,locks=0;
+    QObject scope;
+    QObject::connect(&api,&SystemServices::taskSessionInvalidated,&scope,[&]{++revoked;});
+    QObject::connect(&api,&SystemServices::lockResult,&scope,[&](bool ok,QString text){
+        if (ok) ++locks;
+        else errors.append(text);
+    });
+    QObject::connect(&api,&SystemServices::feedback,&scope,[&](QString text){notices.append(text);});
+    auto request=[&](bool dark=false) {
+        verifyPrivatePowerBus(bus);
+        WAIT(api.windowSessionActive());
+        notices.clear();
+        errors.clear();
+        qputenv("TANDEM_TEST_LOCK_COLOR",dark?"141b28":"e5edf6");
+        const int epoch=revoked;
+        api.power("suspend",dark);
+        VERIFY(!api.windowSessionActive() && api.blockPointerPress() && revoked>epoch);
+        api.power("suspend",!dark); // Ignore a second click during the permission check.
+    };
+    auto transition=[&] {
+        for (bool active:{true,false}) {
+            auto edge=QDBusMessage::createSignal("/org/freedesktop/login1",
+                "org.freedesktop.login1.Manager","PrepareForSleep");
+            edge<<active;
+            VERIFY(bus.send(edge));
+        }
+    };
+    fake.canSuspend="challenge";
+    request();
+    WAIT(api.windowSessionActive());
+    VERIFY(notices.contains("睡眠需要额外授权，当前桌面无法在锁屏后完成授权。"));
+    VERIFY(!locks && errors.isEmpty() && fake.power==before);
+    fake.canSuspend="yes";
+    qputenv("TANDEM_TEST_LOCK_FAIL","1");
+    request();
+    WAIT(api.windowSessionActive());
+    VERIFY(errors.size()==1 && errors[0].contains("取消睡眠") && !locks && fake.power==before);
+    qunsetenv("TANDEM_TEST_LOCK_FAIL");
+
+    // The locker may become ready even after a timeout. Keep the lock but
+    // never let that late byte or a click behind the lock send Suspend.
+    qputenv("TANDEM_TEST_LOCK_DELAY","950");
+    request();
+    WAIT(!errors.isEmpty());
+    VERIFY(errors.first().contains("取消睡眠") && !api.locked());
+    WAIT(api.locked());
+    api.power("suspend");
+    WAIT(api.windowSessionActive());
+    VERIFY(!locks && fake.power==before);
+    qInfo()<<"PASS Sway challenge without hidden prompt, failed lock and late ready without suspend";
+
+    qputenv("TANDEM_TEST_LOCK_DELAY","150");
+    request();
+    WAIT(api.lockStatus().contains("正在等待系统锁定"));
+    transition();
+    WAIT(api.locked());
+    WAIT(api.windowSessionActive());
+    VERIFY(fake.power==before && !notices.isEmpty());
+
+    // login1 can already have changed while its signal is still queued.
+    // The authoritative snapshot just after ready must catch that too.
+    request();
+    WAIT(api.lockStatus().contains("正在等待系统锁定"));
+    fake.locked=true;
+    WAIT(api.locked());
+    WAIT(!api.locked());
+    VERIFY(fake.power==before && !notices.isEmpty());
+    fake.locked=false;
+    api.refresh();
+    WAIT(api.windowSessionActive());
+    qunsetenv("TANDEM_TEST_LOCK_DELAY");
+
+    fake.holdManager=true;
+    request();
+    WAIT(api.locked() && !fake.held.isEmpty());
+    WAIT(!api.locked());  // Authentication completed before the final GetAll.
+    fake.holdManager=false;
+    for (const auto &reply:fake.held) VERIFY(bus.send(reply));
+    fake.held.clear();
+    WAIT(api.windowSessionActive());
+    VERIFY(fake.power==before && !notices.isEmpty());
+    qInfo()<<"PASS Sway power transition, changed session and unlock retire the pending sleep request";
+
+    request(true);
+    WAIT(fake.power==before+1);
+    VERIFY(api.locked() && errors.isEmpty());
+    api.power("suspend");
+    transition();
+    WAIT(api.windowSessionActive());
+    VERIFY(fake.power==before+1 && notices.isEmpty());
+    fake.powerReply=QDBusError::AccessDenied;
+    request();
+    WAIT(fake.power==before+2);
+    VERIFY(api.locked() && notices.isEmpty());
+    WAIT(api.windowSessionActive());
+    VERIFY(notices.size()==1 && notices.first()=="系统未允许本次睡眠。");
+    qputenv("TANDEM_VM_PAUSE","true");
+    VERIFY(!api.vmPause());
+    qputenv("TANDEM_VM_PAUSE","1");
+    VERIFY(api.property("vmPause").toBool());
+    fake.powerReply=QDBusError::Failed;
+    request();
+    VERIFY(api.windowSessionStatus().contains("暂停虚拟机"));
+    WAIT(fake.power==before+3);
+    VERIFY(api.locked() && notices.isEmpty());
+    transition();
+    WAIT(api.windowSessionActive());
+    VERIFY(notices.size()==1 && notices.first().startsWith("未能确认虚拟机是否已暂停"));
+    qunsetenv("TANDEM_VM_PAUSE");
+    qInfo()<<"PASS VM pause requires Sway and opt-in, no false success on failure";
+    fake.expectLocked=nullptr;
+    qunsetenv("TANDEM_TEST_LOCK_COLOR");
+    qInfo()<<"PASS Sway light/dark lock first, exactly one non-interactive Suspend, deferred denial";
+}
+
 int main(int argc,char **argv) {
     QCoreApplication app(argc,argv);
     if (argc>1) {
@@ -391,6 +522,10 @@ int main(int argc,char **argv) {
         if (args.size()==2 && args[1]=="--devices") return serveDevices(app);
         if (args[1]=="--ready-fd") {
             if (args.value(2)!="1" || qEnvironmentVariableIsSet("TANDEM_TEST_LOCK_FAIL")) return 1;
+            const auto color=qEnvironmentVariable("TANDEM_TEST_LOCK_COLOR");
+            if (!color.isEmpty() && args.value(args.indexOf("--color")+1)!=color) return 1;
+            if (const auto delay=qEnvironmentVariableIntValue("TANDEM_TEST_LOCK_DELAY"); delay>0)
+                QThread::msleep(delay);
             puts(""); fflush(stdout); QThread::msleep(200); return 0;
         }
         QDir root(qEnvironmentVariable("TANDEM_TEST_ROOT"));
@@ -467,6 +602,9 @@ int main(int argc,char **argv) {
     qunsetenv("TANDEM_TEST_TOOLS");
     qunsetenv("TANDEM_TEST_AUDIO");
     qunsetenv("TANDEM_TEST_LOCK_FAIL");
+    qunsetenv("TANDEM_TEST_LOCK_COLOR");
+    qunsetenv("TANDEM_TEST_LOCK_DELAY");
+    qunsetenv("TANDEM_VM_PAUSE");
     auto address=qgetenv("DBUS_SESSION_BUS_ADDRESS");
     VERIFY(!address.isEmpty() && address==qgetenv("DBUS_SYSTEM_BUS_ADDRESS"));
     VERIFY(address.contains("/tmp/") || address.contains("abstract="));
@@ -667,12 +805,16 @@ int main(int argc,char **argv) {
     api.lock(); WAIT(api.locked() && success==1 && backend.saver==1);
     backend.locked=false;api.refresh();WAIT(!api.locked());
     qInfo()<<"Private login1 and ScreenSaver: OK";
+    qputenv("TANDEM_VM_PAUSE","1");
+    VERIFY(!api.vmPause());
+    qunsetenv("TANDEM_VM_PAUSE");
     qputenv("TANDEM_LOCKER","swaylock");qputenv("WAYLAND_DISPLAY","wayland-test");
     qputenv("TANDEM_TEST_TOOLS","swaylock");
     api.refresh();api.lock(true);WAIT(success==2 && api.locked());WAIT(!api.locked());
     qputenv("TANDEM_TEST_LOCK_FAIL","1");
     api.lock();WAIT(rejected==2 && !api.locked());
     qInfo()<<"swaylock readiness, exit and failure: OK";
+    verifySwaySleep(api,backend,bus);
     qputenv("TANDEM_TEST_TOOLS","wpctl");
     api.refreshAudio();WAIT(api.outputName()=="Test speakers");
     const int before=failed;
