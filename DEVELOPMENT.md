@@ -28,20 +28,30 @@ sudo bash tests/lab.sh move-image "$disk" "$digest"
 
 ### 后台索引与中文语义检索
 
-版本 `4.1.0~preview21+vm20261227135730` 的预览镜像通过 systemd 用户服务运行 `tandem-indexd`，并配有 BGE-small-zh-v1.5 量化文本模型。已经打开的会话保持原样。要在空闲的「新版体验」会话试用，先确认旧会话已经保存文件并正常关机，再执行 `.\gpu.ps1 demo start` 和 `.\gpu.ps1 demo view`。新写入层不带入原会话的数据。用 `.\gpu.ps1 demo verify-desktop` 核对版本。只升级桌面包不会给旧系统安装这些用户单元或模型。
+版本 `4.1.0~preview21+vm20261227142657` 的预览镜像通过 systemd 用户服务运行 `tandem-indexd`，配有 BGE-small-zh-v1.5 文本模型和 Chinese-CLIP ViT-B/16 图文模型，均在本机 CPU 上运行。已经打开的会话保持原样。要在空闲的「新版体验」会话试用，先确认旧会话已经保存文件并正常关机，再执行 `.\gpu.ps1 demo start` 和 `.\gpu.ps1 demo view`。新写入层不带入原会话的数据。用 `.\gpu.ps1 demo verify-desktop` 核对版本。只升级桌面包不会给旧系统安装这些用户单元或模型。
 
 1. 打开「文件 → 图片」，从侧栏底部进入「搜索与索引」。确认状态显示「本机后台服务」，选择当前目录，开启「图片文字」，点击「建立索引」。在确认前不会建立目录索引。
-2. 等三张样图处理完毕。按 **Ctrl+K** 输入「几时开会商量技术开发安排」。首项应为 `会议通知.png`，原因是「图片文字语义」。也可以输入「酒店报帐需要哪些票据」。图片检索依据识别出的文字。这个模型不分析无文字照片的场景。
-3. 后台暂时离线时可以继续浏览文件。重连会加载已保存的目录，未确认的清除操作失效。若要停止监听并移除缓存，在索引设置选择「清除索引」并再次确认。已创建的手记、清单和原图均保留。
+2. 等三张样图处理完毕。按 **Ctrl+K** 输入「几时开会商量技术开发安排」。首项应为 `会议通知.png`，原因是「图片文字语义」。也可以输入「酒店报帐需要哪些票据」。
+3. 对已授权的实拍照片，关闭「图片文字」也能搜「一只猫的脸部特写」。按 **Ctrl+K** 查看缩略图及「图文语义」标记。按 **Ctrl+Shift+J** 输入「找出猫的照片，整理成手记」，核对授权范围和原图。画面、文字含义或近似文件名推断的候选需要手动勾选。按空格切换选中，点击缩略图放大核对。测试用实拍照片未装入镜像。
+4. 后台暂时离线时可以继续浏览文件。全局搜索、照片和最近文件小组件会隐藏索引结果，重连后核对原授权并重新查询。直接选取的本地相册不依赖索引。未确认的清除操作失效。若要停止监听并移除缓存，在索引设置选择「清除索引」并再次确认。已创建的手记、清单和原图均保留。
 
 预览版构建默认启用 `TANDEM_VM_INDEX_MODE=service`，仅为客体账户 `tandem` 启用 `tandem-indexd.socket`。套接字权限为 `0600`。同一账户的程序处在同一信任范围内，第三方应用仍须通过桌面的任务授权接入。构建时不传 `TANDEM_BGE_ARCHIVE` 则不带文本模型。需要内置索引时可另设 `TANDEM_VM_INDEX_MODE=embedded` 并省略模型。
 
 在 Ubuntu WSL 中按[构建指引](BUILD-AGENT.md)准备附加程序、模型目录和[锁屏](#锁屏与系统时间)。以下命令使用本机已缓存的模型归档，SHA-256 为 `a77016eba6803dfb64fbfbc8b7da5ef3156638a8464d4729e3d9156afde290c4`。模型归档来源见同级仓库 `tandem-os/workers/semantic/bge_zh.py` 的 `URL`。准备新缓存时只需下载该版本的 tgz 文件，无需执行 npm 安装。脚本核验归档、模型、分词器和词表后，将模型与许可文件装入 `/opt/tandem-ai/semantic/text`。
 
+图文模型另需 [Xenova 的固定 ONNX 版本](https://huggingface.co/Xenova/chinese-clip-vit-base-patch16/blob/f26904860903e70e050b8f48255e5f48401816e9/onnx/model_quantized.onnx) 和相同版本的中文 WordPiece 词表。词表与此处 BGE 的 `vocab.txt` 逐字节一致。请先核对权重的来源和许可。准备工具离线校验文件并提取联合图中的两个投影，不运行模型仓库代码。测试用 Python 环境需要 onnx、numpy 和 onnxruntime，客体只需要编译后的工具及运行库。省略 `TANDEM_CLIP_DIR` 可以构建无图文模型的版本。
+
 ```bash
+cache=/mnt/h/tandem-linux/models
+clip="$cache/chinese-clip-f2690486-int8"
+# 首次准备时指定尚不存在的输出目录
+python3 -IB model/prepare-clip.py "$cache/chinese-clip-vit-base-patch16-int8.onnx" \
+  --vocab "$cache/chinese-clip-vocab.txt" "$clip"
+python3 -IB tests/test-clip.py "$cache/chinese-clip-vit-base-patch16-int8.onnx" "$clip"
 sudo bash tests/lab-native.sh preview
 sudo env TANDEM_VM_TIMEZONE=Asia/Shanghai TANDEM_EXTRAS="$out" \
   TANDEM_AI_DIR="$HOME/tandem-qwen-test/debian13" \
+  TANDEM_CLIP_DIR="$clip" \
   TANDEM_BGE_ARCHIVE=/mnt/h/tandem-linux/models/bge-small-zh-v1.5-int8-1.0.0.tgz \
   bash build-inbox.sh preview
 ```
@@ -49,9 +59,18 @@ sudo env TANDEM_VM_TIMEZONE=Asia/Shanghai TANDEM_EXTRAS="$out" \
 以下命令复验本次成品。自行构建后请换成自己的镜像和独立核对过的摘要。省略 `semantic` 仅测试用户服务、界面授权、断线、重连和清除。完整测试会在临时虚拟机的已授权目录中写入并移除六份测试文稿，断网验证文稿与截图的检索及撤销。
 
 ```bash
-disk=/mnt/h/tandem-linux/vm-preview/debian13-20261227-215722-fGNhnz/tandem.qcow2
-digest=5485a13753c23f1445f216e9abbcfc896a9751178c38ef27b1455f9e5cc6067a
+disk=/mnt/h/tandem-linux/vm-preview/debian13-20261227-222559-dqhDA2/tandem.qcow2
+digest=6280249be749178a0c9b9a918fec9c02b3beafe468ad33f3f068358e42d98129
 sudo bash tests/lab-index.sh "$disk" "$digest" semantic
+```
+
+照片验收从 [scikit-image 0.25.2](https://pypi.org/project/scikit-image/0.25.2/#files) 的指定 wheel 中离线读取七张公开样图。脚本只解包、校验并记录来源，不安装或导入该 wheel。宿主保留清单和来源说明，临时客体只收编号图片。授权「图片」目录时关闭「图片文字」，重启服务，检查十张图的向量和空白 OCR 缓存，分别验证完整描述、短词和无关查询。最后从桌面搜索、手动勾选一张图片并撤销索引授权。
+
+```bash
+photos=/mnt/h/tandem-linux/vm-tests/photo-fixtures-skimage-0252
+# 首次准备时指定新的输出目录
+python3 -IB tests/photo-fixtures.py /path/to/scikit_image-0.25.2-cp313-cp313-win_amd64.whl "$photos"
+sudo env TANDEM_TEST_PHOTOS="$photos" bash tests/lab-index.sh "$disk" "$digest" photos
 ```
 
 ### 系统服务
@@ -65,8 +84,8 @@ sudo bash tests/lab-index.sh "$disk" "$digest" semantic
 在 Ubuntu WSL 中使用独立基盘及对应摘要复验。前两项测试把测试音写入临时 WAV，退出时清理。第三项要求 GPU、WSLg 和宿主支持 JSON 的 `pactl`，可用 `TANDEM_TEST_PACTL` 指定其绝对路径。该项只发送静音数据，在宿主上按测试虚拟机进程号核对播放流和录音流，保留系统原有音量。三项测试均使用独立写入层，记录保存在 `H:\tandem-linux\vm-tests`。
 
 ```bash
-disk=/mnt/h/tandem-linux/vm-preview/debian13-20261227-215722-fGNhnz/tandem.qcow2
-digest=5485a13753c23f1445f216e9abbcfc896a9751178c38ef27b1455f9e5cc6067a
+disk=/mnt/h/tandem-linux/vm-preview/debian13-20261227-222559-dqhDA2/tandem.qcow2
+digest=6280249be749178a0c9b9a918fec9c02b3beafe468ad33f3f068358e42d98129
 sudo bash tests/lab-services.sh "$disk" "$digest" none
 sudo bash tests/lab-services.sh "$disk" "$digest" isolated
 sudo bash tests/lab-services.sh "$disk" "$digest" wslg
@@ -91,8 +110,8 @@ sudo bash tests/lab-services.sh "$disk" "$digest" wslg
 ```bash
 sudo env TANDEM_LOCK_DIR="$TANDEM_LOCK_DIR" TANDEM_VM_TIMEZONE=Asia/Shanghai \
   TANDEM_EXTRAS="$out" TANDEM_AI_DIR="$HOME/tandem-qwen-test/debian13" bash build-inbox.sh preview
-disk=/mnt/h/tandem-linux/vm-preview/debian13-20261227-215722-fGNhnz/tandem.qcow2
-digest=5485a13753c23f1445f216e9abbcfc896a9751178c38ef27b1455f9e5cc6067a
+disk=/mnt/h/tandem-linux/vm-preview/debian13-20261227-222559-dqhDA2/tandem.qcow2
+digest=6280249be749178a0c9b9a918fec9c02b3beafe468ad33f3f068358e42d98129
 sudo bash tests/lab-lock.sh "$disk" "$digest"
 ```
 
@@ -100,7 +119,7 @@ sudo bash tests/lab-lock.sh "$disk" "$digest"
 
 ### 先看方案
 
-集成预览版 `4.1.0~preview21+vm20261227135730` 可以在助手里指定清单应用，也可根据当前选区或任务清单列出方案。先执行 `.\gpu.ps1 preview verify-desktop` 核对已运行会话的版本。较旧的窗口不会自动替换。需要保留已有文件时，可以用下文的[桌面包试装步骤](#从报销图片到本机待办)。要使用新版基盘，请按[新会话启动步骤](#试用局部刷新)操作。
+集成预览版 `4.1.0~preview21+vm20261227142657` 可以在助手里指定清单应用，也可根据当前选区或任务清单列出方案。先执行 `.\gpu.ps1 preview verify-desktop` 核对已运行会话的版本。较旧的窗口不会自动替换。需要保留已有文件时，可以用下文的[桌面包试装步骤](#从报销图片到本机待办)。要使用新版基盘，请按[新会话启动步骤](#试用局部刷新)操作。
 
 1. 在任务中心的「搜索与索引」里选择 `/home/tandem/Pictures`，打开图片文字识别，等三张样图完成索引。
 2. 在「文件」中手动选一张凭证，按 **Ctrl+Shift+K**，点「先看方案」再点「分析」。核对选图数量和可用选项。点「返回」会保留输入，编辑原句会取消已显示的方案。
@@ -116,8 +135,8 @@ sudo bash tests/lab-lock.sh "$disk" "$digest"
 在 Ubuntu WSL 的 `tandem-distro` 目录执行以下命令，两个测试分别新建独立写入层。`goal-image` 检查直接指定 Markdown 的短句、各审批页上的应用、回执和文件内容，`handoff-image` 检查显式要求手记和清单的原指令以及冷启动恢复。
 
 ```bash
-disk=/mnt/h/tandem-linux/vm-preview/debian13-20261227-215722-fGNhnz/tandem.qcow2
-digest=5485a13753c23f1445f216e9abbcfc896a9751178c38ef27b1455f9e5cc6067a
+disk=/mnt/h/tandem-linux/vm-preview/debian13-20261227-222559-dqhDA2/tandem.qcow2
+digest=6280249be749178a0c9b9a918fec9c02b3beafe468ad33f3f068358e42d98129
 sudo bash tests/lab.sh goal-image "$disk" "$digest"
 sudo bash tests/lab.sh handoff-image "$disk" "$digest"
 ```
@@ -142,8 +161,8 @@ if ($LASTEXITCODE -ne 0) { throw '请检查 preview info，不要重复启动' }
 这条流程需要 `4.1.0~preview21+vm20261227113728` 或包含相应功能的新版桌面包。启动后运行 `.\gpu.ps1 preview verify-desktop` 核对版本。若已打开的是上一版虚拟机，`preview open` 只连接已有会话。请先保存工作、关闭查看器并正常关机。要保留已有文件，按照[试装步骤](UPDATES.md)使用 `preview` 会话和以下新包。也可在关机后用 `.\gpu.ps1 preview start`、`.\gpu.ps1 preview view` 从新基盘进入全新的体验会话。
 
 ```powershell
-$package = '/mnt/h/tandem-linux/vm-preview/debian13-20261227-215722-fGNhnz/tandem-desktop-vm.deb'
-$digest = 'c28149a22072054d317c82d60c29d9a7b431da3a2866d1761fd2552b39a59176'
+$package = '/mnt/h/tandem-linux/vm-preview/debian13-20261227-222559-dqhDA2/tandem-desktop-vm.deb'
+$digest = 'f004c458c92c169afd39d94bd1973a66a46657b2bc950792ef70914c4e9aaec7'
 .\gpu.ps1 preview stage-upgrade $package $digest
 if ($LASTEXITCODE -ne 0) { throw '请先检查 preview history' }
 .\gpu.ps1 preview open

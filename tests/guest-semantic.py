@@ -37,16 +37,16 @@ assert prior["stage"] == "restored" and prior["ocr_vectors"] == len(SCREENS)
 report = {"screens": [], "documents": []}
 
 
-def read_vectors(column):
+def read_vectors(column, kind):
     with closing(sqlite3.connect(db, uri=True)) as con:
-        rows = con.execute(f"select path,{column} from files where length({column})>0")
+        rows = con.execute(f"select path,{column} from files where kind=? and length({column})>0", (kind,))
         return {Path(path): vector for path, vector in rows}
 
 
 def wait_vectors(paths):
     deadline = time.monotonic() + 35
     while time.monotonic() < deadline:
-        found = read_vectors("vec")
+        found = read_vectors("vec", "doc")
         if found.keys() == set(paths):
             assert all(len(v) == 528 and v[:4] == b"TTX2" for v in found.values())
             return
@@ -78,7 +78,7 @@ def run(client, stream):
             return dict(query=text, expected=expected, first=hits[0]["name"] if hits else None,
                         reason=hits[0]["reason"] if hits else None, top1=match)
 
-    vectors = read_vectors("ocr_vec")
+    vectors = read_vectors("ocr_vec", "photo")
     assert set(vectors) == {pictures / name for name, _ in SCREENS}
     assert all(len(v) == 528 and v[:4] == b"TTX2" for v in vectors.values())
     for i, (name, text) in enumerate(SCREENS):

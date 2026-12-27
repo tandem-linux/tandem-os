@@ -44,7 +44,7 @@ done
 if [[ ${1:-inbox} == preview ]]; then
     export TANDEM_VM_INDEX_MODE=${TANDEM_VM_INDEX_MODE:-service}
     export TANDEM_DESKTOP_SERVICES=${TANDEM_DESKTOP_SERVICES:-1}
-    if [[ $TANDEM_DESKTOP_SERVICES == 1 || -n ${TANDEM_BGE_ARCHIVE:-} ]]; then bash build.sh extras; fi
+    if [[ $TANDEM_DESKTOP_SERVICES == 1 || -n ${TANDEM_BGE_ARCHIVE:-}${TANDEM_CLIP_DIR:-} ]]; then bash build.sh extras; fi
     if [[ -z ${TANDEM_LOCK_DIR:-} && -d $TANDEM_BUILD_DIR/locker ]]; then
         export TANDEM_LOCK_DIR="$TANDEM_BUILD_DIR/locker"
     fi

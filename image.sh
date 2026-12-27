@@ -11,6 +11,10 @@ if [[ -n ${TANDEM_BGE_ARCHIVE:-} ]]; then
     [[ ${TANDEM_VM_INDEX_MODE:-} == service && -f $TANDEM_BGE_ARCHIVE ]] ||
         { echo 'Supply a local pinned BGE archive and enable the index service' >&2; exit 2; }
 fi
+if [[ -n ${TANDEM_CLIP_DIR:-} ]]; then
+    [[ ${TANDEM_VM_INDEX_MODE:-} == service && -d $TANDEM_CLIP_DIR ]] ||
+        { echo 'Supply a Chinese-CLIP encoder directory and enable the index service' >&2; exit 2; }
+fi
 umask 022
 dest=${TANDEM_VM_DIR:-$work/images}
 if [[ -z ${TANDEM_VM_DIR:-} ]] && mountpoint -q /mnt/h; then dest=/mnt/h/tandem-linux/vm; fi
@@ -181,30 +185,39 @@ if [[ -n ${TANDEM_AI_DIR:-} ]]; then
     bash "$here/model/install.sh" "$TANDEM_AI_DIR" "$mnt"
     install -m644 "$here/guest/tandem-ai.env" "$mnt/etc/tandem-ai.env"
 fi
-if [[ -n ${TANDEM_BGE_ARCHIVE:-} ]]; then
+if [[ -n ${TANDEM_BGE_ARCHIVE:-}${TANDEM_CLIP_DIR:-} ]]; then
     # Keep the optional encoder, model and service settings in the base image.
     # The desktop package also upgrades older guests without ONNX Runtime.
     semantic=/opt/tandem-ai/semantic
     install -d -m755 "$mnt$semantic"
-    python3 -IB "$root/build/semantic/bge_zh.py" --archive "$TANDEM_BGE_ARCHIVE" "$mnt$semantic"
-    chmod 755 "$mnt$semantic/text"
-    chmod 644 "$mnt$semantic/text/"*
+    if [[ -n ${TANDEM_BGE_ARCHIVE:-} ]]; then
+        python3 -IB "$root/build/semantic/bge_zh.py" --archive "$TANDEM_BGE_ARCHIVE" "$mnt$semantic"
+        chmod 755 "$mnt$semantic/text"
+        chmod 644 "$mnt$semantic/text/"*
+    fi
+    if [[ -n ${TANDEM_CLIP_DIR:-} ]]; then
+        install -d -m755 "$mnt$semantic/image"
+        install -m644 "$TANDEM_CLIP_DIR"/{text.onnx,vision.onnx,vocab.txt,SOURCE.txt} "$mnt$semantic/image/"
+        (cd "$mnt$semantic/image"; sha256sum --strict -c -) <<'DIGESTS'
+f8d1a136215f8d36c38d944f48f4f7a7a195e9e9a00609c5b64ffe9d90cab072  text.onnx
+d8d6eb8144cc51ea5c0189c1077e33e86e0447c5d27e019ff3b5bf9fae3851ad  vision.onnx
+45bbac6b341c319adc98a532532882e91a9cefc0329aa57bac9ae761c27b291c  vocab.txt
+21c2b05911a4c39bb83aceed92b4305e4dd4ee068d0bbf38b935063e263c4087  SOURCE.txt
+DIGESTS
+    fi
     chroot "$root" sh /build/semantic/semantic-build.sh /build/semantic/semantic-worker
     install -m755 "$root/build/semantic/semantic-worker" "$mnt$semantic/"
     install -d "$mnt/etc/systemd/user/tandem-indexd.service.d"
     printf '[Service]\nEnvironment=TANDEM_SEMANTIC_DIR=%s TANDEM_SEMANTIC_WORKER=%s/semantic-worker\n' \
         "$semantic" "$semantic" >"$mnt/etc/systemd/user/tandem-indexd.service.d/20-semantic.conf"
-    (cd "$mnt$semantic" && sha256sum semantic-worker text/*) >"$out/semantic.sha256"
+    (cd "$mnt$semantic" && sha256sum semantic-worker */*) >"$out/semantic.sha256"
     # Provide CPU information only for this probe. Keep ONNX registration
     # diagnostics separately so the build log still shows actionable errors.
-    printf '%s\n' '{"operation":"query","value":"出差凭证"}' | \
-        timeout 25 unshare --mount --pid --fork --propagation private --mount-proc="$mnt/proc" \
+    python3 -IB "$here/model/check-encoder.py" requests "$mnt$semantic" | \
+        timeout 40 unshare --mount --pid --fork --propagation private --mount-proc="$mnt/proc" \
         chroot "$mnt" runuser -u tandem -- env OMP_NUM_THREADS=1 "$semantic/semantic-worker" "$semantic" \
         2>"$out/semantic-probe.log" | \
-        python3 -IB -c 'import base64,json,struct,sys
-v=struct.unpack("<512f",base64.b64decode(json.load(sys.stdin)["vector"],validate=True))
-if not .99 < sum(x*x for x in v) < 1.01: sys.exit("Invalid local embedding")
-print("PASS local BGE text encoder, 512 dimensions as tandem")'
+        python3 -IB "$here/model/check-encoder.py" responses "$mnt$semantic"
     if [[ -s $out/semantic-probe.log ]]; then echo "Encoder diagnostics: $out/semantic-probe.log" >&2; fi
 fi
 ln -s ../tandem-vm.service "$mnt/etc/systemd/system/graphical.target.wants/tandem-vm.service"

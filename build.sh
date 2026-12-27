@@ -50,7 +50,7 @@ install_packages() {
 }
 extras() {
     local -a optional=()
-    if [[ -n ${TANDEM_BGE_ARCHIVE:-} ]]; then
+    if [[ -n ${TANDEM_BGE_ARCHIVE:-}${TANDEM_CLIP_DIR:-} ]]; then
         optional+=(libonnxruntime-dev)
     fi
     if [[ ${TANDEM_DESKTOP_SERVICES:-0} == 1 ]]; then
@@ -79,7 +79,7 @@ sync_source() {
     install -d "$root/build/tandem-os/platform/systemd"
     install -m644 "$src"/platform/systemd/tandem-indexd.{service,socket} \
         "$root/build/tandem-os/platform/systemd/"
-    if [[ -n ${TANDEM_BGE_ARCHIVE:-} ]]; then
+    if [[ -n ${TANDEM_BGE_ARCHIVE:-}${TANDEM_CLIP_DIR:-} ]]; then
         install -d "$root/build/semantic"
         install -m644 "$src"/workers/semantic/{bge_zh.py,semantic-build.sh,semantic-worker.cpp} "$root/build/semantic/"
     fi

@@ -4,10 +4,10 @@ set -euo pipefail
 umask 077
 ulimit -c 0
 cd -- "$(dirname -- "$0")/.."
-if [[ $# -lt 2 || $# -gt 3 || ! ${3:-basic} =~ ^(basic|semantic)$ ||
+if [[ $# -lt 2 || $# -gt 3 || ! ${3:-basic} =~ ^(basic|semantic|photos)$ ||
       ! $1 =~ ^/mnt/h/tandem-linux/vm-preview/debian13-[[:alnum:]_-]+/tandem\.qcow2$ ||
       ! $2 =~ ^[[:xdigit:]]{64}$ ]]; then
-    echo 'Usage: bash tests/lab-index.sh /mnt/h/tandem-linux/vm-preview/debian13-.../tandem.qcow2 SHA256 [basic|semantic]' >&2
+    echo 'Usage: bash tests/lab-index.sh /mnt/h/tandem-linux/vm-preview/debian13-.../tandem.qcow2 SHA256 [basic|semantic|photos]' >&2
     exit 2
 fi
 if (( EUID == 0 )); then
@@ -20,6 +20,12 @@ if (( EUID == 0 )); then
         bash tests/lab-index.sh "$@"
 fi
 image=$1 expected=${2,,}
+mode=${3:-basic}
+count=3
+if [[ $mode == photos ]]; then
+    : "${TANDEM_TEST_PHOTOS:?Provide a folder created with tests/photo-fixtures.py}"
+    count=10
+fi
 mountpoint -q /mnt/h
 [[ -w /dev/kvm && -f $image && $(realpath -e "$image") == "$image" ]]
 verify() { local hash; hash=$(sha256sum < "$image"); [[ ${hash%% *} == "$expected" ]]; }
@@ -90,22 +96,33 @@ shot() {
 click() { ctl click "$1" "$2"; sleep "${3:-.65}"; }
 finder() {
     local query='几时开会商量技术开发安排'
+    if [[ $mode == photos ]]; then query='一只猫的脸部特写'; fi
     ctl key ctrl k
     sleep .6
     ctl exec bash -ec 'printf %s "$1" | wl-copy >/dev/null 2>&1' -- "$query"
     ctl key ctrl v
     sleep 1
     shot "$1"
+    if [[ $mode == photos && $1 == 05a-semantic-search ]]; then
+        # The actual thumbnail is auburn. A generic blue Files icon or
+        # a placeholder must not count as showing the selected scene.
+        ctl exec python3 -IB -c '
+import subprocess
+pixels = subprocess.check_output(["grim","-g","447,248 34x34","-t","ppm","-"])[-34*34*3:]
+warm = sum(r>g+12 and g>b+5 for r,g,b in zip(pixels[::3],pixels[1::3],pixels[2::3]))
+assert warm > 160, ("missing photo thumbnail", warm)
+print("PASS photo thumbnail in Ctrl+K")'
+    fi
     ctl exec bash -ec '
         set -o pipefail
-        grim -g "430,234 580x64" -s 3 - | tesseract stdin stdout -l chi_sim+eng --psm 7' >"$evidence/$1.txt"
+        grim -g "486,234 530x64" -s 3 - | tesseract stdin stdout -l chi_sim+eng --psm 7' >"$evidence/$1.txt"
     cat "$evidence/$1.txt"
     ctl key esc
     sleep .7
 }
 samples() {
-    ctl exec bash -ec 'test "$(find Pictures -type f | wc -l)" -eq 3
-        sha256sum Pictures/*' >"$evidence/samples-$1.sha256"
+    ctl exec bash -ec 'test "$(find Pictures -type f | wc -l)" -eq "$1"
+        sha256sum Pictures/*' -- "$count" >"$evidence/samples-$1.sha256"
 }
 
 # Inspect the accepted connection before requesting read-only status. The
@@ -119,7 +136,8 @@ from pathlib import Path
 from contextlib import closing
 import hashlib, json, os, socket, sqlite3, stat, subprocess, sys, time
 
-stage, prior = sys.argv[1:]
+stage, prior, mode = sys.argv[1:]
+photos = mode == "photos"
 before = json.loads(prior) if prior else {}
 def output(*args):
     return subprocess.check_output(args, text=True).strip()
@@ -140,8 +158,8 @@ if before:
 cache = Path(".cache/tandem")
 db = cache/"file-index/local-v1.sqlite"
 config = Path(".config/tandem/file-index.ini")
-expected = {str(p.absolute()) for p in Path("Pictures").glob("*.png")}
-assert len(expected) == 3
+expected = {str(p.absolute()) for p in Path("Pictures").iterdir()}
+assert len(expected) == (10 if photos else 3)
 hello = dict(op="hello",version=2,store=str(Path.home()/".cache"),config=str(Path.home()/".config"))
 deadline = time.monotonic() + 60
 while True:
@@ -153,7 +171,8 @@ while True:
         fields = dict(line.split("=",1) for line in config.read_text().splitlines() if "=" in line) if config.exists() else {}
         result = dict(stage=stage,desktop=desktop,worker=worker,socket=st.st_ino,connected=True,images=0)
         if stage in ("indexed","restored","confirm-clear","reconnected"):
-            assert fields.get("selectedRoot") == str(Path("Pictures").absolute()) and fields.get("ocr") == "true", "Pictures OCR was not granted"
+            assert fields.get("selectedRoot") == str(Path("Pictures").absolute())
+            assert (fields.get("ocr") == "true") == (not photos), "unexpected OCR grant"
             assert fields.get("grantId") and fields.get("rootIdentity"), "missing folder grant"
             result["grant_sha256"] = hashlib.sha256(fields["grantId"].encode()).hexdigest()
             if stage != "indexed":
@@ -161,8 +180,15 @@ while True:
             with closing(sqlite3.connect(db.absolute().as_uri()+"?mode=ro",uri=True)) as con:
                 rows = dict(con.execute("select path, length(body) from files where kind = ?",("photo",)))
                 result["ocr_vectors"] = con.execute("select count(*) from files where length(ocr_vec)>0").fetchone()[0]
-            assert set(rows) == expected and all(rows.values()), ("waiting for three OCR results",rows)
-            result.update(images=len(rows),ocr_lengths=sorted(rows.values()))
+                if photos:
+                    vectors = dict(con.execute("select path,vec from files where kind=?",("photo",)))
+                    assert all(v and len(v)==528 and v[:4]==b"TIM2" for v in vectors.values()), "waiting for visual vectors"
+                    assert not any(rows.values()) and not result["ocr_vectors"], "unexpected OCR data"
+                    result.update(visual_vectors=len(vectors))
+                else:
+                    assert all(rows.values()), ("waiting for three OCR results",rows)
+            assert set(rows) == expected
+            result.update(images=len(rows),ocr_lengths=sorted(n or 0 for n in rows.values()))
         else:
             assert not fields.keys() & {"root","selectedRoot","rootIdentity","grantId","ocr","purgePending"}, "unexpected persisted grant"
             assert not any(db.parent.glob("local-v1.sqlite*")), "unexpected index database"
@@ -173,7 +199,7 @@ while True:
             with client.makefile("rb") as stream:
                 live = json.loads(stream.readline(65536))
         assert live["op"] == "state" and not live["busy"], "worker still indexing"
-        assert live["count"] == result["images"] and live["ocr"] == bool(result["images"]), "unexpected live index state"
+        assert live["count"] == result["images"] and live["ocr"] == (bool(result["images"]) and not photos), "unexpected live index state"
         assert live["root"] == fields.get("selectedRoot","") and live["grantId"] == fields.get("grantId",""), "grant mismatch"
         result.update(status=live["status"],model=live["modelStatus"])
         print(json.dumps(result))
@@ -182,23 +208,30 @@ while True:
         if time.monotonic() >= deadline:
             raise
         time.sleep(.5)
-' "$1" "$previous" >"$evidence/$1.json"
+' "$1" "$previous" "$mode" >"$evidence/$1.json"
     previous=$(cat "$evidence/$1.json")
     echo "PASS $previous"
 }
 
+if [[ $mode == photos ]]; then
+    python3 -IB tests/stage-photos.py "$TANDEM_TEST_PHOTOS" "$state" >"$evidence/queries.json"
+fi
 samples before
 shot 01-boot
 check_index clean
 ctl key ctrl shift j
 shot 02-task-center
-# Cancel the suggested HOME, select Pictures, then explicitly opt into OCR.
+# Cancel the suggested HOME, select Pictures. The vision run leaves OCR off.
 click 455 536 1.3
 click 837 599
 click 238 661
 click 258 743
-click 547 482
-shot 03-pictures-ocr
+if [[ $mode == photos ]]; then
+    shot 03-pictures-no-ocr
+else
+    click 547 482
+    shot 03-pictures-ocr
+fi
 check_index pre-grant
 click 906 599
 check_index indexed
@@ -206,7 +239,15 @@ shot 04-indexed
 ctl exec systemctl --user restart tandem-indexd.service
 check_index restored
 shot 05-restored
-if [[ ${3:-basic} == semantic ]]; then
+if [[ $mode == photos ]]; then
+    ctl exec python3 -IB -c "$(cat tests/guest-photos.py)" "$previous" "$(cat "$evidence/queries.json")" >"$evidence/photos.json"
+    python3 -IB - "$evidence/photos.json" <<'PY'
+import json,sys
+for kind, rows in json.load(open(sys.argv[1])).items():
+    print(f"{kind}: {sum(row['top1'] for row in rows)}/{len(rows)} correct first result or expected empty")
+PY
+    finder 05a-semantic-search
+elif [[ $mode == semantic ]]; then
     ctl exec python3 -IB -c "$(cat tests/guest-semantic.py)" "$previous" >"$evidence/semantic.json"
     python3 -IB - "$evidence/semantic.json" <<'PY'
 import json,sys
@@ -219,7 +260,14 @@ fi
 # Exercise the reconnected desktop, without writing a note or a checklist.
 ctl key ctrl shift j
 sleep .8
-click 469 452
+if [[ $mode == photos ]]; then
+    click 554 394
+    ctl exec bash -ec 'printf %s "找出一只猫的脸部特写的照片，整理成手记" | wl-copy >/dev/null 2>&1'
+    ctl key ctrl v
+    sleep .5
+else
+    click 469 452
+fi
 click 1002 533
 shot 06-approval
 ctl exec bash -ec '
@@ -228,17 +276,27 @@ ctl exec bash -ec '
     echo "Visible request folder: $scope"
     [[ $scope == *Pictures* ]]'
 click 990 537
-# The primary button sits near y=634 with two matches or y=699 if a
-# text model also returns the third image. Wait for either layout.
+# A single visual suggestion must start unchecked. Its preview button
+# only becomes active after an explicit selection in the focused list.
+if [[ $mode == photos ]]; then
+    sleep 1
+    shot 06a-unselected
+    ctl exec python3 -IB -c '
+import subprocess
+band = subprocess.check_output(["grim","-g","965,536 50x52","-t","ppm","-"])[-50*52*3:]
+assert sum(band.count(bytes.fromhex(c)) for c in ("326cb5","225ca8")) < 40, "unexpected preselection"'
+    ctl key spc
+fi
 ctl exec python3 -IB -c '
-import subprocess, time
+import subprocess, sys, time
+top = 536 if sys.argv[1]=="photos" else 620
 for _ in range(60):
-    band = subprocess.check_output(["grim","-g","965,620 50x95","-t","ppm","-"])[-50*95*3:]
+    band = subprocess.check_output(["grim","-g",f"965,{top} 50x95","-t","ppm","-"])[-50*95*3:]
     if sum(band.count(bytes.fromhex(c)) for c in ("326cb5","225ca8")) > 200:
         break
     time.sleep(.5)
 else:
-    raise AssertionError("missing search results")'
+    raise AssertionError("missing search results")' "$mode"
 shot 07-results
 ctl key esc
 sleep .8
@@ -267,14 +325,15 @@ shot 09c-confirm-again
 click 906 599
 check_index cleared
 shot 10-cleared
-if [[ ${3:-basic} == semantic ]]; then
+if [[ $mode != basic ]]; then
     finder 11-search-after-clear
-    python3 -IB - "$evidence" <<'PY'
+    python3 -IB - "$evidence" "$mode" <<'PY'
 from pathlib import Path
 import sys
 def compact(name):
     return "".join((Path(sys.argv[1])/name).read_text().split())
-assert "会议通知" in compact("05a-semantic-search.txt")
+target = "02.png" if sys.argv[2] == "photos" else "会议通知"
+assert target in compact("05a-semantic-search.txt")
 assert "没有找到匹配" in compact("11-search-after-clear.txt")
 print("PASS semantic result in the desktop search, absent after revocation")
 PY

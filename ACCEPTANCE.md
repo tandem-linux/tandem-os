@@ -2,6 +2,28 @@
 
 本次在 Windows 的 Ubuntu WSL2 环境使用 QEMU 10.2.1 和 KVM，客体为 Debian 13.8 amd64、Linux 6.12.117。虚拟机从 QCOW2 自带的 EXTLINUX、内核及 initramfs 启动。默认没有网卡，未把宿主个人目录映射进虚拟机。测试使用 Qt 生成的示例图和独立写入层。
 
+## 2026-12-27 按画面查找照片
+
+[双模型预览版](DEVELOPMENT.md#后台索引与中文语义检索)在 `H:\tandem-linux\vm-preview\debian13-20261227-222559-dqhDA2`，版本 `4.1.0~preview21+vm20261227142657`，对应桌面提交 `b18c0d0`。WSL 与 Windows 均已核对镜像及安装包，另核对了 97 个桌面及 SDK 文件、两个 systemd 用户单元与图文模型目录。模型、运行库和服务设置放在基盘内。此次为本机测试，未发布权重。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| tandem.qcow2 | `6280249be749178a0c9b9a918fec9c02b3beafe468ad33f3f068358e42d98129` |
+| tandem-desktop-vm.deb | `f004c458c92c169afd39d94bd1973a66a46657b2bc950792ef70914c4e9aaec7` |
+| [Chinese-CLIP 原始量化图](https://huggingface.co/Xenova/chinese-clip-vit-base-patch16/blob/f26904860903e70e050b8f48255e5f48401816e9/onnx/model_quantized.onnx) | `a2c2849329eafb24100acec5a9421a39f8cb445296444c5c98855b69e5e7a751` |
+| image/text.onnx | `f8d1a136215f8d36c38d944f48f4f7a7a195e9e9a00609c5b64ffe9d90cab072` |
+| image/vision.onnx | `d8d6eb8144cc51ea5c0189c1077e33e86e0447c5d27e019ff3b5bf9fae3851ad` |
+
+联合模型拆分后，对 3、12、52 个词元的输入分别比较两路 512 维向量，六组最大绝对误差均为 0。另校验词表中的汉字编号，避免 Unicode 分行改变词元编号。构建的 ONNX 探测日志仍有算子重复注册信息，三路实际编码均通过。编码器在 CPU 上运行。
+
+以下目录位于 `H:\tandem-linux\vm-tests`。每轮使用独立写入层，未操作已打开的体验窗口。
+
+- `index-20261227-222838-FXSSVeUX` 使用 [scikit-image 0.25.2](https://pypi.org/project/scikit-image/0.25.2/) 中的七张实拍照片与基盘三张合成截图。只向临时客体复制编号文件，未在索引目录放置原名和问题。确认目录前没有缓存数据库，重启索引后读到十条视觉向量、零条 OCR 向量，图片正文均为空。七条固定描述和七个补充短词分别全部首位命中，两条无关查询都未返回图片。详见 `photos.json`。首轮草地描述被相似度下限过滤，调整文字端的图像描述格式后重测。该组用于回归，不能据此推断大相册准确率。
+- 同轮用 **Ctrl+K** 检查结果 `02.png` 的缩略图，见 `05a-semantic-search.png`。任务中心标出「画面可能相关」，初始选中数为零，按空格后允许预览，见 `06a-unselected.png` 和 `07-results.png`。清除确认期间断线重连，旧确认失效。再次清除后没有结果，原图摘要未变。
+- `index-20261227-222838-OkfOuXKR` 开启图片文字，三条截图和六条文稿改写全部首位命中。重启恢复、服务断开、授权撤销和原文件校验通过。
+- `lock-20261227-223008-ett2oG8A` 验证密码框、掩码、退格、清空、大小写提示、输错重试、深色外观、手动锁定及 logind 锁定。两次验证均回到原会话。
+- `goal-image-20261227-223004-0aBsz1FX` 在 VirGL、D3D12 和 NVIDIA GeForce GTX 1660 SUPER 渲染的桌面输入「把差旅报销截图保存为 Markdown 清单」，复核目标应用、读取范围、两张凭证和写入路径后保存。文件内容与批准的两项一致，未写入待办数据库。
+
 ## 2026-12-27 后台索引与中文语义检索
 
 [带文本模型的镜像](DEVELOPMENT.md#后台索引与中文语义检索)位于 `H:\tandem-linux\vm-preview\debian13-20261227-215722-fGNhnz`。桌面版本为 `4.1.0~preview21+vm20261227135730`。Windows、WSL 分别校验磁盘和安装包，另核对 97 个桌面及 SDK 文件、两份 systemd 用户单元。测试用独立写入层，默认关闭网卡。
