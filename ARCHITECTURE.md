@@ -67,6 +67,10 @@ flowchart TD
 
 [任务中心](docs/TASKS.md)在 Qt 前台绑定目录授权、选区版本和一次性确认。[任务调度器](services/task-actions/README.md)通过私有 ACI 管理器发现索引、复核、手记和清单四个提供方的八个动作。原图核对进度随手记保存。独立 A2UI 清单由许愿画室本地管理。两项结果用同一任务编号关联，各自提交并核验，逐步逆序撤销。重启后从这两个存储重建回执，授权不随回执恢复。外部开发者可用 [Python SDK](services/aci/sdk/python/README.md) 或 Rust SDK 接入各自的管理器。
 
+[本机助手](apps/desktop/qml/LocalAgent.qml)通过 [TaskIntent.js](apps/desktop/qml/TaskIntent.js) 区分窗口请求、按索引查询和仅处理选区。图片请求只转交任务意图，选区由桌面绑定。选区不可用时停止处理。窗口请求仍受本机模型分类和独立权限检查约束。
+
+[本机待办](apps/desktop/tools/inbox_host.py)只从已保存的本地任务清单发起。独立宿主按本次会话发现并核对 `org.example.Inbox` 的三个全局动作。预览前仅按操作编号查状态，确认创建和撤销使用两份独立的内存审批记录。程序退出后可用同一编号查询应用自己的 SQLite 回执。另一份应用数据不随手记和清单的撤销而变动。桌面不会沿用窗口 MCP 的授权，也不会让模型读取待办库。
+
 ## 后续演进边界
 
 - **对外预览包分发（不公开主仓源码）**：新增 `tandem-linux/tandem-releases`（零源码，只挂 Releases 产物、校验值、验收说明与 Issues）。

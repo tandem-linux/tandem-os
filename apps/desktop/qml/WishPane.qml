@@ -88,10 +88,20 @@ Item {
                 WishButton {text:"取消";onClicked:pane.renaming=false}
                 WishButton {objectName:"wishTaskRename";primary:true;text:"保存";onClicked:pane.saveTitle()}
             }
-            Caption {
-                visible:pane.localList;width:parent.width;color:desk.muted;px:12
-                wrapMode:Text.Wrap;elide:Text.ElideNone
-                text:"任务清单仅在本机编辑，不会发送给模型。勾选、添加、改标题或固定后，任务中心将保留这份清单。"
+            RowLayout {
+                visible:pane.localList;width:parent.width;spacing:10
+                Caption {
+                    Layout.fillWidth:true;Layout.minimumWidth:0;color:desk.muted;px:12
+                    wrapMode:Text.Wrap;elide:Text.ElideNone
+                    text:desk.inboxEnabled?"打开本机待办会先按编号核对，确认后才发送未勾选项。清单不会交给模型。":
+                         "任务清单仅在本机编辑，不会发送给模型。勾选、添加、改标题或固定后，任务中心将保留这份清单。"
+                }
+                WishButton {
+                    objectName:"wish-inbox";text:"本机待办";primary:true
+                    visible:pane.localList && desk.inboxEnabled===true && !pane.renaming && !pane.streaming &&
+                            !store.taskEditors.some(function(edit){return edit.id===pane.appId && !!edit.editor})
+                    onClicked:desk.openInbox(pane.appId)
+                }
             }
             Item {
                 id:progress

@@ -13,6 +13,9 @@ Item {
     readonly property bool busy: phase==="searching" || phase==="saving" || phase==="undoing"
     property string prompt: ""
     property var selection: []
+    property string selectedOutput: "note"
+    readonly property string selectionPrompt: "把选中的图片按日期整理成"+
+        (selectedOutput==="both"?"手记和核对清单":selectedOutput==="list"?"核对清单":"手记")
     property string query: ""
     property string rootName: ""
     property string error: ""
@@ -57,11 +60,12 @@ Item {
         noteId="";receiptId="";output="note";error="";prompt="";title=""
         if(desk.panel!=="taskCenter")selection=[]
     }
-    function prepare(text,sources){
+    function prepare(text,sources,wanted){
         if(!foreground)return
         cancel()
         selection=Array.isArray(sources)?JSON.parse(JSON.stringify(sources)):[]
-        prompt=selection.length?"把选中的图片按日期整理成手记":String(text || "")
+        selectedOutput=selection.length && (wanted==="list" || wanted==="both")?wanted:"note"
+        prompt=selection.length?selectionPrompt:String(text || "")
     }
     function fail(message){
         phase="error";reset()
@@ -82,7 +86,8 @@ Item {
         if(!foreground || busy)return
         cancel()
         prompt=text
-        var plan=selection.length ? {query:"仅所选 "+selection.length+" 张图片",title:"所选图片 · 整理手记",searchOnly:false}
+        var plan=selection.length ? {query:"仅所选 "+selection.length+" 张图片",output:selectedOutput,
+                                      title:selectedOutput==="list"?"所选图片 · 核对清单":"所选图片 · 整理手记",searchOnly:false}
                                   : Plan.plan(text)
         if(plan.error)return fail(plan.error)
         if(!available)return fail("任务服务尚未安装")
@@ -96,7 +101,7 @@ Item {
         directoryKey=fileIndex.directoryKey(rootName)
         if(!directoryKey)return fail("无法读取目录，请重新选择索引范围")
         if(selection.length && (!desk.taskOrigin || !desk.taskSelectionValid ||
-           text!=="把选中的图片按日期整理成手记" || selection.length>150 ||
+           text!==selectionPrompt || selection.length>150 ||
            selection.some(function(ref){return ref.root!==rootName || ref.grant!==grant ||
                ref.indexRevision!==indexRevision || ref.directoryKey!==directoryKey || !taskSession.valid(ref)})))
             return fail("文件选区已变化，请关闭任务并从文件窗口重新选择")

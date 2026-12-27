@@ -80,7 +80,7 @@ Item {
         switch(name){
         case "brand":
             doc.push(about,settings,keys)
-            if(windowActions.localAvailable===true){
+            if(desk.assistantInstalled){
                 var assistant=action("本机助手",function(){
                     if(desk.assistantEnabled)desk.openPanel("assistant")
                 },"Ctrl Shift K",!desk.assistantEnabled)

@@ -1,5 +1,7 @@
 import QtQuick 2.15
 import QtQuick.Controls 2.15
+import "TaskIntent.js" as Intent
+import "TaskPlan.js" as Plan
 
 Glass {
     id: sheet
@@ -23,9 +25,41 @@ Glass {
     property bool granted: false
     property int reviewed: 0
     property string feedback: ""
+    readonly property bool modelReady: windowActions.localAvailable===true
+    readonly property bool imageReady: desk.tasks.available
+    readonly property bool canSubmit: desk.taskCenterEnabled || (modelReady && windowActions.canHost)
+    property var origin: null
+    property double epoch: -1
+    readonly property bool bound: !!origin && desk.taskView===origin && origin.taskEpoch===epoch &&
+                                   !!origin.taskSelection.length
     readonly property bool supported: desk.active && ["files","notes","settings","studio"].indexOf(desk.active.appId)>=0
+    function suggest(text){
+        field.text=text
+        feedback=""
+        field.forceActiveFocus()
+        field.selectAll()
+    }
+    function forSelection(output,review){
+        if(!bound || !origin.verifyTaskSelection()){
+            feedback="请先在「文件」已建索引的目录里选中图片，再打开助手。本次没有搜索其他图片。"
+            return
+        }
+        desk.openTasks("",origin.taskSelection,output,review)
+    }
     function submit(){
-        if(visible && !busy && windowActions.canHost && field.text.trim()){
+        if(visible && desk.panel==="assistant" && !busy && canSubmit && field.text.trim()){
+            var intent=Intent.route(field.text,Plan.plan)
+            if(intent.kind==="reject"){feedback=intent.error;return}
+            if(intent.kind==="search" || intent.kind==="selection"){
+                if(!desk.taskCenterEnabled){feedback="任务中心暂不可用，请先结束其他连接";return}
+                if(intent.kind==="selection")forSelection(intent.output,true)
+                else desk.openTasks(intent.prompt,[],undefined,true)
+                return
+            }
+            if(intent.kind!=="window" || !modelReady || !windowActions.canHost){
+                feedback=modelReady ? windowActions.hostStatus : "当前可离线查找图片、整理手记和清单。窗口助手需要安装本机模型。"
+                return
+            }
             if(!supported || desk.stage){
                 feedback=desk.stage ? "请关闭台前调度后再试" : "请先打开文件、手记、设置或许愿画室"
                 return
@@ -36,9 +70,12 @@ Glass {
     }
     onVisibleChanged: {
         if(visible){
+            origin=desk.taskView
+            epoch=origin?origin.taskEpoch:-1
             granted=false; feedback=""; field.clear()
             field.forceActiveFocus()
         }else{
+            origin=null;epoch=-1
             if(busy && !granted)windowActions.stopHost()
             field.clear()
         }
@@ -63,20 +100,25 @@ Glass {
         x:24; y:20; height:26; spacing:10
         Mark {name:"brand";size:24;anchors.verticalCenter:parent.verticalCenter}
         Caption {text:"本机助手";strong:true;px:17;height:parent.height}
-        Caption {text:sheet.pid>0 ? "申请连接" : "Qwen3  ·  离线";px:13;color:desk.muted;height:parent.height}
+        Caption {visible:sheet.width>=378;text:sheet.pid>0 ? "申请连接" : sheet.modelReady?"Qwen3  ·  离线":"离线任务";px:13;color:desk.muted;height:parent.height}
     }
-    // Explicit handoff only. The window assistant keeps its original four
-    // intents and never receives a directory, query result or image path.
+    // The fallback editor uses the same selection guard as direct dispatch.
     TaskButton {
         objectName:"local-assistant-tasks"
         visible:desk.tasks.available && !sheet.busy && sheet.width>=380
         enabled:desk.taskCenterEnabled
         x:sheet.width-width-60;y:16;height:32;subtle:true;foreground:sheet.blue
-        readonly property bool bound:!field.text.trim() && !!desk.taskView && !!desk.taskView.taskSelection.length
-        text:bound?"整理选图":"图片与手记"
+        text:!field.text.trim() && sheet.bound?"整理选图":"任务中心"
         onClicked:{
-            if(bound)desk.openTasks("",desk.taskView.taskSelection)
-            else desk.openTasks(field.text.trim()||undefined,[])
+            if(!field.text.trim()){
+                if(sheet.origin && sheet.epoch>=0 && sheet.bound)sheet.forSelection("note",false)
+                else desk.openTasks()
+                return
+            }
+            var intent=Intent.route(field.text,Plan.plan)
+            if(intent.kind==="selection")sheet.forSelection(intent.output,false)
+            else if(intent.kind==="reject")sheet.feedback=intent.error
+            else desk.openTasks(intent.kind==="search"?intent.prompt:field.text.trim(),[])
         }
     }
     TileButton {
@@ -99,7 +141,7 @@ Glass {
                 x:14;width:parent.width-108;height:parent.height
                 font.pixelSize:16; padding:0; maximumLength:160;selectByMouse:true
                 color:desk.ink;selectionColor:desk.accent;placeholderTextColor:desk.muted
-                background:null;placeholderText:"想怎么整理桌面？"
+                background:null;placeholderText:sheet.imageReady?(sheet.modelReady?"查找图片、整理手记，或调整窗口":"查找图片、整理手记或清单"):"想怎么整理桌面？"
                 Accessible.name:placeholderText
                 onAccepted:sheet.submit()
                 onTextEdited:sheet.feedback=""
@@ -108,12 +150,13 @@ Glass {
                 objectName:"local-assistant-submit"
                 x:parent.width-82;y:8;width:74;height:38;radius:11
                 text:"分析";bold:true;selected:true;activeColor:hovered ? "#245eac" : "#356eb6"
-                enabled:windowActions.canHost && !!field.text.trim()
+                enabled:sheet.canSubmit && !!field.text.trim()
                 onClicked:sheet.submit()
             }
         }
         Row {
-            x:22;y:126;spacing:8
+            id:windowSuggestions
+            x:22;y:126;spacing:8;visible:sheet.modelReady
             Repeater {
                 model:[["查看窗口","看看当前窗口"],["左右分屏","把文件和手记并排显示"],
                        ["临时相册","把选中的照片做成相册"],["分屏和相册","把文件和手记左右分屏，用选中的照片做一个临时相册"]]
@@ -121,15 +164,36 @@ Glass {
                     height:31;radius:11;px:13;text:modelData[0];fg:sheet.blue
                     width:Math.min(implicitWidth,(sheet.width-68)/4)
                     base:desk.dark ? "#19b9d9ff" : "#12436cb0";over:desk.hover
-                    onClicked:{field.text=modelData[1];sheet.feedback="";field.forceActiveFocus()}
+                    onClicked:sheet.suggest(modelData[1])
+                }
+            }
+        }
+        Row {
+            x:22;y:windowSuggestions.visible?164:126;spacing:8;visible:sheet.imageReady
+            Repeater {
+                model:[["手记和清单","找出差旅报销截图，整理成手记和核对清单","both"],
+                       ["查找上周图片","查找上周的图片","search"],
+                       sheet.bound?["整理选图","把选中的图片整理成核对清单","selected"]:
+                                   ["整理成清单","找出差旅报销截图，整理成核对清单","list"]]
+                TileButton {
+                    objectName:"local-task-"+modelData[2]
+                    height:31;radius:11;px:sheet.width<380?12:13;text:modelData[0];fg:sheet.blue
+                    width:Math.min(implicitWidth,(sheet.width-60)/3)
+                    base:desk.dark ? "#19b9d9ff" : "#12436cb0";over:desk.hover
+                    onClicked:sheet.suggest(modelData[1])
                 }
             }
         }
         Caption {
             id:hint
-            x:24;y:170;px:13;height:Math.max(24,implicitHeight);color:desk.muted;width:parent.width-48
+            objectName:"local-assistant-hint"
+            x:24;y:sheet.modelReady && sheet.imageReady?208:170;px:13;height:Math.max(24,implicitHeight);color:desk.muted;width:parent.width-48
             elide:Text.ElideNone;wrapMode:Text.Wrap
-            text:sheet.feedback || (!windowActions.canHost ? windowActions.hostStatus :
+            text:sheet.feedback || (sheet.imageReady ?
+                (sheet.bound?"仅整理选图时，将核对「文件」中选中的 "+sheet.origin.taskSelection.length+" 张图片。":
+                "图片任务由本机解析，读取前需授权，保存前可预览。")+
+                (sheet.modelReady?"窗口指令只把这句话交给离线模型。":""):
+                !windowActions.canHost ? windowActions.hostStatus :
                 "模型只读这句话。分屏请先打开文件和手记，相册需先选中 1 至 4 张照片。")
         }
     }

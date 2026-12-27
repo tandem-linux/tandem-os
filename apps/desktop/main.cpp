@@ -41,6 +41,7 @@
 #include "FileSupport.h"
 #include "IndexClient.h"
 #include "TaskSession.h"
+#include "InboxSession.h"
 #include "FileOps.h"
 #include <pwd.h>
 #include <unistd.h>
@@ -314,6 +315,8 @@ int main(int argc,char **argv){
     actions.indexScopeChanged(index.online()?index.grantId():QString());
     auto taskImages=new TaskImages;
     TaskSession taskSession(index,*taskImages);
+    InboxSession inboxSession(!args.contains("--fresh") && !args.contains("--aci-windows")
+                              && (!inspect || isolated));
     QQuickView view;
     view.engine()->addImageProvider("task-source",taskImages);
     view.engine()->addImageProvider("native",new NativeThumbnails);
@@ -324,6 +327,7 @@ int main(int argc,char **argv){
     Host &host=*service;
     auto ctx=view.rootContext();
     ctx->setContextProperty("taskSession",&taskSession);
+    ctx->setContextProperty("inboxSession",&inboxSession);
     ctx->setContextProperty("windowActions",&actions);
     ctx->setContextProperty("nativeTasks",nativeTasks);
 #ifdef TANDEM_BUILD_MENU
@@ -371,6 +375,7 @@ int main(int argc,char **argv){
 #include "moc_wish.cpp"
 #include "moc_task.cpp"
 #include "moc_session.cpp"
+#include "moc_inbox.cpp"
 #include "moc_weather.cpp"
 #include "moc_system.cpp"
 #include "moc_widgets.cpp"

@@ -4,6 +4,8 @@ function plan(text) {
     var input = String(text || "").trim()
     if (!input || input.length > 200 || /[\u0000-\u001f]/.test(input))
         return {error:"请输入 1 到 200 字的检索要求"}
+    if (/选中|勾选|所选|已选|选好的|刚选|我选的|当前选区|这些图|这几张/.test(input.replace(/\s/g,"")))
+        return {error:"请在文件中选好图片后点「整理选图」，本次不会搜索其他图片"}
     if (/发送|转发|发给|删除|移到|移动|覆盖|改名|重命名|上传|分享|导出|保存到|清空|运行|下载到|跳过|自动保存|免确认|不要|别把|不生成|不创建|不保存|不写入|并非|除了|排除|不含|无需|禁止|不允许/.test(input))
         return {error:"本次支持查找图片、新建手记或核对清单，请移除其他要求或限制条件"}
     var wantsList=/(?:清单|待办)/.test(input)

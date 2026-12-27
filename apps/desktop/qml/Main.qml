@@ -79,6 +79,14 @@ Item {
     readonly property real controlsX: top.controlsX
     Library {id:repository}
     TaskController {id:taskRunner}
+    InboxController {id:inboxRunner}
+    readonly property alias inbox: inboxRunner
+    readonly property bool inboxEnabled: taskCenterEnabled && inboxRunner.available
+    function openInbox(id){
+        if(!inboxEnabled || !active || active.appId!==id || !wishStore.isTaskList(id))return
+        openPanel("inbox")
+        if(panel==="inbox")inboxRunner.begin(id)
+    }
     WishStore {id:wishStore}
     readonly property var labels: ({files:"文件",notes:"手记",settings:"设置",studio:"许愿画室",trash:"废纸篓",about:"关于 tandem OS",keys:"键盘快捷键",guide:"使用台前调度",launcher:"启动器"})
     readonly property var sizes: ({files:[1100,718],notes:[815,530],studio:[765,550],settings:[610,520],trash:[895,557],about:[475,330],keys:[500,430],guide:[490,320]})
@@ -112,7 +120,8 @@ Item {
     property string lastId:""
     property var savedDesktop:[]
     property bool ready:false
-    readonly property bool assistantEnabled: windowActions.localAvailable===true && !windowActions.hosting && !desk.inWelcome && !systemServices.locked && !desk.requestedPower && !tiles.modalOpen
+    readonly property bool assistantInstalled: windowActions.localAvailable===true || taskRunner.available
+    readonly property bool assistantEnabled: assistantInstalled && !windowActions.hosting && !desk.inWelcome && !systemServices.locked && !desk.requestedPower && !tiles.modalOpen
     readonly property bool taskCenterEnabled: taskRunner.available && !inWelcome && !systemServices.locked && !requestedPower && !tiles.modalOpen && !windowActions.hosting && !windowActions.localBusy
     onTaskCenterEnabledChanged:if(!taskCenterEnabled && panel==="taskCenter")dismiss()
     readonly property var taskView: {
@@ -132,7 +141,7 @@ Item {
     // the validity binding has unwound, never during its own evaluation.
     onPanelChanged:if(panel!=="taskCenter" && taskOrigin)
         Qt.callLater(function(){if(panel!=="taskCenter")taskOrigin=null})
-    function openTasks(text,selection){
+    function openTasks(text,selection,selectedOutput,review){
         if(!taskCenterEnabled)return
         var source=taskView, refs=selection || []
         if(refs.length && (!source || refs!==source.taskSelection || !source.verifyTaskSelection())){
@@ -143,7 +152,12 @@ Item {
         openPanel("taskCenter")
         if(panel!=="taskCenter")return
         taskOrigin=refs.length?{view:source,epoch:source.taskEpoch}:null
-        if(panel==="taskCenter")taskRunner.prepare(prompt,refs)
+        if(panel!=="taskCenter")return
+        taskRunner.prepare(prompt,refs,selectedOutput)
+        // Only transfer an intent. Authorization always needs a second,
+        // deliberate action in the foreground task center.
+        if(review===true && panel==="taskCenter" && taskRunner.prompt)
+            taskRunner.submit(taskRunner.prompt)
     }
     // Only the view that opened a discovery session may release its rows.
     // A settings window can stay open behind Control Center.
@@ -391,7 +405,7 @@ Item {
     function dismiss(){if(panel)forceActiveFocus();panel="";if(menu.visible)menu.hide()}
     function openPanel(which){
         var already=panel===which;dismiss()
-        if(which==="notifications"||which==="controls"||which==="taskCenter"){bannerTimer.stop();banner=null}
+        if(which==="notifications"||which==="controls"||which==="taskCenter"||which==="inbox"){bannerTimer.stop();banner=null}
         if(!already){panel=which;if(which==="search"||which==="launcher")finder.begin();else if(which==="overview")overview.begin()}
     }
     function openWifi() {
@@ -616,6 +630,7 @@ Item {
     ControlPanel {id:controls;z:160;visible:desk.panel==="controls"}
     LocalAgent {z:170;visible:desk.panel==="assistant"}
     TaskCenter {id:taskSheet;z:170;visible:desk.panel==="taskCenter"}
+    InboxSheet {z:170;visible:desk.panel==="inbox"}
     Finder {id:finder;z:170;visible:desk.panel==="search"||desk.panel==="launcher"}
     Overview {id:overview;z:170;visible:desk.panel==="overview"}
     ActivityCenter {id:center;z:175}
@@ -665,7 +680,7 @@ Item {
     Shortcut {sequence:"Alt+Left";onActivated:desk.tile(desk.active,"left")}
     Shortcut {sequence:"Alt+Right";onActivated:desk.tile(desk.active,"right")}
     Shortcut {sequence:"Ctrl+W";onActivated:{
-        if(desk.panel==="taskCenter")desk.dismiss()
+        if(desk.panel==="taskCenter" || desk.panel==="inbox")desk.dismiss()
         else if(!desk.active||!desk.active.content||!desk.active.content.closeTab||!desk.active.content.closeTab())desk.close(desk.active)
     }}
     Shortcut {sequence:"Ctrl+Q";onActivated:bridge.exitDesktop()}

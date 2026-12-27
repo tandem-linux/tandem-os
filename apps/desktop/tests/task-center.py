@@ -265,7 +265,8 @@ def exercise():
     assert photos() == original
     print("PASS local A2UI checklist, persistent progress and protected receipt", flush=True)
 
-    check_outputs(run, tap, find, wait, search, start, stop, capture)
+    check_outputs(run, tap, find, wait, search, start, stop, capture,
+                  base/"data"/"tandem-inbox" if env.get("TANDEM_WINDOW_TEST") == "isolated" else None)
     check_recovery()
     assert photos() == original
     search("查找差旅报销截图")
