@@ -4,6 +4,7 @@ import QtQuick 2.15
 import QtTest 1.2
 import "../qml"
 import "../qml/TaskReceipts.js" as Receipts
+import "../qml/ChecklistTarget.js" as Targets
 
 Item {
     id: desk
@@ -74,11 +75,17 @@ Item {
         function list(id){
             return wishes.createTaskList(id,"核对 "+id,["票据","车次"])
         }
-        function requestNote(id,requested){
-            return library.createTaskNote("出差 "+id,"待整理的票据",refs,id,true,requested)
+        function requestNote(id,requested,target){
+            return library.createTaskNote("出差 "+id,"待整理的票据",refs,id,true,requested,target)
         }
-        function requestList(id,requested){
-            return wishes.createTaskList(id,"核对 "+id,["票据","车次"],requested)
+        function requestList(id,requested,target){
+            return wishes.createTaskList(id,"核对 "+id,["票据","车次"],requested,target)
+        }
+        function markdown(){
+            return {id:"org.tandem.Markdown",name:"Markdown 清单",binding:Array(65).join("a")}
+        }
+        function provider(){
+            return {id:"org.example.Planner2",name:"旅行 🗓",binding:Array(65).join("b")}
         }
         function receipt(id){
             return Receipts.collect(library,wishes,widgets).find(function(row){return row.taskId===id})
@@ -282,6 +289,106 @@ Item {
             compare(bridge.attempts,writes)
             verify(!receipt(task))
         }
+        function test_named_reminder_is_detached_and_survives_partial_save(){
+            var target=provider(),key=requestNote(task,true,target)
+            verify(!!key,library.error)
+            target.name="换名"
+            verify(Targets.equal(library.get(key).taskChecklistTarget,provider()))
+            bridge.writable=false
+            compare(requestList(task,true,provider()),"")
+            bridge.writable=true
+            reload()
+            var entry=receipt(task),writes=bridge.attempts
+            verify(entry.pendingList && entry.inboxRequested===true)
+            verify(Targets.equal(entry.checklistTarget,provider()))
+            entry.checklistTarget.binding=markdown().binding
+            verify(Targets.equal(receipt(task).checklistTarget,provider()))
+            compare(requestNote(task,true,provider()),key)
+            compare(requestNote(task,true,entry.checklistTarget),"")
+            compare(requestNote(task,true,null),"")
+            compare(bridge.attempts,writes)
+            var selected=receipt(task).checklistTarget,id=requestList(task,true,selected)
+            verify(!!id,wishes.taskListError)
+            selected.id="org.other.App"
+            verify(Targets.equal(wishes.records[id].taskChecklistTarget,provider()))
+            reload()
+            writes=bridge.attempts
+            entry=receipt(task)
+            verify(!entry.pendingList && entry.inboxRequested===true)
+            compare(entry.output,"both")
+            verify(Targets.equal(entry.checklistTarget,provider()))
+            compare(requestList(task,true,provider()),id)
+            compare(requestList(task,true),"")
+            compare(requestList(task,true,markdown()),"")
+            compare(requestList(task,true,target),"")
+            compare(bridge.attempts,writes)
+            verify(library.copy(key,"copy"))
+            var duplicate=library.paste("home")
+            verify(!!duplicate)
+            absent(library.get(duplicate),"taskChecklistTarget")
+            verify(library.saveNote(key,"手动接管手记"))
+            reload()
+            absent(library.get(key),"taskChecklistTarget")
+            verify(Targets.equal(receipt(task).checklistTarget,provider()))
+            verify(wishes.undoTaskList(task))
+            reload()
+            absent(wishes.records[id],"taskChecklistTarget")
+            absent(receipt(task),"checklistTarget")
+            absent(receipt(task),"inboxRequested")
+        }
+        function test_named_reminders_require_matching_destinations(){
+            var update=Object.assign(provider(),{binding:markdown().binding})
+            var pairs=[[provider(),update],[markdown(),provider()],[null,provider()],[markdown(),null]]
+            pairs.forEach(function(pair,n){
+                var id="conflict-"+n
+                verify(!!requestNote(id,true,pair[0]))
+                verify(!!requestList(id,true,pair[1]))
+            })
+            var key=requestNote(task,true,markdown())
+            verify(!!key && Targets.equal(receipt(task).checklistTarget,markdown()))
+            verify(library.undoTaskNote(key))
+            reload()
+            absent(library.get(key),"taskChecklistTarget")
+            pairs.forEach(function(pair,n){
+                var entry=receipt("conflict-"+n)
+                compare(entry.output,"both")
+                absent(entry,"inboxRequested")
+                absent(entry,"checklistTarget")
+            })
+        }
+        function test_invalid_destinations_cannot_be_written(){
+            var writes=bridge.attempts, bad=[false,1,"",[],{}, {id:"org.example.Planner",name:"旅行"}]
+            verify(Targets.valid(markdown()))
+            verify(Targets.valid(provider()))
+            verify(Targets.equal(null,undefined))
+            verify(!Targets.valid(null) && !Targets.valid(undefined))
+            var longest=Object.assign(provider(),{id:"a.b."+Array(77).join("c"),name:Array(25).join("🗓")})
+            verify(Targets.valid(longest))
+            for(var id of ["org.example.Inbox","org.tandem.Other","a.b","a.b.3","a.b.c-d","a.b.c\n",longest.id+"d"])
+                bad.push(Object.assign(provider(),{id:id}))
+            for(var name of ["本机待办","Markdown 清单",""," 前","后 ","<b>","旅行\n清单","a\u00a0b","a\u202eb",
+                             "\u0378","\ud800","\ue000",longest.name+"x",1])
+                bad.push(Object.assign(provider(),{name:name}))
+            bad.push(Object.assign(markdown(),{name:"Markdown"}))
+            bad.push(Object.assign(provider(),{extra:true}))
+            for(var hash of [undefined,0,"",provider().binding.slice(1),provider().binding.toUpperCase(),Array(65).join("x")])
+                bad.push(Object.assign(provider(),{binding:hash}))
+            for(var value of bad){
+                verify(!Targets.valid(value) && !Targets.equal(value,value))
+                compare(Targets.copy(value),null)
+                compare(requestNote(task,true,value),"")
+                compare(requestList(task,true,value),"")
+            }
+            for(var flag of [false,undefined]){
+                compare(requestNote(task,flag,provider()),"")
+                compare(requestList(task,flag,provider()),"")
+            }
+            compare(bridge.attempts,writes)
+            verify(!receipt(task))
+            verify(!!requestNote(task,true,null) && !!requestList(task,true,null))
+            absent(receipt(task),"checklistTarget")
+            verify(receipt(task).inboxRequested===true)
+        }
         function test_write_failure_does_not_publish(){
             var before=JSON.stringify(bridge.blobs)
             bridge.writable=false
@@ -296,7 +403,8 @@ Item {
         function test_invalid_storage_data(){
             return [{tag:"empty string"},{tag:"truncated JSON"},{tag:"wrong container"},
                     {tag:"one damaged entry"},{tag:"duplicate task IDs"},{tag:"mismatched object IDs"},
-                    {tag:"malformed reminder"},{tag:"inconsistent reminder"}]
+                    {tag:"malformed reminder"},{tag:"inconsistent reminder"},
+                    {tag:"unrequested target"},{tag:"invalid binding"},{tag:"null target"}]
         }
         function test_invalid_storage(row){
             var ids=createPair(task)
@@ -320,6 +428,12 @@ Item {
                 saved.taskWantsList=false
                 lists[ids.list].taskInboxRequested=true
                 lists[ids.list].taskStatus="changed"
+            }else if(row.tag==="unrequested target"){
+                saved.taskChecklistTarget=lists[ids.list].taskChecklistTarget=provider()
+            }else if(row.tag==="invalid binding" || row.tag==="null target"){
+                saved.taskInboxRequested=lists[ids.list].taskInboxRequested=true
+                saved.taskChecklistTarget=lists[ids.list].taskChecklistTarget=
+                    row.tag==="null target" ? null : Object.assign(markdown(),{binding:"invalid"})
             }
             var rawNotes=JSON.stringify(notes),rawLists=JSON.stringify(lists)
             if(row.tag==="empty string")rawNotes=rawLists=""

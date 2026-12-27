@@ -12,10 +12,22 @@
 | 同一批选图 | 把这些图片加入本机待办 | 只用选中的图片生成清单，单独核对待办 |
 | 已设置图片索引 | 把差旅报销截图加入本机待办 | 按主题查找并复核，生成核对清单，再单独核对待办，不生成手记 |
 | 已打开任务生成的清单 | 把未完成项加入本机待办 | 直接核对当前清单，省去查找和生成步骤 |
+| 已设置图片索引 | 把差旅报销截图保存为 Markdown 清单 | 搜索、生成清单，单独核对可编辑文件的存放位置和内容 |
+| 手动选好图片 | 把选中的图片交给清单应用 | 列出通过核验的应用，选定一个后仅申请读取选图 |
+| 正在查看任务清单 | 把当前清单保存为 Markdown 清单 | 只核对还未勾选的项目，不再申请图片权限 |
+| 安装了开发者示例 | 把未完成项交给 net.example.Travel | 核对应用名称和编号后，向「出行备忘」申请创建副本 |
 
 说「整理这些图片」不会扩大到索引。点选方案时，助手会重新检查开着的清单、文件选区或索引授权。重新选择、同名替换或失去授权后，如有需要请重新打开助手。只有明确说出检索主题，助手才会为该主题提出搜索方案，即使文件窗口同时有选区。实际目录仍在下一页单独核对。
 
-这组短句由[本地规划器](../apps/desktop/qml/TaskGoal.js)处理。它根据桌面已接入的功能补齐必要步骤，并略去不可用的选项。明确指定的目标不可用时会说明原因。显示方案不授权读取，也不会写入。选择方案后，查找或读取、保存、本机待办创建仍按各自页面确认。新方案本身不会跨重启保存。
+这组短句由[本地规划器](../apps/desktop/qml/TaskGoal.js)处理。它根据桌面已接入的功能补齐必要步骤。点「清单应用」可以填入与选图、当前清单或示例检索对应的请求。点「分析」才查找应用，候选应用会在临时目录启动。发现请求不含图片、原始指令或清单内容。可以用应用全名或完整编号指定目标。遇到重名请使用编号，应用不可用时不会改选默认待办。
+
+方案页不授权读取或写入。核对选项后，查找或读取、保存、创建应用副本各自需要确认。保存前改成「仅手记」会取消后续应用复核。尚未保存的方案在重启后消失。
+
+### 重启后继续核对指定应用
+
+首次生成清单后点「核对 Markdown」，也可以取消，然后在助手里说「继续上次任务」。回执记住当时选定的应用编号、名称和软件摘要。再次点击核对会先重新查找应用，确认三者一致后才查询任务编号。如应用已经更新或卸载，请点「切换应用」重新选择。切换只对这次复核生效，不会改写历史回执。
+
+从已有清单直接发起的请求不会生成新的任务回执。可以再次打开该清单，向助手指定相同的应用，或从「本机待办 → 切换应用」进入。首次核对列出标题、所有未完成项和 Markdown 完整路径。只有点「确认保存」后，文稿目录中才会出现文件。
 
 ## 一句话整理报销并核对待办
 
@@ -111,7 +123,7 @@ python3 -IB services/aci/sdk/python/check_inbox.py apps/desktop
 python3 -IB services/aci/sdk/python/test_markdown_tasks.py
 python3 -IB apps/desktop/tests/test_checklist_apps.py
 python3 -B services/task-actions/test.py apps/desktop
-for suite in wishlists taskstores; do
+for suite in wishlists taskstores checklisttarget; do
     QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software qmltestrunner -input "apps/desktop/tests/tst_${suite}.qml"
 done
 TANDEM_TASK_CAPTURES="$HOME/task-captures" ./apps/desktop/tests/window-actions.sh tasks

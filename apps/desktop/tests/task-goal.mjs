@@ -8,7 +8,7 @@ function load(name) {
     vm.runInContext(fs.readFileSync(new URL('../qml/'+name+'.js',import.meta.url),'utf8'),scope,{filename:name+'.js'})
     return scope
 }
-const {propose}=load('TaskGoal')
+const {propose,needsApps}=load('TaskGoal')
 const {route}=load('TaskIntent')
 const {plan}=load('TaskPlan')
 const caps=Object.freeze({images:true,index:true,selected:2,hasSelection:true,currentList:false,inbox:true})
@@ -111,4 +111,109 @@ for(const text of [
     const result=ask(text,{},route,plan)
     if(result)blocked(result)
 }
-console.log('PASS offline goals, scoped choices, checklist prerequisites, checked search and legacy routing')
+
+// Only discovered identities may be carried into the next review. Selection
+// and current-list requests must not consult the image parser at all.
+const inbox={id:'org.example.Inbox',name:'本机待办',binding:'1'.repeat(64)}
+const markdown={id:'org.tandem.Markdown',name:'Markdown 清单',binding:'2'.repeat(64)}
+const travel={id:'net.example.Travel',name:'出行备忘',binding:'3'.repeat(64)}
+const apps=Object.freeze([inbox,markdown,travel].map(a=>Object.freeze(a)))
+const currentApps={...current,apps}
+function target(text,app,changes={},router=noSearch,planner=noSearch) {
+    assert.equal(needsApps(text),true,text)
+    const result=ask(text,{apps,...changes},router,planner)
+    assert.equal(result.choices.length,1,text+' '+result.question)
+    const c=result.choices[0]
+    assert.equal(c.id,'app-'+app.id)
+    assert.equal(c.label,app.name)
+    assert.ok(c.detail.includes(app.id))
+    assert.match(c.steps.at(-1),/核对未完成项/)
+    assert.deepEqual(c.intent.checklistTarget,app.id===inbox.id?undefined:app)
+    return c
+}
+for(const text of ['把这些图片保存为 Markdown 清单','把所选照片保存为markdown清单',
+                   '请帮我把选中的图片交给 MARKDOWN 清单。','把这些截图交给org.tandem.Markdown']){
+    const c=target(text,markdown)
+    assert.deepEqual(c.intent,{kind:'selection',output:'list',inbox:true,checklistTarget:markdown})
+    assert.match(c.steps.join(''),/所选 2 张.*生成清单.*单独核对/)
+    for(const state of [none,current,{hasSelection:false},{selected:0},{selected:151},
+                        {index:false},{images:false},{inbox:false}])blocked(ask(text,{apps,...state}))
+}
+assert.deepEqual(target('把选中的图片交给 net.example.Travel',travel).intent,
+                 {kind:'selection',output:'list',inbox:true,checklistTarget:travel})
+for(const [text,app] of [['把当前清单保存为 Markdown 清单',markdown],['把未完成项交给出行备忘',travel],
+                         ['把当前清单的未完成项交给 net.example.Travel',travel]]){
+    const c=target(text,app,currentApps)
+    assert.deepEqual(c.intent,{kind:'inbox-current',checklistTarget:app})
+    assert.doesNotMatch(c.steps.join(''),/检索|图片|生成清单/)
+    blocked(ask(text,{apps}))
+}
+const namedSearch='把差旅报销截图保存为 Markdown 清单'
+const listPrompt='查找差旅报销截图，整理成核对清单'
+for(const [text,app] of [[namedSearch,markdown],['把差旅报销截图交给出行备忘',travel]]){
+    const calls=[]
+    const c=target(text,app,none,(s,p)=>{calls.push(s);return route(s,p)},plan)
+    assert.deepEqual(c.intent,{kind:'search',prompt:listPrompt,inbox:true,checklistTarget:app})
+    assert.deepEqual({...plan(c.intent.prompt)},{query:'差旅报销图片',title:'差旅报销 · 核对清单',
+                                                output:'list',searchOnly:false})
+    assert.match(c.steps.join(''),/授权检索.*生成清单.*单独核对/)
+    assert.doesNotMatch(calls.join(''),/交给|Markdown|出行备忘|保存为|net\.example/)
+    for(const state of [{index:false},{images:false},{inbox:false}])
+        blocked(ask(text,{apps,...state},route,plan))
+    for(const changed of [{error:'no'},{inbox:true},{query:'全部图片'},{output:'both'},{searchOnly:true}])
+        blocked(ask(text,{apps},route,s=>s===listPrompt?{...plan(s),...changed}:plan(s)))
+}
+
+for(const [source,kind,state] of [['当前清单','inbox-current',currentApps],
+                                  ['选中的图片','selection',{apps}],['这些图片','selection',{apps}],
+                                  ['差旅报销截图','search',{...none,apps}]]){
+    const text='把'+source+'交给清单应用'
+    assert.equal(needsApps(text),true)
+    const isSearch=kind==='search'
+    const {choices}=ask(text,state,isSearch?route:noSearch,isSearch?plan:noSearch)
+    assert.deepEqual(choices.map(c=>c.id),apps.map(a=>'app-'+a.id))
+    choices.forEach(({label,detail,intent},i)=>{
+        assert.equal(label,apps[i].name)
+        assert.ok(detail.includes(apps[i].id))
+        assert.equal(intent.kind,kind)
+        assert.deepEqual(intent.checklistTarget,i===0?undefined:apps[i])
+        if(isSearch)assert.equal(intent.prompt,i===0?listPrompt+'，再把未完成项加入本机待办':listPrompt)
+    })
+    blocked(ask(text,{...state,apps:[]}))
+}
+const duplicate={...travel,id:'org.example.Other',binding:'4'.repeat(64)}
+const twins={...current,apps:[travel,duplicate]}
+blocked(ask('把未完成项交给出行备忘',twins))
+target('把未完成项交给 net.example.Travel',travel,twins)
+for(const bad of [undefined,null,[],[travel],[{...markdown,binding:''}],[markdown,markdown],
+                  [markdown,{...travel,name:'markdown清单'}],
+                  [...apps,...apps,...apps],[{...travel,name:'Markdown 清单'}]])
+    blocked(ask(namedSearch,{apps:bad}))
+const temporary={...travel,extra:'not part of the intent'}
+const observed=propose('把这些图片交给出行备忘',{...caps,apps:[temporary]},noSearch,noSearch)
+temporary.binding='new'
+assert.deepEqual({...observed.choices[0].intent.checklistTarget},travel)
+
+for(const text of ['把这些图片交给未知应用','把差旅报销截图交给 出行','把选中的图片交给 net.example.travel',
+                   '把当前清单交给','不要把这些图片交给出行备忘','把这些图片交给出行备忘和本机待办',
+                   '把差旅报销截图交给出行备忘，再分享给同事','把这些图片保存为 Markdown 清单并删除原图',
+                   '把未完成项交给 /tmp/出行备忘','把这些图片交给 net.example.Travel？',
+                   '把这些图片交给\u200b出行备忘','把当前清单交\n给出行备忘','把这些图片保存为未知清单']){
+    assert.equal(needsApps(text),true,text)
+    blocked(ask(text,{apps,currentList:true}))
+}
+for(const source of ['所有图片','当前目录的图片','这些发票截图','选中的三张图片','未选中的图片','上面的图片',
+                     '刚刚的截图','这些图片和其他图片','分享截图','删除截图','发票或报销截图',
+                     '自动确认截图','/tmp/发票截图','../截图','当前清单和已完成项','全部项目']){
+    blocked(ask('把'+source+'交给清单应用',{apps,currentList:true},route,plan))
+}
+for(const text of [null,'','继续上次任务','查看窗口','把选中的图片保存为清单','把选中的图片保存为一篇手记',
+                   '把选中的图片保存为手记并整理为清单',
+                   '把差旅报销截图保存为手记和核对清单，再把未完成项加入本机待办',
+                   '给选中的文件加上前缀「交给」','查找 Markdown 截图','把当前清单的未完成项加入本机待办']){
+    assert.equal(needsApps(text),false,text)
+    assert.equal(ask(text,{apps}),null,text)
+}
+assert.equal(needsApps(search),false)
+assert.deepEqual(one(ask(search,{apps},route,plan)),one(ask(search,{},route,plan)))
+console.log('PASS offline goals, scoped choices, app identity, checked search and legacy routing')

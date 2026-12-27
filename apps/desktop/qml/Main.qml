@@ -82,10 +82,10 @@ Item {
     InboxController {id:inboxRunner}
     readonly property alias inbox: inboxRunner
     readonly property bool inboxEnabled: taskCenterEnabled && inboxRunner.available
-    function openInbox(id){
+    function openInbox(id,target){
         if(!inboxEnabled || !active || active.appId!==id || !wishStore.isTaskList(id))return
         openPanel("inbox")
-        if(panel==="inbox")inboxRunner.begin(id)
+        if(panel==="inbox")inboxRunner.begin(id,target)
     }
     WishStore {id:wishStore}
     readonly property var labels: ({files:"文件",notes:"手记",settings:"设置",studio:"许愿画室",trash:"废纸篓",about:"关于 tandem OS",keys:"键盘快捷键",guide:"使用台前调度",launcher:"启动器"})
@@ -158,7 +158,7 @@ Item {
     // the validity binding has unwound, never during its own evaluation.
     onPanelChanged:if(panel!=="taskCenter" && taskOrigin)
         Qt.callLater(function(){if(panel!=="taskCenter")taskOrigin=null})
-    function openTasks(text,selection,selectedOutput,review,selectedInbox){
+    function openTasks(text,selection,selectedOutput,review,selectedInbox,checklistTarget){
         if(!taskCenterEnabled)return
         var source=taskView, refs=selection || []
         if(refs.length && (!source || refs!==source.taskSelection || !source.verifyTaskSelection())){
@@ -170,11 +170,11 @@ Item {
         if(panel!=="taskCenter")return
         taskOrigin=refs.length?{view:source,epoch:source.taskEpoch}:null
         if(panel!=="taskCenter")return
-        taskRunner.prepare(prompt,refs,selectedOutput,selectedInbox)
+        taskRunner.prepare(prompt,refs,selectedOutput,selectedInbox,checklistTarget)
         // Only transfer an intent. Authorization always needs a second,
         // deliberate action in the foreground task center.
         if(review===true && panel==="taskCenter" && taskRunner.prompt)
-            taskRunner.submit(taskRunner.prompt)
+            taskRunner.submit(taskRunner.prompt,checklistTarget)
     }
     // Only the view that opened a discovery session may release its rows.
     // A settings window can stay open behind Control Center.

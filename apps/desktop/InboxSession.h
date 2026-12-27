@@ -59,7 +59,9 @@ class InboxSession final : public QObject {
                 name.trimmed().isEmpty() || name.size() > 48 || checked.contains(key) ||
                 !digest.match(pin).hasMatch()) return failed();
             checked.insert(key, pin);
-            apps.append(QVariantMap{{"id",key},{"name",name}});
+            // This fingerprint is a public package identity, never a grant.
+            // A resumed proposal must match a fresh catalog before a status call.
+            apps.append(QVariantMap{{"id",key},{"name",name},{"binding",pin}});
         }
         bindings = checked;
         stop();

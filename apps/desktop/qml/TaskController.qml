@@ -2,6 +2,7 @@ import QtQuick 2.15
 import QtQuick.Window 2.15
 import "TaskPlan.js" as Plan
 import "TaskReceipts.js" as Receipts
+import "ChecklistTarget.js" as Target
 
 // The desktop owns every object and gesture. The broker sees only an opaque
 // task and revision. No saved reference carries permission to run a new task.
@@ -15,11 +16,13 @@ Item {
     property var selection: []
     property string selectedOutput: "note"
     property bool selectedInbox:false
+    property var selectedTarget:null
+    property var checklistTarget:null
     property bool inboxPlanned:false
     readonly property bool inboxStep: inboxPlanned && !searchOnly && output!=="note"
     readonly property string selectionPrompt: "把选中的图片按日期整理成"+
         (selectedOutput==="both"?"手记和核对清单":selectedOutput==="list"?"核对清单":"手记")+
-        (selectedInbox?"，再把未完成项加入本机待办":"")
+        (selectedInbox?(selectedTarget?"，再单独核对"+selectedTarget.name:"，再把未完成项加入本机待办"):"")
     property string query: ""
     property string rootName: ""
     property string error: ""
@@ -57,19 +60,25 @@ Item {
         }
         permit="";grant="";indexRevision="";directoryKey="";rootName=""
         searchTag="";references=[];items=[];reviewed=false;skipped=0
-        task="";revision="";body="";query="";labels=[];noteBody="";resuming=false;inboxPlanned=false
+        task="";revision="";body="";query="";labels=[];noteBody="";resuming=false;inboxPlanned=false;checklistTarget=null
     }
     function cancel(){
         phase="idle";reset()
         noteId="";receiptId="";output="note";error="";prompt="";title=""
-        if(desk.panel!=="taskCenter"){selection=[];selectedInbox=false}
+        if(desk.panel!=="taskCenter"){selection=[];selectedInbox=false;selectedTarget=null}
     }
-    function prepare(text,sources,wanted,wantsInbox){
+    function prepare(text,sources,wanted,wantsInbox,target){
         if(!foreground)return
         cancel()
         selection=Array.isArray(sources)?JSON.parse(JSON.stringify(sources)):[]
         selectedOutput=selection.length && (wanted==="list" || wanted==="both")?wanted:"note"
         selectedInbox=selectedOutput!=="note" && wantsInbox===true
+        selectedTarget=selectedInbox?Target.copy(target):null
+        if(selection.length && target!=null && !selectedTarget){
+            selectedInbox=false
+            selection=[]
+            return fail("应用信息已失效。请重新选择图片和清单应用。")
+        }
         prompt=selection.length?selectionPrompt:String(text || "")
     }
     function fail(message){
@@ -87,8 +96,9 @@ Item {
                 fileIndex.grantId===grant && fileIndex.revision===indexRevision &&
                 fileIndex.root===rootName && directoryKey && fileIndex.directoryKey(rootName)===directoryKey
     }
-    function submit(text){
+    function submit(text,target){
         if(!foreground || busy)return
+        var requested=selection.length?selectedTarget:target
         cancel()
         prompt=text
         var plan=selection.length ? {query:"仅所选 "+selection.length+" 张图片",output:selectedOutput,inbox:selectedInbox,
@@ -96,12 +106,20 @@ Item {
                                   : Plan.plan(text)
         if(plan.error)return fail(plan.error)
         if(!available)return fail("任务服务尚未安装")
+        // Do not smuggle an application name through the search parser. A
+        // live choice travels separately, only with the matching list plan.
+        if(requested!=null){
+            if(!Target.valid(requested) || plan.output!=="list" || plan.searchOnly!==false ||
+               (!selection.length && plan.inbox===true) || !desk.inboxEnabled)
+                return fail("清单应用或整理方案已变化，请重新选择。")
+            checklistTarget=Target.copy(requested)
+        }
         if(plan.inbox===true && !desk.inboxEnabled)
             return fail("本机待办暂不可用。可以去掉待办这一步，只整理图片。")
         if(!fileIndex.online || !fileIndex.root || !fileIndex.grantId)
             return fail("请先在文件中设置搜索索引")
         query=plan.query;searchOnly=plan.searchOnly;output=plan.output || "note"
-        inboxPlanned=plan.inbox===true
+        inboxPlanned=plan.inbox===true || !!checklistTarget
         title=desk.library.availableName("notebook",plan.title.slice(0,64),"")
         rootName=fileIndex.root
         grant=fileIndex.grantId
@@ -173,7 +191,7 @@ Item {
         var entry=history.find(function(row){return row.taskId===id})
         if(!entry)return fail("上次任务已变化，请从历史记录重新选择")
         cancel()
-        selection=[];selectedInbox=false
+        selection=[];selectedInbox=false;selectedTarget=null
         receiptId=id;output=entry.output;phase="saved"
     }
     function reviewInbox(){
@@ -187,19 +205,22 @@ Item {
         // Showing the exact A2UI document closes this sheet and revokes the
         // search grant. A new foreground session checks live Inbox state.
         var id=list.id, previousSpace=desk.spaceIndex, record=store.records[id]
+        if(!record || !Target.equal(record.taskChecklistTarget,item.checklistTarget))
+            return fail("清单应用已变化，请重新核对。")
+        var target=Target.copy(item.checklistTarget)
         var existing=desk.lookup(id)
         if(existing && (existing.closing || existing.space!==previousSpace)){
-            desk.toast("请在清单所在的桌面打开本机待办，重新核对未完成项")
+            desk.toast(target?"请回到清单所在的桌面后再核对应用。":"请在清单所在的桌面打开本机待办，重新核对未完成项")
             return
         }
         var window=desk.showApp(id)
         if(!window || window!==desk.active || window.closing || !window.visible || window.minimized ||
            previousSpace!==desk.spaceIndex || store.records[id]!==record || !desk.inboxEnabled ||
            desk.panel || !control.Window.window || !control.Window.window.active){
-            desk.toast("请在当前清单中打开本机待办，重新核对未完成项")
+            desk.toast(target?"请重新打开任务回执，核对所选应用。":"请在当前清单中打开本机待办，重新核对未完成项")
             return
         }
-        desk.openInbox(id)
+        desk.openInbox(id,target)
     }
     function openList(){
         var item=recent
@@ -217,6 +238,7 @@ Item {
         reset()
         resuming=true;task=entry.taskId;noteId=entry.id;receiptId=task
         inboxPlanned=entry.inboxRequested===true
+        checklistTarget=Target.copy(entry.checklistTarget)
         revision=taskSession.newId();output="list";title=note.name.slice(0,72)
         searchOnly=false;reviewed=true;error="";labels=Plan.labels(note.sources)
         formatPreview();expiry.restart();phase="draft"
@@ -226,6 +248,7 @@ Item {
         if(resuming){
             var n=desk.library.get(noteId)
             return output==="list" && status()==="created" && n.taskWantsList && listStatus()==="missing" &&
+                Target.equal(n.taskChecklistTarget,checklistTarget) &&
                 JSON.stringify(Plan.labels(n.sources))===JSON.stringify(labels)
         }
         return current() && references.length===labels.length &&
@@ -303,7 +326,7 @@ Item {
             permit=""
             if(!validProposal() || (output==="both" && status()!=="created") || listStatus()!=="missing")
                 return taskSession.answer("stale",0)
-            var listId=desk.wishes.createTaskList(task,title,labels,inboxStep)
+            var listId=desk.wishes.createTaskList(task,title,labels,inboxStep,inboxStep?checklistTarget:null)
             if(!listId)error=desk.wishes.taskListError
             return taskSession.answer(listId?"created":"failed",0)
         }
@@ -338,7 +361,8 @@ Item {
            phase==="saving" && output!=="list" && permit===name){
             permit=""
             if(!validProposal())return taskSession.answer("stale",0)
-            noteId=desk.library.createTaskNote(title,noteBody,references,task,output==="both",inboxStep)
+            noteId=desk.library.createTaskNote(title,noteBody,references,task,output==="both",inboxStep,
+                                               inboxStep?checklistTarget:null)
             if(noteId && output==="both")permit="lists.create"
             if(!noteId)error=desk.library.error
             return taskSession.answer(noteId?"created":"failed",0)

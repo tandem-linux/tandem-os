@@ -1,5 +1,6 @@
 import QtQuick 2.15
 import "WishEngine.js" as Engine
+import "ChecklistTarget.js" as Targets
 
 Item {
     id: store
@@ -10,6 +11,8 @@ Item {
     property var savedWindows: ({})
     property var documents: []
     property var taskDocuments: []
+    // TaskReceipts is also run as standalone JavaScript, without QML imports.
+    readonly property var checklistTargets: Object.freeze({copy:Targets.copy,equal:Targets.equal})
     property string taskListError: ""
     property var taskEditors: []
     property bool writingTask: false
@@ -88,6 +91,8 @@ Item {
                     if(d.taskInboxRequested!==undefined && (d.taskInboxRequested!==true || !d.taskId ||
                        d.taskStatus!=="created" || typeof d.taskCreated!=="number" ||
                        d.taskCreated!==d.modified))throw Error("invalid task reminder")
+                    if(d.taskChecklistTarget!==undefined &&
+                       (d.taskInboxRequested!==true || !Targets.valid(d.taskChecklistTarget)))throw Error("invalid checklist target")
                     if(d.taskId!==undefined){
                         if(controlled(id) || d.id!==id || typeof d.taskId!=="string" || !d.taskId || tasks[d.taskId] ||
                            ["created","changed","undone"].indexOf(d.taskStatus)<0)throw Error("invalid task")
@@ -196,6 +201,7 @@ Item {
         var next=JSON.parse(JSON.stringify(doc))
         // Taking over is permanent, even if every check and title is reverted.
         delete next.taskInboxRequested
+        delete next.taskChecklistTarget
         next.taskStatus="changed";next.modified=Date.now()
         return next
     }
@@ -211,10 +217,11 @@ Item {
             return true
         } finally {writingTask=false}
     }
-    function createTaskList(taskId,title,labels,inboxRequested){
+    function createTaskList(taskId,title,labels,inboxRequested,checklistTarget){
         taskListError=""
         if(!savedPayload){taskListError="清单资料无法读取，已停止写入";return ""}
-        if(inboxRequested!==undefined && typeof inboxRequested!=="boolean"){
+        if((inboxRequested!==undefined && typeof inboxRequested!=="boolean") ||
+           (checklistTarget!=null && (inboxRequested!==true || !Targets.valid(checklistTarget)))){
             taskListError="请重新核对清单的待办选项";return ""
         }
         title=listText(title,72)
@@ -232,6 +239,7 @@ Item {
             var old=records[previous.id]
             if(previous.status==="created" && previous.title===title && items.length===progress(previous.id).total &&
                (old.taskInboxRequested===true)===(inboxRequested===true) &&
+               Targets.equal(old.taskChecklistTarget,checklistTarget) &&
                items.every(function(label,n){return old.components[n+1].component.CheckBox.label.literalString===label}))
                 return previous.id
             taskListError="这次任务已有清单记录，请到许愿画室查看";return ""
@@ -252,6 +260,7 @@ Item {
         var doc={id:id,title:title,taskId:taskId,taskStatus:"created",taskCreated:now,modified:now,
                  components:parts,data:data,root:"root"}
         if(inboxRequested===true)doc.taskInboxRequested=true
+        if(checklistTarget!=null)doc.taskChecklistTarget=Targets.copy(checklistTarget)
         return commitList(doc)?id:""
     }
     function trackTaskEdit(editor,id,active){
@@ -271,6 +280,7 @@ Item {
         }
         var next=Object.assign({},records[id],{taskStatus:"undone",modified:Date.now()})
         delete next.taskInboxRequested
+        delete next.taskChecklistTarget
         if(!commitList(next))return false
         var frame=desk.lookup(id)
         if(frame)desk.close(frame)
@@ -301,6 +311,7 @@ Item {
                 if(!doc || doc.taskStatus!=="created")return
                 if(!store.commitList(store.changedList(doc))){
                     delete doc.taskInboxRequested
+                    delete doc.taskChecklistTarget
                     doc.taskStatus="changed"
                     store.publish()
                     desk.toast(store.taskListError)

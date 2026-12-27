@@ -112,7 +112,16 @@ Item {
             compare(wishes.taskList(task).status,"changed")
         }
         function test_no_model(){
-            var id=create()
+            var target={id:"org.example.Planner",name:"旅行清单",binding:Array(65).join("f")}
+            var id=wishes.createTaskList(task,label,labels,true,target)
+            verify(!!id,wishes.taskListError)
+            reload()
+            var doc=wishes.records[id]
+            compare(doc.taskChecklistTarget.binding,target.binding)
+            var visibleData=JSON.stringify([doc.components,doc.data,wishes.documents,wishes.taskDocuments,
+                                             wishes.rows(id),wishes.taskList(task),wishes.savedWindows])
+            for(var value of ["taskChecklistTarget",target.id,target.name,target.binding])
+                verify(visibleData.indexOf(value)<0)
             pane=studioModel.createObject(desk);verify(!!pane)
             for(var i=0;i<2;i++){
                 wishStream.onDevice=!!i
@@ -127,6 +136,28 @@ Item {
             verify(wishes.undoTaskList(task))
             findChild(pane,"wishTaskOpen_"+id).clicked()
             compare(wishes.taskList(task).status,"changed")
+            verify(bridge.saved.indexOf("taskChecklistTarget")<0)
+        }
+        function test_named_reminder_takeover_data(){
+            return [{tag:"check"},{tag:"add"},{tag:"rename"},{tag:"pin"},{tag:"undo"}]
+        }
+        function test_named_reminder_takeover(row){
+            var target={id:"org.tandem.Markdown",name:"Markdown 清单",binding:Array(65).join("a")}
+            var id=wishes.createTaskList(task,label,labels,true,target)
+            verify(!!id,wishes.taskListError)
+            bridge.writable=false
+            verify(!wishes.undoTaskList(task))
+            compare(wishes.records[id].taskChecklistTarget.binding,target.binding)
+            bridge.writable=true
+            if(row.tag==="check")wishes.setValue(id,"/task_0",true)
+            if(row.tag==="add")verify(wishes.addTask(id,"车站"))
+            if(row.tag==="rename")verify(wishes.renameTaskList(id,"新标题"))
+            if(row.tag==="pin"){widgets.shown=[id];widgets.shown=[]}
+            if(row.tag==="undo")verify(wishes.undoTaskList(task))
+            reload()
+            compare(wishes.taskList(task).status,row.tag==="undo"?"undone":"changed")
+            verify(bridge.saved.indexOf("taskChecklistTarget")<0)
+            verify(bridge.saved.indexOf("taskInboxRequested")<0)
         }
         function test_local_edit(){
             var id=create()

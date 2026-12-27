@@ -4,12 +4,64 @@ function blocked(reason) {
     return {question:reason, choices:[]}
 }
 
+// This guard is intentionally wider than the accepted grammar. Incomplete,
+// negated or unknown destinations must not fall through to a window model.
+function needsApps(text) {
+    if(typeof text!=="string")return false
+    var s=text.replace(/[\s\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g,"")
+    if(/^(?:请)?(?:帮我)?给(?:当前)?(?:选中的|所选的?|已选的?)文件加上?前缀「[^」]+」。?$/.test(s))return false
+    if(/交给|清单应用/.test(s))return true
+    var pos=s.indexOf("保存为")
+    if(pos<0)return /(?:加入|存为|保存到).*markdown清单/i.test(s)
+    // Preserve the original local note/list output and compound commands.
+    var tail=s.slice(pos+3).replace(/[。！!.]+$/,"").replace(/[吧呗]$/,"")
+        .replace(/[，,](?:再|然后|并)[把将]未完成项加入本机待办$/,"")
+    var local="(?:一?[篇份个条])?(?:带(?:有)?(?:原图|图片|来源)(?:引用|链接)?的?)?(?:手记|笔记|核对清单|待办清单|检查清单|清单|待办)(?:草稿)?"
+    var pair="[，,]?(?:以及|同时|并且|然后|并|再|和|与|及|、)(?:再|同时)?"+
+        "(?:整理成|整理为|汇总成|汇总为|做成|制作成|制作|建成|转成|生成|创建|新建|写成|写入|写|做|建|列成|列出|记成|记到|存成|存为|保存为)?"
+    return !new RegExp("^"+local+"(?:"+pair+local+")?$").test(tail)
+}
+
+function appGoal(s) {
+    var match=/^把(.+?)(?:交给|保存为) *(.+)$/.exec(s)
+    if(!match)return null
+    var source=match[1], target=match[2]
+    if(/^(?:当前清单(?:的未完成项)?|未完成项)$/.test(source))
+        return {source:"current",app:target}
+    if(/^(?:这些|选中的|所选的?)(?:图片|照片|截图)$/.test(source))
+        return {source:"selection",app:target}
+    var image=/^([\u3400-\u4dbf\u4e00-\u9fffA-Za-z0-9_ -]+)(截图|图片|照片)$/.exec(source)
+    if(!image)return null
+    return {source:"search",app:target,topic:image[1],noun:image[2]}
+}
+
+// Copy only the address supplied by discovery. Never construct a target
+// from the user's words or default to a different app on a failed lookup.
+function destinations(target,apps) {
+    if(!apps || !apps.length || apps.length>8)return []
+    var generic=target==="清单应用", markdown=/^markdown *清单$/i.test(target)
+    var byId=/^[A-Za-z][A-Za-z0-9]*(?:\.[A-Za-z][A-Za-z0-9]*){2,}$/.test(target)
+    var matches=[]
+    for(var i=0;i<apps.length;i++){
+        var a=apps[i]
+        if(!a || typeof a.id!=="string" || !a.id.trim() || typeof a.name!=="string" ||
+           !a.name.trim() || typeof a.binding!=="string" || !a.binding.trim())return []
+        for(var j=0;j<i;j++)if(apps[j].id===a.id)return []
+        if(markdown && a.id!=="org.tandem.Markdown" && /^markdown *清单$/i.test(a.name))return []
+        if(target==="本机待办" && a.name===target && a.id!=="org.example.Inbox")return []
+        if(generic || (markdown?a.id==="org.tandem.Markdown":byId?a.id===target:a.name===target))
+            matches.push({id:a.id,name:a.name,binding:a.binding})
+    }
+    return matches
+}
+
 // Match only the new shorthand. Leave complete commands and everything
 // outside this grammar to TaskIntent, including explicit compound requests.
-function goal(text) {
+function goal(text,apps) {
     if(typeof text!=="string" || text.length>200 ||
        /[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/.test(text))return null
     var s=text.trim().replace(/^(?:请)?(?:帮我)?/,"").replace(/。$/,"")
+    if(apps)return appGoal(s)
     if(s==="整理一下")return {source:"context"}
     if(/^整理(?:一下)?(?:这些|选中的|所选的?)(?:图片|照片|截图)$/.test(s))
         return {source:"selection"}
@@ -26,6 +78,8 @@ function searchIntent(request,route,plan) {
     // particular do not let the normal query parser strip an action verb or
     // turn a demonstrative, partial selection or "all" into a wider search.
     var topic=request.topic
+    if(request.app && /上面|前面|所示|眼前|这些|它们|本次|现有|刚拍|刚看|^(?:this|these|those|above|current)\b/i.test(topic))
+        return null
     if(!topic || topic!==topic.trim() || typeof route!=="function" || typeof plan!=="function" ||
        /这(?!周|个月)|那|^此|选|挑|勾|当前|刚才|上述|刚刚|全部|所有|我的|本地|本机|图片|截图|照片|文件|查找|查看|找出|搜索|检索|整理|筛选|收集|列出|做成|创建|加入|生成|添加|导入|继续|然后|之前|完成/.test(topic.replace(/ /g,"")))
         return null
@@ -36,13 +90,21 @@ function searchIntent(request,route,plan) {
     var original=plan(source), query=plan(simple.prompt)
     if(!original || original.error || original.searchOnly!==true || !original.query || original.query==="图片" ||
        !query || query.error || query.searchOnly!==true || query.query!==original.query)return null
-    var prompt=simple.prompt+"，整理成核对清单，再把未完成项加入本机待办"
+    var list=simple.prompt+"，整理成核对清单"
+    var prompt=list+"，再把未完成项加入本机待办"
     var intent=route(prompt,plan)
     if(!intent || intent.kind!=="search" || intent.inbox!==true || intent.prompt!==prompt)return null
     var checked=plan(intent.prompt)
     if(!checked || checked.error || checked.query!==query.query || checked.searchOnly!==false ||
        checked.output!=="list" || checked.inbox!==true)return null
-    return {query:checked.query,intent:{kind:"search",prompt:intent.prompt,inbox:true}}
+    // The compound grammar above imposes stricter source limits than a
+    // local search. For named targets the task itself creates only a list.
+    if(request.app){
+        var local=plan(list)
+        if(!local || local.error || local.query!==query.query || local.searchOnly!==false ||
+           local.output!=="list" || local.inbox)return null
+    }
+    return {query:checked.query,list:list,intent:{kind:"search",prompt:intent.prompt,inbox:true}}
 }
 
 // Walk prerequisites in order. A missing prerequisite removes the entire
@@ -59,9 +121,17 @@ function resolve(recipes,id,steps) {
 }
 
 function propose(text,caps,route,plan) {
-    var request=goal(text)
-    if(!request)return null
+    var named=needsApps(text), request=goal(text,named)
+    if(!request)return named?blocked("请单独说明来源和清单应用，例如“把这些图片交给清单应用”。"):null
     caps=caps || {}
+    var apps=[]
+    if(named){
+        if(caps.inbox!==true)return blocked("清单应用暂不可用。")
+        apps=destinations(request.app,caps.apps)
+        if(!apps.length)return blocked("未找到可用的清单应用。请核对应用名称或完整 ID。")
+        if(request.app!=="清单应用" && apps.length!==1)
+            return blocked("发现同名清单应用，请使用完整应用 ID 指定目标。")
+    }
     var n=caps.selected, source=request.source
     if(source==="context"){
         if(caps.hasSelection===false && n===0 && caps.currentList===true){
@@ -72,7 +142,8 @@ function propose(text,caps,route,plan) {
     var current=source==="current", search=null
     if(source==="search"){
         search=searchIntent(request,route,plan)
-        if(!search)return blocked("请明确要查找的图片，例如“把差旅报销截图加入本机待办”。如需使用选区，请说“把这些图片加入本机待办”。")
+        if(!search)return blocked(named?"请明确图片主题，或在「文件」中选好图片后说“把这些图片交给清单应用”。":
+            "请明确要查找的图片，例如“把差旅报销截图加入本机待办”。如需使用选区，请说“把这些图片加入本机待办”。")
     }
     var valid=caps.hasSelection===true && typeof n==="number" && n>=1 && n<=150 && n===Math.floor(n)
     var imageError=caps.images!==true?"图片任务暂不可用。":
@@ -90,6 +161,20 @@ function propose(text,caps,route,plan) {
         inbox:{needs:[current?"current":"list"],label:"本机待办",
             detail:current?"沿用已有清单，保留勾选状态":"先生成清单，再单独核对待办",
             step:"单独核对未完成项",missing:caps.inbox===true?"":"本机待办暂不可用。"}
+    }
+    if(named){
+        var path=[], failure=resolve(recipes,"inbox",path)
+        if(failure)return blocked(failure)
+        var options=apps.map(function(app){
+            var builtin=app.id==="org.example.Inbox"
+            var action=current?{kind:"inbox-current"}:
+                search?{kind:"search",prompt:builtin?search.intent.prompt:search.list,inbox:true}:
+                       {kind:"selection",output:"list",inbox:true}
+            if(!builtin)action.checklistTarget=app
+            return {id:"app-"+app.id,label:app.name,detail:app.id,steps:path.slice(),intent:action}
+        })
+        var subject=current?"当前清单的未完成项":search?"“"+search.query+"”的清单":"所选 "+n+" 张图片的清单"
+        return {question:subject+(options.length>1?"要交给哪个应用？":"要交给「"+apps[0].name+"」吗？"),choices:options}
     }
     var ids=request.target?[request.target]:["note","list","both","inbox"]
     var choices=[],reason=""

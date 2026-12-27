@@ -4,6 +4,7 @@ import QtQuick.Window 2.15
 import "TaskIntent.js" as Intent
 import "TaskPlan.js" as Plan
 import "TaskGoal.js" as Goal
+import "ChecklistTarget.js" as Target
 
 Glass {
     id: sheet
@@ -37,6 +38,8 @@ Glass {
     property var listRecord:null
     property string lastTask:""
     property var proposal:null
+    property var appLookup:null
+    readonly property var checklistChannel:desk.inbox.channel
     readonly property bool indexReady: typeof fileIndex!=="undefined" && !!fileIndex &&
         fileIndex.online && !!fileIndex.root && !!fileIndex.grantId
     function sameList(){
@@ -46,16 +49,79 @@ Glass {
     }
     // No paths, OCR results or task contents enter the planner. Only a live
     // view can provide the references, after the user has picked an output.
-    function propose(){
+    function propose(apps){
         return Goal.propose(field.text,{
             images:desk.taskCenterEnabled,index:indexReady,inbox:desk.inboxEnabled,
+            apps:apps,
             selected:bound && origin.taskScopeCurrent()?origin.taskSelection.length:0,
             hasSelection:!!origin && !!origin.selected.length,currentList:sameList()
         },Intent.route,Plan.plan)
     }
     function offerGoal(){
         if(!visible || busy || desk.panel!=="assistant" || field.text.length>160)return false
-        var result=propose()
+        if(appLookup)return true
+        if(Goal.needsApps(field.text)){
+            if(!desk.inboxEnabled || !desk.inbox.canSwitch || !Window.active){
+                feedback="当前无法查找清单应用。请稍后再试。"
+                return true
+            }
+            // No request text or document is sent when inspecting packages.
+            appLookup={text:field.text,focus:desk.active,space:desk.spaceIndex,
+                       grant:indexReady?fileIndex.grantId:"",revision:indexReady?fileIndex.revision:"",
+                       selected:bound,hasList:sameList()}
+            feedback="正在核对已安装的清单应用…"
+            checklistChannel.discoverApps()
+            return true
+        }
+        return showPlan(null)
+    }
+    function cancelLookup(){
+        if(!appLookup)return
+        appLookup=null
+        checklistChannel.stop()
+    }
+    readonly property bool lookupCurrent:!appLookup || (visible && !busy && Window.active &&
+        desk.panel==="assistant" && desk.inboxEnabled && desk.active===appLookup.focus &&
+        desk.spaceIndex===appLookup.space && appLookup.text===field.text &&
+        appLookup.grant===(indexReady?fileIndex.grantId:"") &&
+        appLookup.revision===(indexReady?fileIndex.revision:"") &&
+        appLookup.selected===bound && appLookup.hasList===sameList())
+    onLookupCurrentChanged:{
+        if(!lookupCurrent && appLookup){
+            var revoked=appLookup
+            revoked.invalid=true
+            Qt.callLater(function(){
+                if(revoked===sheet.appLookup){sheet.cancelLookup();sheet.staleGoal()}
+            })
+        }
+    }
+    Connections {
+        target:sheet.checklistChannel
+        ignoreUnknownSignals:true
+        function onDiscovered(rows){
+            if(!sheet.appLookup)return
+            if(sheet.appLookup.invalid || !sheet.lookupCurrent){
+                sheet.cancelLookup()
+                return sheet.staleGoal()
+            }
+            sheet.appLookup=null
+            var apps=[]
+            for(var i=0;rows && i<rows.length;i++){
+                var row=rows[i]
+                if(row.id==="org.example.Inbox" && row.name==="本机待办")
+                    apps.push({id:row.id,name:row.name,binding:row.binding})
+                else if(Target.valid(row))apps.push(Target.copy(row))
+            }
+            if(!sheet.showPlan(apps))sheet.staleGoal()
+        }
+        function onResult(status,total){
+            if(!sheet.appLookup)return
+            sheet.cancelLookup()
+            sheet.feedback="未能核对应用，请重新分析。"
+        }
+    }
+    function showPlan(apps){
+        var result=propose(apps)
         if(!result)return false
         feedback=""
         if(!result.choices.length){
@@ -64,7 +130,7 @@ Glass {
             return true
         }
         var kind=result.choices[0].intent.kind
-        proposal={text:field.text,plan:result,kind:kind,focus:desk.active,space:desk.spaceIndex,
+        proposal={text:field.text,plan:result,kind:kind,apps:apps,focus:desk.active,space:desk.spaceIndex,
                   grant:indexReady?fileIndex.grantId:"",revision:indexReady?fileIndex.revision:""}
         return true
     }
@@ -90,14 +156,14 @@ Glass {
         if(!proposal || !visible || busy || desk.panel!=="assistant")return
         if(proposal.invalid || !planCurrent || field.text!==proposal.text)return staleGoal()
         var candidate=proposal.plan.choices.find(function(c){return c.id===id})
-        var current=propose()
+        var current=propose(proposal.apps)
         var choice=current && current.choices.find(function(c){return c.id===id})
         if(!choice || !candidate || JSON.stringify(choice)!==JSON.stringify(candidate))return staleGoal()
         var intent=choice.intent
         proposal=null
         if(intent.kind==="inbox-current")continueTask(intent)
-        else if(intent.kind==="selection")forSelection(intent.output,true,intent.inbox)
-        else if(intent.kind==="search")desk.openTasks(intent.prompt,[],undefined,true)
+        else if(intent.kind==="selection")forSelection(intent.output,true,intent.inbox,intent.checklistTarget)
+        else if(intent.kind==="search")desk.openTasks(intent.prompt,[],undefined,true,intent.inbox,intent.checklistTarget)
     }
     function latest(){
         var history=desk.tasks.history
@@ -125,7 +191,7 @@ Glass {
             feedback="请先打开要核对的任务清单，完成编辑后再打开助手。"
             return
         }
-        desk.openInbox(listOrigin.appId)
+        desk.openInbox(listOrigin.appId,intent.checklistTarget)
     }
     readonly property bool renameBound: !!origin && desk.taskView===origin && origin.renameScope &&
                                         origin.renameEpoch===renameEpoch && !!origin.renameSelection.length
@@ -138,12 +204,12 @@ Glass {
         field.forceActiveFocus()
         field.selectAll()
     }
-    function forSelection(output,review,inbox){
+    function forSelection(output,review,inbox,target){
         if(!bound || !origin.verifyTaskSelection()){
             feedback="请先在「文件」已建索引的目录里选中图片，再打开助手。本次没有搜索其他图片。"
             return
         }
-        desk.openTasks("",origin.taskSelection,output,review,inbox)
+        desk.openTasks("",origin.taskSelection,output,review,inbox,target)
     }
     function fileAction(intent){
         var moving=intent.kind==="move" || intent.kind==="move-undo"
@@ -190,6 +256,7 @@ Glass {
         }
     }
     onVisibleChanged: {
+        cancelLookup()
         proposal=null
         if(visible){
             listOrigin=currentList()
@@ -277,13 +344,13 @@ Glass {
                     (sheet.modelReady?"查找图片、整理手记，或调整窗口":"查找图片、整理手记或清单"):"想怎么整理桌面？"
                 Accessible.name:placeholderText
                 onAccepted:sheet.submit()
-                onTextChanged:{sheet.proposal=null;sheet.feedback=""}
+                onTextChanged:{sheet.cancelLookup();sheet.proposal=null;sheet.feedback=""}
             }
             TileButton {
                 objectName:"local-assistant-submit"
                 x:parent.width-82;y:8;width:74;height:38;radius:11
                 text:"分析";bold:true;selected:true;activeColor:hovered ? "#245eac" : "#356eb6"
-                enabled:sheet.canSubmit && !!field.text.trim() && !sheet.proposal
+                enabled:sheet.canSubmit && !!field.text.trim() && !sheet.proposal && !sheet.appLookup
                 onClicked:sheet.submit()
             }
         }
@@ -324,6 +391,10 @@ Glass {
                     .concat(sheet.bound || desk.inboxEnabled?[["先看方案",
                         sheet.origin && sheet.origin.selected.length?"帮我整理一下":sheet.listOrigin?"把未完成项加入本机待办":
                         "把差旅报销截图加入本机待办","plan"]]:[])
+                    .concat(desk.inboxEnabled && desk.inbox.canSwitch?[["清单应用",
+                        sheet.listOrigin?"把当前清单交给清单应用":
+                        sheet.origin && sheet.origin.selected.length?"把选中的图片交给清单应用":
+                        "把差旅报销截图交给清单应用","apps"]]:[])
                 TileButton {
                     objectName:"local-task-"+modelData[2]
                     height:31;radius:11;px:sheet.width<380?12:13;text:modelData[0];fg:sheet.blue
@@ -361,7 +432,9 @@ Glass {
             objectName:"local-assistant-hint"
             x:24;y:renameSuggestions.y+(renameSuggestions.visible?renameSuggestions.height+13:6);px:13;height:Math.max(24,implicitHeight);color:desk.muted;width:parent.width-48
             elide:Text.ElideNone;wrapMode:Text.Wrap
-            text:sheet.feedback || (/本机待办/.test(field.text)?
+            text:sheet.feedback || (Goal.needsApps(field.text)?
+                "先核对可用应用，写入前还会逐项预览。也可以说“把差旅报销截图保存为 Markdown 清单”。":
+                /本机待办/.test(field.text)?
                 "本机待办会单独核对清单标题和未完成项，确认后才会创建。":
                 field.text==="继续上次任务"?"打开最近一次保存的任务回执。不会重新读取图片或自动执行。":
                 desk.moveAvailable && /移[动到至]/.test(field.text)?

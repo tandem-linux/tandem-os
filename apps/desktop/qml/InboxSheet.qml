@@ -137,7 +137,7 @@ Glass {
                     switch(sheet.phase){
                     case "discovering":return "正在查找本机应用…"
                     case "choosing":return "选择接收清单的应用"
-                    case "draft":return "核对 "+rows.count+" 项未完成待办"
+                    case "draft":return "核对 "+rows.count+(sheet.markdown?" 项清单内容":" 项未完成待办")
                     case "creating":return sheet.markdown?"正在保存 Markdown 清单…":"正在创建待办…"
                     case "created":return sheet.markdown?"已创建 Markdown 清单":"已创建 "+sheet.count+" 项待办"
                     case "changed":return sheet.markdown?"Markdown 文件已修改，无法撤销":"待办已修改，无法撤销"
@@ -174,7 +174,7 @@ Glass {
                         "本机待办中有 "+sheet.count+" 项。已保留你的修改，原清单不受影响。"
                     case "undone":return sheet.markdown?"独立文件已移至下方位置，原清单仍可使用。":
                         "本机待办已归档本次创建的项目，原清单仍可使用。"
-                    case "empty":return "清单中的项目已全部完成，无需创建待办。"
+                    case "empty":return "清单中的项目已全部完成，无需创建副本。"
                     case "error":return sheet.controller.error || "请检查本机待办是否可用，然后重新核对。"
                     default:return ""
                     }

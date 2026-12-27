@@ -1,4 +1,5 @@
 import QtQuick 2.15
+import "ChecklistTarget.js" as Targets
 
 Item {
     id: store
@@ -48,6 +49,8 @@ Item {
                 if(i.taskInboxRequested!==undefined && (i.taskInboxRequested!==true || i.taskWantsList!==true ||
                    i.taskReceipt!==i.id || i.taskUndone || i.trashed || i.parent!=="notebook" ||
                    typeof i.taskCreated!=="number" || i.taskCreated!==i.modified))return false
+                if(i.taskChecklistTarget!==undefined &&
+                   (i.taskInboxRequested!==true || !Targets.valid(i.taskChecklistTarget)))return false
                 if(i.taskId!==undefined){
                     if(i.type!=="note" || typeof i.taskId!=="string" || !i.taskId || tasks[i.taskId])return false
                     tasks[i.taskId]=true
@@ -141,12 +144,13 @@ Item {
     }
     // Write the document, source links and creation receipt in the same commit.
     // A retry of the same task must never create a second document.
-    function createTaskNote(title,body,refs,taskId,wantsList,inboxRequested) {
+    function createTaskNote(title,body,refs,taskId,wantsList,inboxRequested,checklistTarget) {
         if((inboxRequested!==undefined && typeof inboxRequested!=="boolean") ||
-           (inboxRequested===true && wantsList!==true)){
+           (inboxRequested===true && wantsList!==true) ||
+           (checklistTarget!=null && (inboxRequested!==true || !Targets.valid(checklistTarget)))){
             error="请重新核对清单的待办选项";return ""
         }
-        if(!taskId || !Array.isArray(refs) || !refs.length || !String(body||"").trim()){
+        if(typeof taskId!=="string" || !taskId || !Array.isArray(refs) || !refs.length || !String(body||"").trim()){
             error="草稿不完整，请重新查找";return ""
         }
         for(var i=0;i<entries.length;i++){
@@ -155,6 +159,7 @@ Item {
             if(!taskUndoable(previous.id) || previous.name!==title.trim() || previous.text!==body ||
                !!previous.taskWantsList!==!!wantsList ||
                (previous.taskInboxRequested===true)!==(inboxRequested===true) ||
+               !Targets.equal(previous.taskChecklistTarget,checklistTarget) ||
                JSON.stringify(previous.sources)!==JSON.stringify(refs)){
                 error="这份草稿已经保存或撤销，请查看手记";return ""
             }
@@ -169,6 +174,7 @@ Item {
                  taskCreated:now,taskReceipt:key,taskWantsList:!!wantsList}
         // A reminder for resuming a partial save, never an Inbox grant.
         if(inboxRequested===true)doc.taskInboxRequested=true
+        if(checklistTarget!=null)doc.taskChecklistTarget=Targets.copy(checklistTarget)
         return commit(entries.concat([doc]))?key:""
     }
     function lastTaskNote() {
@@ -196,6 +202,7 @@ Item {
         // Discard even when an edit is later reverted or a note moved back.
         delete o.taskReceipt
         delete o.taskInboxRequested
+        delete o.taskChecklistTarget
         next[i]=o
         return commit(next)
     }
@@ -253,6 +260,7 @@ Item {
             n.id=uid();n.parent=a.parent;n.modified=Date.now()
             delete n.taskReceipt;delete n.taskId;delete n.taskCreated;delete n.taskUndone;delete n.taskWantsList
             delete n.taskInboxRequested
+            delete n.taskChecklistTarget
             if(!rootId){rootId=n.id;n.name=availableName(dest,n.name,"")}
             next.push(n)
             if(n.type==="folder"){

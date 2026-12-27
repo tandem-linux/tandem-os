@@ -52,6 +52,20 @@ def check_handoff(run, tap, find, wait, capture, start, stop, inbox):
         capture("goal-current" if "未完成项" in text else "goal-search")
         tap("local-goal-inbox")
 
+    def choose_markdown(text, screenshot, existing):
+        target = "local-goal-app-"+markdown_id
+        files = set(markdown.glob("*.md"))
+        assistant()
+        run("text", text=text)
+        assert find("local-assistant-input")[1] == text
+        tap("local-assistant-submit")
+        wait(lambda: find("local-goal-question") and find(target))
+        assert run()["panel"] == "assistant"
+        assert not any(find(name) for name in ("task-authorize", "task-save", "inbox-create", "inbox-undo"))
+        assert rows() == list(existing) and set(markdown.glob("*.md")) == files
+        capture(screenshot)
+        tap(target)
+
     def check_inbox_draft(existing=()):
         wait(lambda: find("inbox-create"))
         assert "02.png" in find("inbox-item-0")[1] and "01.png" in find("inbox-item-1")[1]
@@ -67,13 +81,20 @@ def check_handoff(run, tap, find, wait, capture, start, stop, inbox):
         tap("inbox-target-"+target)
         wait(lambda: (header := find("inbox-app")) and target in header[1])
 
-    def create_markdown(preview, existing=()):
-        assert not list(markdown.glob("*.md"))
-        assert check_inbox_draft(existing) == preview
-        assert find("inbox-path") and not find("inbox-undo")
+    def markdown_draft(existing):
+        preview = check_inbox_draft(existing)
+        assert markdown_id in find("inbox-app")[1] and not find("inbox-undo")
+        assert find("inbox-path")[1].startswith((str(markdown)+"/")[:48])
+        return preview
+
+    def create_markdown(preview, existing=(), previous=()):
+        assert set(markdown.glob("*.md")) == set(previous)
+        assert markdown_draft(existing) == preview
+        shown = find("inbox-path")[1]
         tap("inbox-create")
         wait(lambda: find("inbox-undo") and find("已创建 Markdown 清单"))
-        path, = markdown.glob("*.md")
+        path, = set(markdown.glob("*.md")) - set(previous)
+        assert str(path)[:48] == shown  # The inspector truncates text at 48 characters.
         assert path.resolve() == path and path.stat().st_nlink == 1
         assert path.read_bytes() == markdown_bytes(*preview)
         assert rows() == list(existing)
@@ -118,14 +139,55 @@ def check_handoff(run, tap, find, wait, capture, start, stop, inbox):
         assert find("task-open-list") and find("task-open-note")
         assert not find("task-authorize") and not find("inbox-create")
 
-    def read(existing=()):
+    def read(existing=(), target=None):
         wait(lambda: find("task-authorize"))
         assert not find("task-item-0") and rows() == list(existing)
+        if target:
+            assert target in find("task-grant-detail")[1]
+            capture("goal-markdown-grant")
         tap("task-authorize")
         wait(lambda: find("task-item-0"), 15)
         assert find("task-item-1") and not find("task-item-2")
         tap("task-preview")
         wait(lambda: find("task-save"))
+        if target:
+            assert target in find("task-save-detail")[1]
+            assert rows() == list(existing)
+            capture("goal-markdown-save")
+
+    def direct_markdown(existing, previous):
+        def receipt():
+            wait(lambda: find("task-review-inbox"), 15)
+            assert find("task-review-inbox")[1] == "核对 Markdown"
+            assert find("task-open-list") and not find("task-open-note")
+            assert not find("inbox-create") and not find("task-authorize")
+            assert rows() == list(existing) and set(markdown.glob("*.md")) == {previous}
+
+        choose_markdown("把差旅报销截图保存为 Markdown 清单", "goal-markdown-search", existing)
+        read(existing, target="Markdown 清单")
+        assert find("确认保存清单") and set(markdown.glob("*.md")) == {previous}
+        tap("task-save")
+        receipt()
+        tap("task-review-inbox")
+        preview = markdown_draft(existing)
+        current = run()["active"]
+        assert current.startswith("generated:") and set(markdown.glob("*.md")) == {previous}
+        capture("goal-markdown-review")
+        tap("inbox-close")
+        assert rows() == list(existing) and set(markdown.glob("*.md")) == {previous}
+        # Restart Qt so the target must come from the saved receipt.
+        stop()
+        start()
+        request("resume", "继续上次任务")
+        receipt()
+        capture("goal-markdown-resumed")
+        tap("task-review-inbox")
+        wait(lambda: find("inbox-create"))
+        assert run()["active"] == current
+        create_markdown(preview, existing, [previous])
+        capture("goal-markdown-created")
+        tap("inbox-close")
+        print("PASS explicit Markdown goal, separate approvals, restart, same target and unchanged Inbox", flush=True)
 
     assistant()
     assert not find("local-task-resume")
@@ -236,8 +298,12 @@ def check_handoff(run, tap, find, wait, capture, start, stop, inbox):
     tap("task-review-inbox")
     preview = check_inbox_draft([archived])
     switch(markdown_id)
+    assert markdown_draft([archived]) == preview
+    tap("inbox-close")
+    current = run()["active"]
+    choose_markdown("把当前清单保存为 Markdown 清单", "goal-markdown-current", [archived])
     edited = create_markdown(preview, [archived])
-    assert edited.name != archived_file.name
+    assert run()["active"] == current and edited.name != archived_file.name
     addition = "\n用户追加的核对说明\n".encode()
     with edited.open("ab") as f:
         f.write(addition)
@@ -246,6 +312,9 @@ def check_handoff(run, tap, find, wait, capture, start, stop, inbox):
     assert not find("inbox-create") and not find("inbox-undo")
     capture("handoff-markdown-edited")
     tap("inbox-close")
+    assert edited.read_bytes() == markdown_bytes(*preview)+addition
+    print("PASS current checklist to Markdown and protection after manual edits", flush=True)
+    direct_markdown([archived], edited)
     assert edited.read_bytes() == markdown_bytes(*preview)+addition
     assert archived_file.read_bytes() == original_bytes and rows() == [archived]
     print("PASS manual Markdown changes protected, archived copies unchanged", flush=True)

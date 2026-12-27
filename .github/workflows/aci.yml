@@ -51,6 +51,7 @@ jobs:
           node apps/desktop/tests/task-goal.mjs
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software qmltestrunner -input apps/desktop/tests/tst_wishlists.qml
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software qmltestrunner -input apps/desktop/tests/tst_taskstores.qml
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software qmltestrunner -input apps/desktop/tests/tst_checklisttarget.qml
           ./apps/desktop/tests/window-actions.sh tasks
           TANDEM_TEST_HANDOFF_ONLY=1 ./apps/desktop/tests/window-actions.sh tasks
       - name: Check the window provider and private Wayland session

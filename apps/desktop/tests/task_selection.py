@@ -64,6 +64,33 @@ def check_selection(run, tap, find, wait, home, capture):
             tap("task-cancel")
             wait(lambda: not run()["panel"])
             assistant()
+            type_request("把选中的图片交给 net.example.Absent")
+            wait(lambda: "未找到可用的清单应用" in find("local-assistant-hint")[1])
+            assert not find("task-authorize") and not find("local-goal-question")
+            assert not find("inbox-create") and run()["panel"] == "assistant"
+            tap("local-task-apps")
+            assert find("local-assistant-input")[1] == "把选中的图片交给清单应用"
+            tap("local-assistant-submit")
+            markdown = "local-goal-app-org.tandem.Markdown"
+            wait(lambda: find(markdown) and find("local-goal-app-org.example.Inbox"))
+            assert not find("task-item-0") and not find("task-authorize")
+            capture("goal-selection-apps")
+            tap(markdown)
+            wait(lambda: find("允许本次读取"))
+            assert "Markdown 清单" in find("task-grant-detail")[1]
+            assert not find("允许本次查找")
+            tap("task-authorize")
+            wait(lambda: find("task-item-0"), 15)
+            assert not find("task-item-1") and find("预览清单")
+            tap("task-preview")
+            wait(lambda: find("task-save"))
+            assert "Markdown 清单" in find("task-save-detail")[1]
+            assert "01.png" in find("task-body")[1] and "02.png" not in find("task-body")[1]
+            tap("task-close")
+            wait(lambda: not run()["panel"])
+            assert run()["files"]["selected"] == [str(home / "01.png")]
+            print("PASS unavailable destination blocked and live application choice scoped to one selected image", flush=True)
+            assistant()
             type_request(prompt)
             check_question(True)
         tap("local-goal-list")

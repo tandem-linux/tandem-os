@@ -1,5 +1,6 @@
 import QtQuick 2.15
 import QtQuick.Window 2.15
+import "ChecklistTarget.js" as Target
 
 // Explicit handoff from a saved local task list. The separate app never
 // receives file references, the task prompt, note bodies or the OCR record.
@@ -18,6 +19,7 @@ Item {
     readonly property string markdownId:"org.tandem.Markdown"
     readonly property var defaultApp:({id:inboxId,name:"本机待办"})
     property var selectedApp:defaultApp
+    property var requestedApp:null
     readonly property string targetId:selectedApp.id
     readonly property string targetName:selectedApp.name
     property string checkedTarget:""
@@ -46,16 +48,26 @@ Item {
     }
     function reset(){
         releaseRequest()
-        listId="";selectedApp=defaultApp
+        listId="";selectedApp=defaultApp;requestedApp=null
     }
     function fail(message){
         releaseRequest()
         error=message;phase="error"
     }
-    function begin(id){
+    function begin(id,requested){
         if(!available || desk.panel!=="inbox")return
         reset()
         listId=id
+        if(requested!==undefined && requested!==null){
+            if(!Target.valid(requested)){
+                reset()
+                desk.dismiss()
+                desk.toast("应用信息已变化，请重新选择清单应用。")
+                return
+            }
+            requestedApp=Target.copy(requested)
+            selectedApp=requestedApp
+        }
         refresh()
     }
     function switchApps(){
@@ -63,6 +75,7 @@ Item {
            ["draft","created","changed","undone","empty","error"].indexOf(phase)<0)return
         // Discovery has no document payload and cannot continue a prior approval.
         releaseRequest()
+        requestedApp=null
         phase="discovering"
         channel.discoverApps()
     }
@@ -93,6 +106,18 @@ Item {
     function refresh(){
         if(!foreground || ["creating","undoing","checking","discovering","choosing"].indexOf(phase)>=0)return
         releaseRequest()
+        // A saved target is only a hint. Match a fresh catalog, even after a
+        // restart, before sending the selected provider an ID for status.
+        if(requestedApp){
+            if(!canSwitch)return fail("当前无法核对清单应用。")
+            phase="discovering"
+            channel.discoverApps()
+            return
+        }
+        checkDocument()
+    }
+    function checkDocument(){
+        if(!foreground)return
         var doc=snapshot()
         if(!doc)return fail("原清单已变化或正在编辑。请关闭面板，检查清单后再试。")
         operation=doc.id;title=doc.title;items=doc.items;version=JSON.stringify(doc)
@@ -123,6 +148,15 @@ Item {
         ignoreUnknownSignals:true
         function onDiscovered(rows){
             if(!control.foreground || control.phase!=="discovering")return
+            if(control.requestedApp){
+                var matched=false
+                for(var j=0;rows && j<rows.length;j++){
+                    if(Target.equal(control.requestedApp,rows[j])){matched=true;break}
+                }
+                if(!matched)return control.fail("所选应用已更新或无法使用。请切换应用并重新核对。")
+                control.checkDocument()
+                return
+            }
             // Keep the displayed label with the selected ID. Only the ID
             // determines which action and which confirmation text to use.
             var found=[]

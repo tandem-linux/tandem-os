@@ -36,7 +36,7 @@ Item {
             Repeater {
                 model:review.plan?review.plan.choices:[]
                 Rectangle {
-                    width:cards.width;height:Math.max(62,description.height+20);radius:13
+                    width:cards.width;height:Math.max(62,description.height+20,action.height+16);radius:13
                     color:desk.dark?"#44627589":"#bfffffff"
                     border.color:desk.line
                     Column {
@@ -57,7 +57,16 @@ Item {
                     TaskButton {
                         id:action
                         objectName:"local-goal-"+modelData.id
-                        width:96;height:34;primary:true
+                        readonly property bool app:modelData.id.indexOf("app-")===0
+                        width:app?Math.min(142,Math.max(86,cards.width*.29)):96
+                        height:app?Math.max(34,actionLabel.implicitHeight+10):34
+                        primary:true
+                        contentItem:Caption {
+                            id:actionLabel
+                            text:action.text;strong:true;color:action.foreground
+                            horizontalAlignment:Text.AlignHCenter;wrapMode:Text.Wrap
+                            elide:Text.ElideNone
+                        }
                         // Keep a repeat click away from the approval button
                         // on the right of the next sheet.
                         x:12;anchors.verticalCenter:parent.verticalCenter
