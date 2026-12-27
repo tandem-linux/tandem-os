@@ -1,5 +1,7 @@
 # tandem OS · 本地 Debian 13 虚拟机
 
+**集成预览版**　进入本目录执行 `.\gpu.ps1 preview open`。打开「文件」中的「图片」，点选两张凭证。按 **Ctrl+Shift+K** 输入 `把选中的文件移到文稿`，分析后核对目的地再确认。使用 `撤销上次移动` 可核对反向路径。该版保留批量改名、任务中心和独立待办。可先运行 `.\gpu.ps1 sessions` 检查已有会话和内存占用。详见[集成预览版](DEVELOPMENT.md#集成预览版)。
+
 **试用文件助手**　进入本目录执行 `.\gpu.ps1 rename open`。打开「文件」里的图片目录，点选两张凭证，按 **Ctrl+Shift+K**，选择「所选文件加前缀」并点「分析」。核对两对名称并确认。可用「撤销上次批量改名」复核和恢复。这个版本保留任务中心与本机待办功能，拥有独立写入层。见[启动与冷启动复验方法](DEVELOPMENT.md#文件助手版)。
 
 [GPU 候选版与拼音输入](DEVELOPMENT.md) · [重建 Rust、Python SDK 和 Go 附加组件](BUILD-AGENT.md) · [准备本地模型](model/README.md) · [虚拟机验收记录](ACCEPTANCE.md)

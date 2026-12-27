@@ -12,11 +12,13 @@ from transport import read_update
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--cycles", type=int, choices=range(1, 11), default=1)
-parser.add_argument("--inbox", action="store_true", help="Target an isolated Inbox test desktop")
+edition = parser.add_mutually_exclusive_group()
+edition.add_argument("--inbox", action="store_true", help="Target an isolated Inbox test desktop")
+edition.add_argument("--preview", action="store_true", help="Target an isolated integrated preview")
 args = parser.parse_args()
 
 base = Path(__file__).resolve().parents[1]
-suffix = "inbox" if args.inbox else "gpu"
+suffix = "preview" if args.preview else "inbox" if args.inbox else "gpu"
 child = subprocess.Popen(["wsl.exe","-d","Ubuntu","--cd",str(base),"--","bash","-c",
     f'exec python3 -B vm.py "$HOME/.local/state/tandem-vm-{suffix}" gpu-display'],
     stdin=subprocess.PIPE,stdout=subprocess.PIPE)

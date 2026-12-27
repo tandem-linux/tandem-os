@@ -1,8 +1,12 @@
 # PowerShell 7. The virgl VM and the original CPU VM have separate sockets.
 $ErrorActionPreference = 'Stop'
+if ($args.Count -eq 1 -and $args[0] -eq 'sessions') {
+    & wsl.exe --distribution Ubuntu --cd "$PSScriptRoot" -- python3 -B vm.py - sessions
+    exit $LASTEXITCODE
+}
 $edition = 'dev'
 $viewerMode = '--gpu'
-if ($args.Count -and $args[0] -cin @('inbox','rename')) {
+if ($args.Count -and $args[0] -cin @('inbox','rename','preview')) {
     $edition = $args[0]
     $viewerMode = "--$edition"
     $args = @($args | Select-Object -Skip 1)

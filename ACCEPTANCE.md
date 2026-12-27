@@ -2,6 +2,23 @@
 
 本次在 Windows 的 Ubuntu WSL2 环境使用 QEMU 10.2.1 和 KVM，客体为 Debian 13.8 amd64、Linux 6.12.117。虚拟机从 QCOW2 自带的 EXTLINUX、内核及 initramfs 启动。默认没有网卡，未把宿主个人目录映射进虚拟机。测试使用 Qt 生成的示例图和独立写入层。
 
+## 2026-12-27 跨目录移动与冷启动撤销
+
+使用[集成预览版复验命令](DEVELOPMENT.md#集成预览版)，独立测试机内存为 2560 MiB。基础盘为 `H:\tandem-linux\vm-preview\debian13-20261227-190259-tBHRBg\tandem.qcow2`，SHA-256 为 `92238e055beddff3a1238203a409fbaeabb821113b4f683bffed64c466578273`。安装包 SHA-256 为 `d482aa8cb3a4d61d286f7408ed32d300d03ff38f968a916d1cdfc8ed56f04bef`。两者均通过 Windows 和 WSL 的摘要检查。另有 90 个 QML、JS、助手和 SDK 文件与工作区逐项匹配。原生编译输入与构建时的清单一致。
+
+证据位于 `H:\tandem-linux\vm-tests\move-image-20261227-190609-XYMpBzRE`。虚拟机直接启动镜像内的 `4.1.0~preview21+vm20261227110331` 桌面包，未做增量安装。`dpkg --verify` 通过。两次启动均报告 NVIDIA GeForce GTX 1660 SUPER 的 VirGL 渲染器。以下数字来自测试机内的文件列表和事务历史。
+
+| 阶段 | 图片 | 文稿 | 待撤销批次 | 截图 |
+| --- | ---: | ---: | ---: | --- |
+| 点选交通与住宿凭证，助手预览 | 3 | 0 | 0 | `03-selected.png`、`05-preview.png` |
+| 用户确认移动 | 1 | 2 | 1 | `06-pictures.png`、`06-documents.png` |
+| 冷启动后提出撤销，再次复核 | 1 | 2 | 1 | `07-recovered.png`、`09-undo-review.png` |
+| 用户确认移回 | 3 | 0 | 0 | `10-restored.png`、`11-documents.png`、`12-pictures.png` |
+
+两次开机标识不同。移动后、重启后、撤销审批前的文件和日志摘要一致。三张图的文件名、设备号、inode、大小、修改时间和内容摘要保持不变，未选择的会议通知的状态变更时间也未变化。每次检查都比对了两个目录的全部成员，包括隐藏文件。独立测试机正常关机，写入层通过 `qemu-img check`。
+
+另在临时用户目录和私有 Wayland 桌面验证双栏移动、目的地变化撤权、移动与改名的逆序撤销、重名冲突、进程中断和旧历史读取。尚不支持跨文件系统复制后删除。文件逐个提交，不能保证整批一次成功。遇到结果不明的中断时保留现场。
+
 ## 2026-12-27 文件助手完整镜像
 
 按[文件助手复验方法](DEVELOPMENT.md#文件助手版)从 `H:\tandem-linux\vm-rename\debian13-20261227-184916-D0AKNl\tandem.qcow2` 启动。基础盘 SHA-256 为 `6db9d1364e18296d446bc1d19e046499c5ab3fa8e0fb3b317f2b4c65b23fd47f`，Debian 包 SHA-256 为 `77cab975a3065356bcdd910b0cdcb30a29538c5448362c84220d86a7f1477e46`。Windows 与 WSL 的结果一致。另有 90 个 QML、JS、助手和 SDK 文件与工作区逐项匹配。

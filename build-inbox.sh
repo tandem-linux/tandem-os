@@ -1,6 +1,6 @@
 #!/bin/bash
-# Self-contained Debian disk for the Inbox edition. The previous development
-# disk, its resume pointer and every running viewer retain their own state.
+# Self-contained Debian image. Each edition keeps its own current image,
+# resume pointer and sockets, independently of the build in progress.
 set -euo pipefail
 cd -- "$(dirname "$0")"
 [[ $EUID == 0 ]] || { echo 'Use root in Ubuntu WSL.' >&2; exit 2; }
@@ -10,11 +10,11 @@ case ${1:-inbox} in
         export TANDEM_BUILD_DIR=/var/tmp/tandem-lab-build
         export TANDEM_VM_DIR=/mnt/h/tandem-linux/vm-inbox
         ;;
-    rename)
-        export TANDEM_BUILD_DIR=/var/tmp/tandem-rename-build
-        export TANDEM_VM_DIR=/mnt/h/tandem-linux/vm-rename
+    rename|preview)
+        export TANDEM_BUILD_DIR="/var/tmp/tandem-$1-build"
+        export TANDEM_VM_DIR="/mnt/h/tandem-linux/vm-$1"
         ;;
-    *) echo 'Usage: bash build-inbox.sh [inbox|rename]' >&2; exit 2 ;;
+    *) echo 'Usage: bash build-inbox.sh [inbox|rename|preview]' >&2; exit 2 ;;
 esac
 export TANDEM_PINYIN=1 TANDEM_GL_TOOLS=1 TANDEM_INPUT_CHECKS=1
 : "${TANDEM_EXTRAS:?Run stage-agent.sh first}"
@@ -36,4 +36,9 @@ test -s "$app/tools/inbox_host.py"
 for file in RenameSession.h qml/RenameSheet.qml tools/{private_aci,rename_host,rename_store}.py; do
     test -s "$app/$file"
 done
+if [[ ${1:-inbox} == preview ]]; then
+    grep -q 'previewMove(' "$app/RenameSession.h"
+    grep -q 'preview_move' "$app/tools/rename_host.py"
+    grep -q 'def preview_move(' "$app/tools/rename_store.py"
+fi
 bash build.sh image

@@ -1,5 +1,25 @@
 # GPU 候选版与中文输入
 
+## 集成预览版
+
+在本目录用 PowerShell 7 执行 `.\gpu.ps1 sessions` 查看已知的本地会话。命令不需 root，直接向各自的 QEMU 查询运行状态和 KVM，然后读取对应进程的常驻内存。数字含共享页，不能等同于 Windows 实际可回收的内存。仅有写入层目录不会被报告为正在运行。`no socket` 表示没有可查询的套接字，`unavailable` 表示无法核实状态。此命令不会启动、停止或连接任何查看器。
+
+运行 `.\gpu.ps1 preview open` 打开「GPU · VirGL · 集成预览版」。如果已有关联的窗口，切回它即可。关闭窗口后用 `.\gpu.ps1 preview view` 重连。正常关机用 `.\gpu.ps1 preview stop`。需要继续使用关机前的文件与撤销记录时，依次运行 `.\gpu.ps1 preview resume`、`.\gpu.ps1 preview view`。关机后 `preview open` 会从当前版本创建新的写入层，旧数据仍留在之前的写入层。
+
+- 在「文件」中手选同一目录的 1 至 32 个普通文件。按 **Ctrl+Shift+K** 输入 `把选中的文件移到文稿`。核对两个实际目录和文件列表，点击确认才会移动。
+- 按 **F6** 打开双栏。在另一栏打开已有文件夹后，回到来源一栏选中文件，输入 `把选中的文件移到另一栏`。仅允许家目录内同一文件系统上的移动，不覆盖同名文件。
+- 输入 `撤销上次移动`，复核后另行确认。如果最后一笔是批量改名，请先撤销改名。移动和改名都不能在未确认的登录会话中执行。
+
+按下文待办版准备好 `out`、Debian 环境和本机模型目录。在 Ubuntu WSL 中执行以下命令。镜像验收命令必须使用对应成品盘及独立取得的 SHA-256。它在全新的写入层内运行，结束时仅关闭该测试机。
+
+```bash
+sudo bash tests/lab-native.sh preview
+sudo env TANDEM_EXTRAS="$out" TANDEM_AI_DIR="$HOME/tandem-qwen-test/debian13" bash build-inbox.sh preview
+disk=/mnt/h/tandem-linux/vm-preview/debian13-20261227-190259-tBHRBg/tandem.qcow2
+digest=92238e055beddff3a1238203a409fbaeabb821113b4f683bffed64c466578273
+sudo bash tests/lab.sh move-image "$disk" "$digest"
+```
+
 ## 文件助手版
 
 在本目录执行 `.\gpu.ps1 rename open`，等待标题带有「GPU · VirGL · 文件助手版」的窗口出现。首次使用不需要配置索引。打开「文件」左侧的「图片」，点选一张凭证，按住 Shift 再点相邻的另一张。按 **Ctrl+Shift+K**，选「所选文件加前缀」，点「分析」。逐项核对新名称，确认后执行。需要恢复时，在同一助手内选择「撤销上次批量改名」，再次核对并确认。
@@ -50,6 +70,7 @@ sudo bash tests/lab.sh rename-image "$disk" "$digest"
 | `gpu.ps1`、`gpu.sh` | `/var/tmp/tandem-distro-dev` | `tandem-linux\vm-dev` | `tandem-vm-gpu` |
 | `gpu.ps1 inbox` | `/var/tmp/tandem-lab-build` | `tandem-linux\vm-inbox` | `tandem-vm-inbox` |
 | `gpu.ps1 rename` | `/var/tmp/tandem-rename-build` | `tandem-linux\vm-rename` | `tandem-vm-rename` |
+| `gpu.ps1 preview` | `/var/tmp/tandem-preview-build` | `tandem-linux\vm-preview` | `tandem-vm-preview` |
 
 构建候选版只更新独立目录中的 `current`。CPU 和 GPU 可以从同一个候选基础盘创建各自的写入层，互不共用套接字、进程号或上次会话指针。内核、内存和硬盘带宽依然是宿主共享资源。自动测试会占用相应的会话指针，适合在单独的开发会话中运行。候选版每次构建单独生成测试账户的解锁文件，仅保存在 WSL 的 `/var/tmp/tandem-distro-dev/<镜像目录名>.unlock`。
 

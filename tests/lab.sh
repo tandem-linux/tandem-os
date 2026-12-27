@@ -4,8 +4,8 @@
 set -euo pipefail
 cd -- "$(dirname "$0")/.."
 case ${1:-help} in
-    baseline|assistant|task|inbox|inbox-image|rename-image) mode=$1; shift ;;
-    *) echo 'Usage: bash tests/lab.sh {baseline|assistant|task} [qml/ tools/name ...] | inbox | {inbox-image|rename-image} ABSOLUTE_QCOW2 SHA256' >&2; exit 2 ;;
+    baseline|assistant|task|inbox|inbox-image|rename-image|move-image) mode=$1; shift ;;
+    *) echo 'Usage: bash tests/lab.sh {baseline|assistant|task} [qml/ tools/name ...] | inbox | {inbox-image|rename-image|move-image} ABSOLUTE_QCOW2 SHA256' >&2; exit 2 ;;
 esac
 if (( EUID == 0 )); then
     uid=${TANDEM_DEV_UID:-1000}
@@ -21,8 +21,10 @@ kind=$mode
 base=/mnt/h/tandem-linux/vm-dev/debian13-20261227-180509-Boqizu
 if [[ $kind == *-image ]]; then
     mode=${kind%-image}
-    [[ $# == 2 && $1 =~ ^/mnt/h/tandem-linux/vm-$mode/debian13-[a-zA-Z0-9_-]+/tandem\.qcow2$ &&
-       $2 =~ ^[0-9a-fA-F]{64}$ ]] || { echo "Expected the explicit vm-$mode disk path and its SHA-256." >&2; exit 2; }
+    family=$mode
+    if [[ $mode == move ]]; then family=preview; fi
+    [[ $# == 2 && $1 =~ ^/mnt/h/tandem-linux/vm-$family/debian13-[a-zA-Z0-9_-]+/tandem\.qcow2$ &&
+       $2 =~ ^[0-9a-fA-F]{64}$ ]] || { echo "Expected the explicit vm-$family disk path and its SHA-256." >&2; exit 2; }
     base=$(dirname "$1")
     expected=${2,,}
     shift 2
@@ -108,7 +110,7 @@ if [[ $kind == *-image ]]; then
     ctl exec bash -ec '
         cd /opt/tandem
         for file in tandem-os tools/inbox_host.py qml/InboxController.qml qml/InboxSheet.qml sdk/python/{inbox.py,check_inbox.py,INBOX.md}; do test -s "$file"; done
-        if [[ $1 == rename ]]; then
+        if [[ $1 == rename || $1 == move ]]; then
             for file in qml/RenameSheet.qml tools/{private_aci,rename_host,rename_store}.py; do test -s "$file"; done
         fi
         report=$(dpkg --verify tandem-desktop-vm)
@@ -128,7 +130,7 @@ case $mode in
         enter_prompt
         ctl key esc
         echo 'PASS assistant prompt entered. No action submitted.' ;;
-    rename)
+    rename|move)
         source tests/lab-rename.sh ;;
     assistant|task|inbox)
         source tests/task-cycle.sh ;;

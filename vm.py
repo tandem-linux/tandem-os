@@ -14,10 +14,10 @@ state = Path(state)
 
 
 class Channel:
-    def __init__(self, name, timeout=10):
+    def __init__(self, name, timeout=10, folder=None):
         self.s = socket.socket(socket.AF_UNIX)
         self.s.settimeout(timeout)
-        self.s.connect(str(state / (name + ".sock")))
+        self.s.connect(str((folder or state) / (name + ".sock")))
         self.f = self.s.makefile("rwb", buffering=0)
         if name == "qmp":
             assert "QMP" in self.read()
@@ -263,7 +263,47 @@ def display():
             sys.stdout.buffer.flush()
 
 
+def sessions():
+    """Query only known local QMP sockets. A saved overlay is not proof of a live guest."""
+    import struct
+    base = Path.home()/".local/state"
+    names = {"cpu": "", "gl-lab": "-gl", "dev-cpu": "-dev", "gpu": "-gpu",
+             "inbox": "-inbox", "rename": "-rename", "preview": "-preview"}
+    print(f'{"Edition":10} {"QEMU":15} {"KVM":4} {"RSS MiB":>8}  Session')
+    for name, suffix in names.items():
+        folder = base/("tandem-vm"+suffix)
+        if not folder.is_dir() or folder.is_symlink():
+            continue
+        endpoint = folder/"qmp.sock"
+        status = "unavailable" if endpoint.is_socket() else "no socket"
+        kvm = memory = "-"
+        session = "-"
+        try:
+            marker = folder/"path"
+            if marker.is_file() and not marker.is_symlink():
+                session = Path(marker.read_text().strip()).name
+            if not endpoint.is_symlink() and endpoint.is_socket():
+                monitor = Channel("qmp", timeout=1, folder=folder)
+                try:
+                    status = monitor.call("query-status")["status"]
+                    kvm = "yes" if monitor.call("query-kvm")["enabled"] else "no"
+                    # Read RSS for the live peer, never a PID from a previous run.
+                    pid, uid, _ = struct.unpack("3i", monitor.s.getsockopt(
+                        socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))
+                    if pid > 0 and uid == os.geteuid():
+                        fields = Path(f"/proc/{pid}/statm").read_text().split()
+                        memory = str(round(int(fields[1])*os.sysconf("SC_PAGE_SIZE")/1048576))
+                finally:
+                    monitor.f.close()
+                    monitor.s.close()
+        except (OSError, RuntimeError, KeyError, ValueError, IndexError, AssertionError):
+            pass
+        print(f"{name:10} {status:15} {kvm:4} {memory:>8}  {session}")
+
+
 def main():
+    if action == "sessions":
+        return sessions()
     if action == "gpu-display":
         return stream_gpu()
     if action == "display":

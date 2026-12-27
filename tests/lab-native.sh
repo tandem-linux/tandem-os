@@ -8,7 +8,8 @@ base=/var/tmp/tandem-distro-dev/root
 case ${1:-inbox} in
     inbox) export TANDEM_BUILD_DIR=/var/tmp/tandem-lab-build ;;
     rename) export TANDEM_BUILD_DIR=/var/tmp/tandem-rename-build ;;
-    *) echo 'Usage: bash tests/lab-native.sh [inbox|rename]' >&2; exit 2 ;;
+    preview) export TANDEM_BUILD_DIR=/var/tmp/tandem-preview-build ;;
+    *) echo 'Usage: bash tests/lab-native.sh [inbox|rename|preview]' >&2; exit 2 ;;
 esac
 export TANDEM_SOURCE
 TANDEM_SOURCE=$(realpath -e ../tandem-os)
@@ -32,7 +33,7 @@ grep -q '^13\.' "$work/root/etc/debian_version"
 nice -n 10 bash build.sh native
 app=$work/root/build/tandem-os/apps/desktop
 [[ -f $app/InboxSession.h ]]
-if [[ ${1:-inbox} == rename ]]; then test -f "$app/RenameSession.h"; fi
+if [[ ${1:-inbox} != inbox ]]; then test -f "$app/RenameSession.h"; fi
 lab=/mnt/h/tandem-linux/vm-tests
 mkdir -p "$lab"
 [[ $(realpath -e "$lab") == "$lab" ]]
