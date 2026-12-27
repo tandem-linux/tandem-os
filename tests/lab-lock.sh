@@ -90,7 +90,7 @@ if [[ ${TANDEM_QA_SAVE_COPY:-0} == 1 ]]; then
 fi
 if [[ -n ${TANDEM_QA_DESKTOP:-} ]]; then
     [[ $TANDEM_VM_LOGIN == sddm && ${TANDEM_QA_USB:-0} == 0 && -z ${TANDEM_QA_SHARE:-} &&
-       ${TANDEM_QA_REVIEW:-0} == 0 && $TANDEM_QA_DESKTOP =~ ^(notices|audio|calendar|reminder|planning|refresh|followup|pause|files|layout|intent|account|manual|wireless|bluetooth|terminal)$ &&
+       ${TANDEM_QA_REVIEW:-0} == 0 && $TANDEM_QA_DESKTOP =~ ^(notices|audio|calendar|reminder|planning|refresh|followup|pause|files|layout|intent|account|manual|wireless|bluetooth|terminal|browser)$ &&
        ( $TANDEM_QA_DESKTOP != pause || -s ${image%/*}/vm-pause.sha256 ) &&
        ( $TANDEM_QA_DESKTOP != refresh || $TANDEM_VM_GPU == 1 ) &&
        -f tests/guest-$TANDEM_QA_DESKTOP.py ]] ||
@@ -625,7 +625,7 @@ if suite=="pause":
     sys.exit(0)
 if suite:
     # A dedicated feature run shares only the fresh login fixture.
-    require(suite in ("review","audio","calendar","notices","reminder","planning","refresh","followup","files","layout","intent","account","manual","wireless","bluetooth","terminal"),"Unknown feature test")
+    require(suite in ("review","audio","calendar","notices","reminder","planning","refresh","followup","files","layout","intent","account","manual","wireless","bluetooth","terminal","browser"),"Unknown feature test")
     try:
         exercise=runpy.run_path("tests/guest-"+suite+".py")["exercise"]
         if suite in ("reminder","planning"):
@@ -696,7 +696,10 @@ if suite:
             exercise(vm,frame,save,click,chord,**extra)
             require(original==session(),suite+" changed the desktop session")
     except Exception:
-        if suite!="account" and not (suite=="wireless" and os.environ.get("TANDEM_QA_WIFI_PERSONAL")=="1"):
+        sensitive = (suite=="account" or
+                     (suite=="wireless" and os.environ.get("TANDEM_QA_WIFI_PERSONAL")=="1") or
+                     (suite=="bluetooth" and os.environ.get("TANDEM_QA_BT_CONFIRM")=="1"))
+        if not sensitive:
             save(suite+"-unexpected",frame())
         raise
     if gpu:

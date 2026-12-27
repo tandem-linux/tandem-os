@@ -50,6 +50,11 @@ install_packages() {
 }
 extras() {
     local -a optional=()
+    if [[ ${TANDEM_BROWSER:-0} == 1 ]]; then
+        [[ ${TANDEM_VM_LOGIN:-} == sddm ]] ||
+            { echo 'The browser launcher requires the login edition.' >&2; exit 2; }
+        optional+=(firefox-esr firefox-esr-l10n-zh-cn)
+    fi
     if [[ ${TANDEM_TEST_BLUEZ:-0} == 1 ]]; then
         [[ ${TANDEM_VM_LOGIN:-} == sddm && ${TANDEM_DESKTOP_SERVICES:-0} == 1 ]] ||
             { echo 'The Bluetooth fixture needs SDDM and desktop services.' >&2; exit 2; }

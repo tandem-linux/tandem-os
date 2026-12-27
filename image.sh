@@ -4,6 +4,10 @@ set -euo pipefail
 : "${root:?run build.sh image}" "${work:?}" "${here:?}"
 [[ $root == "$work/root" && -x $root/build/tandem-os/apps/desktop/tandem-os ]] || exit 2
 login_mode=${TANDEM_VM_LOGIN:-auto}
+if [[ ${TANDEM_BROWSER:-0} == 1 ]]; then
+    [[ $login_mode == sddm && -x $root/usr/bin/firefox-esr ]] ||
+        { echo 'Install Firefox ESR in a login build first.' >&2; exit 2; }
+fi
 if [[ ${TANDEM_WIFI_AGENT:-0} == 1 ]]; then
     [[ $login_mode == sddm && ${TANDEM_DESKTOP_SERVICES:-0} == 1 && -x $root/usr/bin/nm-applet ]] ||
         { echo 'Install the Wi-Fi dialog in an SDDM desktop build first.' >&2; exit 2; }
@@ -291,6 +295,18 @@ if [[ $login_mode == sddm ]]; then
             usr/local/bin/tandem-{gl-probe,display}) >"$out/login-gpu.sha256"
     fi
     printf 'TANDEM_INDEX_MODE=%s\n' "${TANDEM_VM_INDEX_MODE:-embedded}" >"$mnt/etc/tandem-vm-login.conf"
+    if [[ ${TANDEM_BROWSER:-0} == 1 ]]; then
+        test -x "$mnt/usr/bin/firefox-esr"
+        test -s "$mnt/usr/share/icons/hicolor/48x48/apps/firefox-esr.png"
+        # The VM opts out of telemetry. A first-run reporting notice would
+        # otherwise open a second, unreachable tab even for about:blank.
+        policy="$mnt/usr/share/firefox-esr/distribution/policies.json"
+        test ! -e "$policy" && test ! -L "$policy" || exit 2
+        printf '%s\n' '{"policies":{"DisableTelemetry":true,"OverrideFirstRunPage":"","OverridePostUpdatePage":""}}' >"$policy"
+        (cd "$mnt" && sha256sum usr/share/firefox-esr/distribution/policies.json usr/lib/firefox-esr/firefox-esr) \
+            >"$out/browser.sha256"
+        echo 'TANDEM_BROWSER=1' >>"$mnt/etc/tandem-vm-login.conf"
+    fi
     if [[ ${TANDEM_WIFI_AGENT:-0} == 1 ]]; then
         test -x "$mnt/usr/bin/nm-applet"
         echo 'TANDEM_WIFI_AGENT=1' >>"$mnt/etc/tandem-vm-login.conf"

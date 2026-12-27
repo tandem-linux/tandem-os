@@ -2,6 +2,20 @@
 
 本次在 Windows 的 Ubuntu WSL2 环境使用 QEMU 10.2.1 和 KVM，客体为 Debian 13.8 amd64、Linux 6.12.117。虚拟机从 QCOW2 自带的 EXTLINUX、内核及 initramfs 启动。默认没有网卡，未把宿主个人目录映射进虚拟机。测试使用 Qt 生成的示例图和独立写入层。
 
+## 2026-12-28 浏览器与锁屏恢复
+
+组合基盘 `debian13-20261228-041725-1UkGLN`，对应桌面 `ba6dcc5` 和 `96f0e1f`。Windows 与 WSL 各自核对了 QCOW2 摘要 `2f1b3e647df80e79e0a70179ee4351410c0018b58dd5176ea23181f1c685f3e0` 和桌面包摘要 `3c48db642b45b0d90e011ea895afa3f33e1f928917f395ba472f7bf28e9005a1`。本机验收目录均在 `H:\tandem-linux\vm-tests`。[复验步骤](DEVELOPMENT.md#浏览器与新闻卡片)
+
+| 复验 | 本机记录 |
+| --- | --- |
+| GPU 桌面从搜索打开 Firefox，空白页加载本机测试页，关闭后回到原工作区 | `browser-login-gpu-20261228-042501-xDKs0MQF` |
+| 软件渲染下从新闻卡片订阅本机 RSS，点标题打开真实浏览器，关闭后回到卡片 | `browser-login-20261228-042400-eJ0cHg4G` |
+| WPA2 密码框取消、连接、断开，锁屏打断后解锁，软件渲染额外保持锁定 110 秒 | `wireless-login-20261228-041902-CJNgEBuy`、`wireless-login-gpu-20261228-042227-7hkmXbqa` |
+| VirGL 登录、两次锁屏、注销、第二次登录、偏好持久化与查看器重连 | `login-gpu-20261228-042558-lu2S8qDN` |
+| 桌面到 ACI 和 MCP 跨仓检查、第三方清单副本核对及撤销 | `release-20261228-041819-N1arzKcD`、`review-capability-20261228-041918-OupdwcIl` |
+
+早期一次软件渲染测试在解锁后等待恢复全屏超时，同一基盘随后通过。旧代码会在 105 秒后丢弃原窗口记录，也未再读实际全屏状态。现在保留恢复目标并核对窗口树和 Qt 激活状态。缺少首次失败时的窗口树，无法确定那一次的直接原因。测试不代表物理无线网卡或长期稳定性。浏览器验收仅访问来宾自己的回环服务。
+
 ## 2026-12-28 蓝牙单设备断开
 
 [复验步骤](DEVELOPMENT.md#蓝牙设备的单独断开)使用 `debian13-20261228-035702-uDuTfh` 测试基盘和桌面修改 `2a87c8f`。本机目录为 `bluetooth-login-20261228-040157-lD4BYfAo` 与 `bluetooth-login-gpu-20261228-040056-7shCVXq5`。

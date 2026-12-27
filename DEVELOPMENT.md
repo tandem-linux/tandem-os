@@ -64,6 +64,26 @@ sudo env TANDEM_QA_WAIT_LOGOUT=1 bash tests/lab-lock.sh "$disk" "$digest" gpu
 
 验收只在新写入层内生成临时测试密码。测试会确认登录前没有用户桌面，再验证登录页明暗切换、大小写提示、用户登录、输入法、音频和索引服务、锁屏、注销、再次登录和桌面设置持久性。不会读构建时的初始密码。
 
+### 浏览器与新闻卡片
+
+需要完整的登录镜像。在上面的 `sudo env` 命令中再传入 `TANDEM_BROWSER=1 TANDEM_WIFI_AGENT=1 TANDEM_TRAVEL_DEMO=1` 可制作下方验收所用的组合。附加组件须包含第三方示例清单提供方。浏览器选项单独安装 Debian 的 `firefox-esr` 和 `firefox-esr-l10n-zh-cn`，镜像在 `browser.sha256` 中记录程序和策略摘要。Firefox 的[企业策略](https://mozilla.github.io/policy-templates/)在来宾内关闭遥测及自动开出的欢迎和更新页，避免离线首启时额外打开加载失败的页面。策略文件若已存在，打包会停止。
+
+按 **Ctrl+K** 输入 `Firefox`，按回车进入单独的工作区。浏览器资料在客体账户的 `~/.local/share/tandem/firefox-esr`。从「控制中心 → 更多 → 小组件」添加「新闻订阅」，点击新闻卡片，订阅公开 HTTPS 源，点标题在浏览器查看。天气页也能点开数据来源。关闭最后一页后会回到原窗口。此入口不会授权助手使用浏览器。
+
+以下两项测试都使用 `-nic none` 和独立写入层。第一项从搜索打开空白页，再访问一次性的回环网页。第二项通过卡片订阅合成 RSS，再点击一条使用相对地址的文章。两项均检查进程、Sway 焦点、网页渲染和关闭后的原桌面。新构建请替换路径和摘要。
+
+~~~bash
+disk=/mnt/h/tandem-linux/vm-login/debian13-20261228-041725-1UkGLN/tandem.qcow2
+digest=2f1b3e647df80e79e0a70179ee4351410c0018b58dd5176ea23181f1c685f3e0
+sudo env TANDEM_QA_DESKTOP=browser bash tests/lab-lock.sh "$disk" "$digest" gpu
+sudo env TANDEM_QA_DESKTOP=browser TANDEM_QA_BROWSER_RSS=1 \
+    bash tests/lab-lock.sh "$disk" "$digest"
+sudo env TANDEM_QA_DESKTOP=wireless TANDEM_QA_WIFI_PERSONAL=1 TANDEM_QA_WIFI_LONG_LOCK=1 \
+    bash tests/lab-lock.sh "$disk" "$digest"
+~~~
+
+最后一项在隔离的虚拟无线网络中打断系统密码框，保持同一把锁 110 秒，解锁后检查原全屏桌面、焦点、无密码框和无线断开状态。普通测试省略 `TANDEM_QA_WIFI_LONG_LOCK`。
+
 ### 交付记录和无线网络
 
 使用带 `TANDEM_TRAVEL_DEMO=1` 的登录镜像。按[出行备忘与副本核对](#出行备忘与副本核对)创建副本后，在 **Ctrl+Shift+J → 交付记录** 中点「核对状态」。该页仅核对指定目标的当前状态。关闭面板会清除核对结果。预览或取消不会新增记录。
@@ -611,8 +631,8 @@ sudo bash tests/lab.sh rename-image "$disk" "$digest"
 bash dev.sh prepare
 bash dev.sh extras
 bash dev.sh native
-TANDEM_EXTRAS=/home/administrator/tandem-build/agent-multi \
-TANDEM_AI_DIR=/home/administrator/tandem-qwen-test/debian13 \
+TANDEM_EXTRAS="$HOME/tandem-build/agent-multi" \
+TANDEM_AI_DIR="$HOME/tandem-qwen-test/debian13" \
     bash dev.sh image
 ```
 

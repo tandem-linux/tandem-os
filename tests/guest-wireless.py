@@ -166,6 +166,9 @@ PY
 def exercise(vm, frame, save, click, chord, lock_during_prompt):
     require_fixture(vm)
     personal = os.environ.get("TANDEM_QA_WIFI_PERSONAL") == "1"
+    long_lock = os.environ.get("TANDEM_QA_WIFI_LONG_LOCK") == "1"
+    if long_lock and not personal:
+        raise RuntimeError("Long lock requires the disposable WPA2 fixture")
 
     def guest(script, *args):
         # Report only which fixture assertion failed, not guest output.
@@ -200,6 +203,18 @@ def exercise(vm, frame, save, click, chord, lock_during_prompt):
             elif re.fullmatch(r"\d+:\d+", token) and (not desktop or token == desktop):
                 return token
             time.sleep(.2)
+        # Print compositor state, never window titles or field contents.
+        print(run(r"""
+            python3 -IB - <<'PY'
+import json,subprocess
+def visit(n):
+    if n.get("pid") or n.get("focused") or n.get("type")=="workspace":
+        print(n.get("type"),n.get("id"),n.get("app_id") in ("tandem-os","nm-applet"),
+              "visible",n.get("visible"),"focus",n.get("focused"),"fullscreen",n.get("fullscreen_mode"))
+    for c in n.get("nodes",[])+n.get("floating_nodes",[]):visit(c)
+visit(json.loads(subprocess.check_output(["swaymsg","-r","-t","get_tree"],timeout=3)))
+PY
+        """),flush=True)
         raise RuntimeError("Expected focused system Wi-Fi dialog" if dialog else "Desktop did not return to fullscreen")
 
     if personal:
@@ -348,7 +363,7 @@ EOF
             """, tmp)
         guest(BASE+RADIOS+r"""
             read -r dev sta ap < "$tmp/devices"
-            systemd-run --quiet --unit="$tag" --collect --service-type=exec -p RuntimeMaxSec=180 \
+            systemd-run --quiet --unit="$tag" --collect --service-type=exec -p RuntimeMaxSec="$2" \
                 /usr/sbin/wpa_supplicant -Dnl80211 -i "$ap" -c "$tmp/ap.conf"
             for _ in {1..30}; do
                 if wpa_cli -p "$tmp" -i "$ap" status 2>/dev/null | grep -qx 'mode=AP'; then break; fi
@@ -389,7 +404,7 @@ EOF
                 sleep .2
             done
             ip -4 -o addr show dev "$ap" | grep -q ' inet 192\.0\.2\.1/24 '
-        """, tmp)
+        """, tmp, "330" if long_lock else "180")
         print("PASS synthetic MAPLE AP and DHCP on the second hwsim radio only", flush=True)
         click(1327, 19)
         click(1197, 151)
@@ -465,13 +480,22 @@ EOF
         wait_for("Wi-Fi on without auto-join", disconnected)
         capture("06-on")
         if personal:
-            def check_locked():
+            def check_abandoned():
                 wait_for("abandoned pending activation when locked", disconnected)
                 guest(BASE+RADIOS+r"""
                     read -r dev sta ap < "$tmp/devices"
                     test "$(get "$dev" .Device ActiveConnection)" = /
                     if pgrep -xu tandem nm-applet >/dev/null; then exit 1; fi
                 """,tmp)
+
+            def check_locked():
+                check_abandoned()
+                if long_lock:
+                    # lab-lock confirms the same locker still owns the session
+                    # after this callback, past the former 105-second cutoff.
+                    time.sleep(110)
+                    check_abandoned()
+
             before = wait_for("station ready for second scan",disconnected)
             click(1363,216)
             wait_for("new scan before external lock",lambda r,s,n,a:n>before and disconnected(r,s,n,a))
@@ -482,6 +506,8 @@ EOF
             lock_during_prompt(check_locked)
             wait_surface(desktop)
             wait_for("still disconnected after unlock",disconnected)
+            if run(SURFACE) != desktop:
+                raise RuntimeError("Desktop focus or fullscreen changed after unlock")
             print("PASS no dialog on return, authenticated desktop fullscreen",flush=True)
         chord("esc")
     finally:

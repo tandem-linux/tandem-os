@@ -7,7 +7,7 @@ if not exist "%pwsh%" (
   pause
   exit /b 1
 )
-"%pwsh%" -NoProfile -File "%~dp0login.ps1" gpu build debian13-20261228-032122-8NUkKe open
+"%pwsh%" -NoProfile -File "%~dp0login.ps1" gpu build debian13-20261228-041725-1UkGLN open
 if errorlevel 1 (
   echo Could not open the tested login VM. See README.md.
   pause
