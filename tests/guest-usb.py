@@ -1,4 +1,5 @@
-"""Exercise the File Manager against two generated USB disks in lab-lock."""
+"""Exercise the File Manager against generated USB disks in lab-lock."""
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -34,19 +35,22 @@ def exercise(control, guest, frame, save, click, chord, type_keys):
         return sum(pixels[i+2]-pixels[i]>90 for y in range(504,529)
                    for i in range((1440*y+868)*3, (1440*y+911)*3, 3))>320
 
-    def mountpoint():
-        return guest('findmnt -nr -S "$1" -o TARGET', dev, optional=True)
+    def mountpoint(device=None):
+        return guest('findmnt -nr -S "$1" -o TARGET', device or dev, optional=True)
 
-    def attach(letter):
+    def plug(letter, mib):
         image = directory / (letter + ".raw")
-        check(image.is_file() and image.resolve() == image and image.stat().st_size == 32*1024**2,
-              "Expected a temporary FAT test image")
-        check(not guest("ls -d /dev/disk/by-uuid/5441-000? 2>/dev/null", optional=True),
-              "A test UUID already exists")
+        check(image.is_file() and image.resolve() == image and image.stat().st_size == mib*1024**2,
+              "Expected a temporary USB test image")
         control("blockdev-add", **{"node-name":"test-"+letter, "driver":"raw",
                 "file":{"driver":"file", "filename":str(image)}})
         control("device_add", driver="usb-storage", id="stick-"+letter, drive="test-"+letter,
                 removable=True, serial="TANDEM-LAB")
+
+    def attach(letter):
+        check(not guest("ls -d /dev/disk/by-uuid/5441-000? 2>/dev/null", optional=True),
+              "A test UUID already exists")
+        plug(letter, 32)
         uuid = "5441-0001" if letter == "a" else "5441-0002"
         found = wait(lambda: guest('readlink -e "/dev/disk/by-uuid/$1"', uuid, optional=True),
                      "No USB partition in guest")
@@ -62,12 +66,98 @@ def exercise(control, guest, frame, save, click, chord, type_keys):
         print("USB attached", found, uuid, flush=True)
         return found
 
-    def detach(letter):
-        check(not mountpoint(), "Will not unplug a mounted test volume")
+    def detach(letter, disk):
+        check(guest('lsblk -nr -o MOUNTPOINT "$1"', disk) == "",
+              "Will not unplug a mounted test volume")
         control("device_del", id="stick-"+letter)
-        wait(lambda: not guest('test -b "$1" && echo present', dev, optional=True),
+        wait(lambda: not guest('test -b "$1" && echo present', disk, optional=True),
              "USB device remained present after unplug")
         control("blockdev-del", **{"node-name":"test-"+letter})
+
+    def attach_multi():
+        def by_label(label):
+            return guest('readlink -e "/dev/disk/by-label/$1"', label, optional=True)
+        check(not by_label("TD_FIRST") and not by_label("TD_SECOND"), "Label already in use")
+        plug("multi", 97)
+        first = wait(lambda: by_label("TD_FIRST"), "Missing FAT partition")
+        second = wait(lambda: by_label("TD_SECOND"), "Missing exFAT partition")
+        disk = first[:-1]
+        check(re.fullmatch("/dev/sd[a-z]1", first) and second == disk+"2",
+              "Expected two partitions on the same USB disk")
+        guest(r"""
+            test "$(lsblk -dnro TRAN "$1")" = usb
+            test "$(lsblk -dnro FSTYPE "$2")" = vfat
+            test "$(lsblk -dnro UUID "$2")" = 5441-0011
+            test "$(lsblk -dnro FSTYPE "$3")" = exfat
+            for part in "$2" "$3"; do
+                test -z "$(lsblk -dnro MOUNTPOINT "$part")"
+                udisksctl info -b "$part" | grep -q org.freedesktop.UDisks2.Filesystem
+            done
+        """, disk, first, second)
+        time.sleep(1)
+        return disk, first, second
+
+    def confirm_partition(device, row, name, unmount=False):
+        before = mountpoint(device)
+        check(bool(before) == unmount, "Unexpected initial mount state for " + name)
+        click(354 if unmount else 250, row)
+        check(enabled(capture(name)), "No confirmation for " + name)
+        check(before == mountpoint(device), "Mount changed before confirmation")
+        click(890, 513)
+        if unmount:
+            wait(lambda: not mountpoint(device), "Partition did not unmount for " + name)
+        else:
+            target = wait(lambda: mountpoint(device), "Partition did not mount for " + name)
+            check(target.startswith(("/media/", "/run/media/")), "Unexpected mount point")
+            guest('runuser -u tandem -- test -w "$1"', target)
+            return target
+
+    def multi_partition():
+        subprocess.run([*fixture, "multi"], check=True)
+        disk, first, second = attach_multi()
+        capture("10-partitions")
+        source = confirm_partition(first, 354, "11-fat")
+        check(not mountpoint(second), "Second partition mounted implicitly")
+        guest('runuser -u tandem -- grep -q "Tandem USB fixture A" "$1/README.TXT"', source)
+        click(497, 263)
+        chord("ctrl", "c")
+        time.sleep(.4)
+        dest = confirm_partition(second, 390, "12-exfat")
+        check(source == mountpoint(first) and source != dest, "FAT partition changed")
+        guest(r"""
+            test "$(findmnt -nr -T "$1" -o FSTYPE)" = exfat
+            test ! -e "$1/README.TXT"
+        """, dest)
+        time.sleep(.5)
+        chord("ctrl", "v")
+        wait(lambda: guest('runuser -u tandem -- cmp "$1/README.TXT" "$2/README.TXT" && echo ok',
+                           source, dest, optional=True), "Cross-partition copy failed")
+        capture("13-copied")
+        confirm_partition(first, 354, "14-release-fat", unmount=True)
+        check(mountpoint(second) == dest, "Unmounting FAT also removed exFAT")
+        chord("ctrl", "shift", "n")
+        time.sleep(.45)
+        type_keys("exfattest")
+        chord("ret")
+        wait(lambda: guest('test -d "$1/exfattest" && echo ok', dest, optional=True),
+             "exFAT was not writable after releasing FAT")
+        capture("15-independent")
+        confirm_partition(second, 390, "16-release-exfat", unmount=True)
+        detach("multi", disk)
+        print("PASS copied FAT16 to exFAT, released FAT16 and wrote to exFAT", flush=True)
+        time.sleep(1)
+        disk, first, second = attach_multi()
+        dest = confirm_partition(second, 390, "17-remount")
+        check(not mountpoint(first), "FAT mounted when opening exFAT alone")
+        guest(r"""
+            printf 'Tandem USB fixture A\r\n' | runuser -u tandem -- cmp - "$1/README.TXT"
+            runuser -u tandem -- test -d "$1/exfattest"
+        """, dest)
+        capture("18-persisted")
+        confirm_partition(second, 390, "19-release", unmount=True)
+        detach("multi", disk)
+        subprocess.run([*fixture, "multi-verify"], check=True)
+        print("PASS exFAT file and folder survived unplug and reinsert", flush=True)
 
     guest("systemctl is-active --quiet udisks2.service; test -x /usr/bin/udisksctl")
     directory = Path(subprocess.check_output(
@@ -84,7 +174,7 @@ def exercise(control, guest, frame, save, click, chord, type_keys):
         click(250, 354)
         check(enabled(capture("02-confirm")), "No active mount prompt")
         check(not mountpoint(), "A mounted before confirmation")
-        detach("a")
+        detach("a", dev)
         first = dev
         dev = attach("b")
         check(first == dev, "Test needs a reused device path")
@@ -136,16 +226,18 @@ def exercise(control, guest, frame, save, click, chord, type_keys):
         wait(lambda: not mountpoint(), "Volume did not unmount")
         time.sleep(.6)
         capture("08-unmounted")
-        detach("b")
+        detach("b", dev)
         time.sleep(1)
         capture("09-removed")
         subprocess.run([*fixture, "verify"], check=True)
         subprocess.run(["mdir", "-i", str(directory/"b.raw"), "::/usbtest/"],
                        stdout=subprocess.DEVNULL, check=True)
         print("PASS mounted, browsed, wrote and unmounted the FAT volume through the UI", flush=True)
+        if os.environ.get("TANDEM_QA_USB") == "multi":
+            multi_partition()
         chord("ctrl", "w")
         time.sleep(1)
     finally:
-        for name in ("a.raw", "b.raw"):
+        for name in ("a.raw", "b.raw", "multi.raw"):
             (directory/name).unlink(missing_ok=True)
         directory.rmdir()

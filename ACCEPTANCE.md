@@ -17,7 +17,13 @@
 - 重新选中并确认后进入 `/media/tandem/TANDEM_USB`，核实第二卷的文件并从文件窗口创建 `usbtest` 文件夹。另一普通进程占用该目录时，卸载失败并保留挂载，见 `usb-07-busy.png`。释放占用后重试成功，文件窗口返回个人文件。断开设备后复查 FAT 文件系统、卷标、两个原始文件和新增目录。
 - 两版均继续通过主题调整、日期与时间、两种锁定、解锁、注销和再次登录。GPU 版还确认三次清屏、关闭和重新连接。两轮均确认关机、清理临时写入层和基盘摘要不变。
 
-本轮只测虚拟 FAT16 设备。镜像含 exFAT 工具，尚未验证 exFAT 读写、物理 U 盘、多分区、SMB 或 SFTP。核对状态与执行外部命令之间仍有时间间隔。
+随后在同一基盘复测双分区。结果保存在 `usb-multi-login-20261227-233115-Arx3ixNv` 和 `usb-multi-login-gpu-20261227-233115-wcU75Jjj`。
+
+- 文件窗口识别同一 USB 设备的 FAT16 与 exFAT 分区。普通用户分别确认挂载，用 Ctrl+C 和 Ctrl+V 复制 `README.TXT`，两份文件逐字节相同。见 `usb-10-partitions.png`、`usb-13-copied.png`。
+- 卸载 FAT16 后，仍可在 exFAT 上创建 `exfattest`。卸载并重新插入，仅挂载 exFAT，22 字节原文和文件夹均保留。见 `usb-15-independent.png`、`usb-18-persisted.png`。断开后检查 MBR、两个卷标和文件系统均通过。
+- 两组均继续通过锁定、解锁、注销、再次登录和关机清理，基盘摘要不变。GPU 组使用 VirGL 与 D3D12，显示为 GeForce GTX 1660 SUPER，查看器断开后能重新连接。
+
+以上为 QEMU 虚拟 USB 存储验证。物理 U 盘、SMB 和 SFTP 另需测试。核对状态与执行外部命令之间仍有时间间隔。
 
 ## 2026-12-27 GPU 开机登录版
 

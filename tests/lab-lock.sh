@@ -52,9 +52,19 @@ if [[ $image == /mnt/h/tandem-linux/vm-login/* ]]; then
     export TANDEM_VM_LOGIN=sddm
     if [[ $TANDEM_VM_GPU == 1 ]]; then kind=login-gpu; fi
 fi
-if [[ ${TANDEM_QA_USB:-0} == 1 ]]; then
+case ${TANDEM_QA_USB:-0} in
+    0) ;;
+    1|multi) ;;
+    *) echo 'TANDEM_QA_USB must be 0, 1 or multi' >&2; exit 2 ;;
+esac
+if [[ ${TANDEM_QA_USB:-0} != 0 ]]; then
     [[ $TANDEM_VM_LOGIN == sddm ]] || { echo 'USB tests require an SDDM login image.' >&2; exit 2; }
-    for cmd in mkfs.fat mcopy mtype mdir fsck.fat; do
+    usb_tools=(mkfs.fat mcopy mtype mdir fsck.fat)
+    if [[ $TANDEM_QA_USB == multi ]]; then
+        usb_tools+=(mkfs.exfat fsck.exfat exfatlabel)
+        kind=multi-$kind
+    fi
+    for cmd in "${usb_tools[@]}"; do
         command -v "$cmd" >/dev/null || { echo "Missing test tool: $cmd" >&2; exit 2; }
     done
     kind=usb-$kind
@@ -485,7 +495,8 @@ if gpu:
 original=sign_in("a") if manual else session()
 before=desktop_frame("00-desktop")
 require(not empty(before),"desktop was not ready before the shortcut")
-if os.environ.get("TANDEM_QA_USB")=="1":
+usb=os.environ.get("TANDEM_QA_USB") in ("1","multi")
+if usb:
     def control(command,**params):
         if not gpu:
             return qmp.call(command,**params)
@@ -541,7 +552,7 @@ wait_frame("09-unlocked",restored,10)
 print("PASS authenticated return to the original compositor, desktop and active session",flush=True)
 
 # Closing the restored Files window removes its extra Dock entry.
-click(911 if os.environ.get("TANDEM_QA_USB")=="1" else 739,828)
+click(911 if usb else 739,828)
 settings_window=save("10-settings",frame())
 # A second open window shifts the placement down and right. Use the red
 # close dot as an anchor for both the theme picker and the date button.

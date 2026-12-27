@@ -60,7 +60,16 @@ sudo env TANDEM_QA_USB=1 bash tests/lab-lock.sh "$disk" "$digest"
 sudo env TANDEM_QA_USB=1 bash tests/lab-lock.sh "$disk" "$digest" gpu
 ```
 
-`tests/usb-fixture.py` 只在普通用户拥有的私有临时目录新建两个 32 MiB 文件。每个文件都是独立的 FAT16 文件系统。测试通过 QEMU 的 USB 存储设备接入，不需要宿主挂载或块设备直通。`tests/guest-usb.py` 在确认框打开时更换设备，并分别检查侧栏刷新、旧确认失效、挂载后写入、占用时卸载失败、释放后重试及原始文件内容。
+`tests/usb-fixture.py` 在普通用户拥有的私有临时目录新建两个 32 MiB 文件。每个文件都是独立的 FAT16 文件系统。测试通过 QEMU 的 USB 存储设备接入，不需要宿主挂载或块设备直通。`tests/guest-usb.py` 在确认框打开时更换设备，并分别检查侧栏刷新、旧确认失效、挂载后写入、占用时卸载失败、释放后重试及原始文件内容。
+
+要同时检查多分区，WSL 还需安装 `exfatprogs`。沿用上面的镜像和摘要运行以下命令。
+
+```bash
+sudo env TANDEM_QA_USB=multi bash tests/lab-lock.sh "$disk" "$digest"
+sudo env TANDEM_QA_USB=multi bash tests/lab-lock.sh "$disk" "$digest" gpu
+```
+
+这一模式先跑单卷测试，再接入一个 97 MiB 的 MBR 测试盘。第一分区为 FAT16，第二分区为 exFAT。在文件窗口用 Ctrl+C 和 Ctrl+V 跨卷复制，核对文件内容。单独卸载第一分区，在第二分区新建文件夹。全部卸载后重新插入，只挂载第二分区，核对文件和文件夹。最后断开设备，在 WSL 中分别只读检查两个文件系统。
 
 ## 集成预览版
 
