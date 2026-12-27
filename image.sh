@@ -158,7 +158,7 @@ echo 'deb https://deb.debian.org/debian trixie main' >"$mnt/etc/apt/sources.list
 chroot "$mnt" useradd --create-home --shell /bin/bash tandem
 # A unique password allows unlocking the VM. Never store it in the image or Windows share.
 passfile="$work/$(basename "$out").unlock"
-(umask 077; openssl rand -hex 8 >"$passfile")
+(umask 077; set -C; openssl rand -hex 8 >"$passfile")
 printf 'tandem:%s\n' "$(cat "$passfile")" | chroot "$mnt" chpasswd
 chroot "$mnt" runuser -u tandem -- mkdir -p /home/tandem/{Desktop,Documents,Downloads,Pictures}
 # Render synthetic test cards with the project's own Qt test utility.
@@ -307,6 +307,10 @@ cp --sparse=always "$local_image" "$image"
 printf '%s  tandem.qcow2\n' "$digest" >"$out/SHA256SUMS"
 (cd "$out" && sha256sum tandem-desktop-vm.deb >>SHA256SUMS)
 (cd "$out" && sha256sum -c SHA256SUMS)
+if [[ $login_mode == sddm ]]; then
+    # Keep the original digest next to the local build record, off the share.
+    (umask 077; set -C; printf '%s  tandem.qcow2\n' "$digest" >"$work/${out##*/}.sha256")
+fi
 unlink "$local_image"
 ln -sfn "$out" "$work/current"
 printf 'Built %s\n' "$image"

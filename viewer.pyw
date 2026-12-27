@@ -14,10 +14,17 @@ from pathlib import Path
 from PIL import Image, ImageTk
 from graphics.transport import LatestFrame, compose, next_batch
 from graphics.paint import next_draw_ms, present
+from graphics.vm_help import split_edition
 
-edition = next((option for option in ("--gpu", "--gl-lab", "--inbox", "--rename", "--preview", "--demo",
-                                      "--login", "--login-gpu") if option in sys.argv), "")
-suffix, label = {
+option = sys.argv[1] if len(sys.argv) > 1 else ""
+edition, build = option, ""
+if option.startswith("--login"):
+    try:
+        base, build = split_edition(option[2:])
+    except ValueError:
+        raise SystemExit(2) from None
+    edition = "--" + base
+displays = {
     "--gpu": ("-gpu", "GPU · VirGL · 开发版"),
     "--gl-lab": ("-gl", "GPU · VirGL"),
     "--inbox": ("-inbox", "GPU · VirGL · 待办版"),
@@ -27,7 +34,13 @@ suffix, label = {
     "--login": ("-login", "SDDM · 独立登录版   |   F1 查看初始密码"),
     "--login-gpu": ("-login-gpu", "GPU · SDDM 独立登录版   |   F1 查看初始密码"),
     "": ("", "QEMU"),
-}[edition]
+}
+if len(sys.argv) > 2 or edition not in displays:
+    raise SystemExit(2)
+suffix, label = displays[edition]
+if build:
+    suffix += "-" + build
+    label = build + "  ·  " + label
 accelerated = edition not in ("", "--login")
 root = tk.Tk()
 root.title("Tandem OS  ·  Debian 13  |  "+label)
@@ -64,7 +77,7 @@ def key(code, down):
         if down and code not in held:
             held.add(code)
             subprocess.Popen([sys.executable, "-B", str(Path(__file__).resolve().parent /
-                              "graphics" / "vm_help.py"), edition[2:]], creationflags=subprocess.CREATE_NO_WINDOW)
+                              "graphics" / "vm_help.py"), option[2:]], creationflags=subprocess.CREATE_NO_WINDOW)
         elif not down:
             held.discard(code)
         return
@@ -110,7 +123,7 @@ def stream():
         command = 'exec python3 -B vm.py "$HOME/.local/state/tandem-vm'+suffix+'" '+mode
         if edition == "--login":
             # Keep a second viewer from sending concurrent keyboard input.
-            command = ('s="$HOME/.local/state/tandem-vm-login"; '
+            command = ('s="$HOME/.local/state/tandem-vm'+suffix+'"; '
                        'exec flock -n "$s/viewer.lock" python3 -B vm.py "$s" display')
         elif edition == "--login-gpu":
             # This is a new WSL process. The GPU stream holds viewer.lock.

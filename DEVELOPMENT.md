@@ -23,6 +23,22 @@
 
 两个版本使用 4 个虚拟 CPU、3 GiB 内存和 KVM，默认不接入网络。软件渲染版通过 virtio-vga 和 QMP 取图。GPU 版通过 virtio-vga-gl 和[专用显示通道](graphics/README.md#登录版会话切换)接收局部更新。键鼠均通过本机 QMP 传递。宿主保留虚拟机管理通道和初始密码文件，请仅存放开发测试数据。
 
+### 指定登录镜像版本
+
+已有登录版会话时，默认入口继续使用原来的写入层。要保留它并试用别的构建，指定 `H:\tandem-linux\vm-login` 下完整的镜像目录名。版本号区分大小写。下面几条命令均只操作指定版本的 GPU 会话。
+
+```powershell
+$version = 'debian13-20261227-232001-hvGilc'
+.\login.ps1 gpu build $version
+.\login.ps1 gpu build $version check
+.\login.ps1 gpu build $version view
+.\login.ps1 gpu build $version stop
+```
+
+首条命令创建或恢复窗口。用 `view` 重新连接已经运行的版本。也支持上表中的其他操作。去掉 `gpu` 可使用同一镜像的另一个软件渲染会话。窗口标题和 F1 帮助会列出构建号。`vm.py - sessions` 和 `vm.py - load` 用 `login-gpu@构建号` 或 `login@构建号` 标识这些会话。
+
+此功能供本机构建使用。每次冷启动会核对 WSL 构建目录中的独立摘要记录、H 盘清单和实际基盘，可能需要几十秒。恢复前还会核对原写入层的基盘路径。记录或初始密码文件缺失时会停止。请重新构建，勿用 H 盘清单自行替代构建记录。自动选择的默认登录版与指定构建号的登录版各有独立写入层，即使二者恰好使用同一基盘。
+
 ### 构建与复验
 
 按 [构建指引](BUILD-AGENT.md) 准备附加组件 `$out`、本地 Qwen3、[中文模型](#后台索引与中文语义检索)和[定制锁屏](#锁屏与系统时间)。下面的命令在 Ubuntu WSL 中运行。单独使用 `/var/tmp/tandem-login-build`，防止 SDDM 与自动登录单元同时占用同一座席。用于重建的专用目录可放置已生成的 `locker`，也可传入 `TANDEM_LOCK_DIR`。

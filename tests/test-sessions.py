@@ -56,16 +56,23 @@ with tempfile.TemporaryDirectory(prefix="td-vms-") as tmp:
     demo = root/"tandem-vm-demo"
     login = root/"tandem-vm-login"
     accelerated = root/"tandem-vm-login-gpu"
-    for directory in (dev, live, gone, demo, login, accelerated):
+    image = "debian13-20261227-232001-hvGilc"
+    builds = {edition+"@"+image: root/("tandem-vm-"+edition+"-"+image)
+              for edition in ("login", "login-gpu")}
+    directories = (dev, live, gone, demo, login, accelerated, *builds.values())
+    for directory in directories:
         directory.mkdir(parents=True)
         (directory/"path").write_text("/synthetic/run-abc\n")
     (root/"tandem-vm-inbox").symlink_to(dev)
+    (root/("tandem-vm-login-"+image.lower())).symlink_to(dev)
+    for malformed in (image+"-backup", image[:-1], "debian13-latest", image[:-1]+"!"):
+        (root/("tandem-vm-login-gpu-"+malformed)).mkdir()
     with socket.socket(socket.AF_UNIX) as stale:
         stale.bind(str(gone/"qmp.sock"))
     (demo/"path").write_text("/synthetic/run-demo\n")
     (login/"path").write_text("/synthetic/run-login\n")
     (accelerated/"path").write_text("/synthetic/run-login-gpu\n")
-    markers = [d/"path" for d in (dev, live, gone, demo, login, accelerated)]
+    markers = [d/"path" for d in directories]
     originals = snapshot(markers)
     with socket.socket(socket.AF_UNIX) as listener:
         listener.bind(str(live/"qmp.sock"))
@@ -78,8 +85,10 @@ with tempfile.TemporaryDirectory(prefix="td-vms-") as tmp:
             thread.join(2)
             assert not thread.is_alive()
             assert requests == ["qmp_capabilities", "query-status", "query-kvm"], requests
-            assert set(rows) == {"gpu", "preview", "rename", "demo", "login", "login-gpu"}, rows
+            assert set(rows) == {"gpu", "preview", "rename", "demo", "login", "login-gpu", *builds}, rows
             missing = ["-", "-"] if action == "load" else []
+            for edition in builds:
+                assert rows[edition] == ["no", "socket", "-", "-", *missing, "run-abc"], rows
             assert rows["gpu"] == ["no", "socket", "-", "-", *missing, "run-abc"], rows
             assert rows["demo"] == ["no", "socket", "-", "-", *missing, "run-demo"], rows
             for edition in ("login", "login-gpu"):

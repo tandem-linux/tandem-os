@@ -1,6 +1,6 @@
 #!/bin/bash
-# Dedicated SDDM experience. Only launch.sh resolves the KVM group and drops
-# privileges. Never inherit the caller's active disk, display mode or state.
+# Dedicated SDDM experience. Never inherit the caller's active disk, display
+# mode or state. Only launch.sh grants the KVM group for the VM process.
 set -euo pipefail
 cd -- "$(dirname -- "$0")"
 edition=login
@@ -10,10 +10,18 @@ if [[ ${1:-} == gpu ]]; then
     gpu=1
     shift
 fi
+image=debian13-[0-9]{8}-[0-9]{6}-[A-Za-z0-9]{6}
+build=
+if [[ ${1:-} == build ]]; then
+    build=${2:-}
+    (export LC_ALL=C; [[ $build =~ ^$image$ ]]) || { echo 'Invalid login build ID.' >&2; exit 2; }
+    edition=$edition-$build
+    shift 2
+fi
 [[ $EUID == 0 && $# == 1 ]] || exit 2
 case $1 in
     open|view|start|info|check|logs|stop) ;;
-    *) echo 'Usage: bash login.sh [gpu] {open|view|start|info|check|logs|stop}' >&2; exit 2 ;;
+    *) echo 'Usage: bash login.sh [gpu] [build ID] {open|view|start|info|check|logs|stop}' >&2; exit 2 ;;
 esac
 uid=${TANDEM_DEV_UID:-1000}
 [[ $uid =~ ^[1-9][0-9]*$ ]]
@@ -27,6 +35,10 @@ export TANDEM_VM_GPU=$gpu TANDEM_VM_NETWORK=none TANDEM_VM_AUDIO=auto TANDEM_VM_
 unset TANDEM_IMAGE
 state=$TANDEM_VM_STATE_DIR
 die() { echo "$1" >&2; exit 1; }
+if [[ -n $build ]]; then
+    # Linux sockaddr_un.sun_path includes a trailing NUL. Never truncate IDs.
+    (( $(printf %s "$state/video.sock" | wc -c) < 108 )) || die 'Login VM socket path is too long.'
+fi
 [[ ! -L $state && ! -L $state/qmp.sock && ! -L $state/qga.sock && ! -L $state/path &&
    ! -L $state/video.sock && ! -L $state/viewer.lock ]] ||
     die 'Unexpected login VM state links.'
@@ -34,6 +46,15 @@ if [[ -e $state ]]; then
     [[ -d $state && $(stat -c %u:%a "$state") == "$uid:700" &&
        $(realpath -e "$state") == "$state" ]] || die 'Expected a private login VM state directory.'
 fi
+read_session() {
+    [[ -f $state/path && ! -L $state/path && $(stat -c %u "$state/path") == "$uid" ]] ||
+        die 'Invalid login session marker.'
+    folder=$(cat "$state/path")
+    [[ $folder =~ ^$TANDEM_VM_DIR/$image/run-[0-9]{8}-[0-9]{6}-[A-Za-z0-9]{6}$ &&
+       ( -z $build || ${folder%/*} == "$TANDEM_VM_DIR/$build" ) ]] ||
+        die 'Login session belongs to a different build. Refusing to replace it.'
+}
+if [[ -n $build && -S $state/qmp.sock ]]; then read_session; fi
 case $1 in
     info|check|logs|stop|view)
         [[ -S $state/qmp.sock ]] || die 'No login VM monitor. Use open to launch it.'
@@ -53,19 +74,62 @@ if [[ -S $state/qmp.sock ]]; then
 fi
 mountpoint -q /mnt/h || die 'Mount the H drive before starting the login VM.'
 [[ $(realpath -e "$TANDEM_VM_DIR") == "$TANDEM_VM_DIR" ]] || die 'Invalid login VM disk directory.'
-image=debian13-[0-9]{8}-[0-9]{6}-[[:alnum:]]{6}
+folder=
 if [[ -e $state/path || -L $state/path ]]; then
     [[ $1 == open ]] || die 'A login session already exists. Use open to resume it.'
-    [[ -f $state/path && ! -L $state/path && $(stat -c %u "$state/path") == "$uid" ]] ||
-        die 'Invalid login session marker.'
-    folder=$(cat "$state/path")
-    [[ $folder =~ ^$TANDEM_VM_DIR/$image/run-[0-9]{8}-[0-9]{6}-[[:alnum:]]{6}$ &&
-       -f $folder/session.qcow2 && $(realpath -e "$folder/session.qcow2") == "$folder/session.qcow2" ]] ||
+    read_session
+    [[ -f $folder/session.qcow2 && $(realpath -e "$folder/session.qcow2") == "$folder/session.qcow2" ]] ||
         die 'Invalid login session disk. Refusing to replace it.'
-    launch resume-headless
-else
+fi
+if [[ -z $folder || -n $build ]]; then
     [[ -d $TANDEM_BUILD_DIR && ! -L $TANDEM_BUILD_DIR &&
        $(stat -c %u:%a "$TANDEM_BUILD_DIR") == 0:700 ]] || die 'Missing private login image build.'
+fi
+if [[ -n $build ]]; then
+    # Never follow "current" for an explicit build. The H-drive manifest
+    # cannot establish trust by itself, even for an existing write layer.
+    unlock=$TANDEM_BUILD_DIR/$build.unlock
+    [[ -f $unlock && -s $unlock && ! -L $unlock && $(stat -c %u:%a "$unlock") == 0:600 ]] ||
+        die 'Missing private login credentials for this build.'
+    record=$TANDEM_BUILD_DIR/$build.sha256
+    [[ -f $record && ! -L $record && $(stat -c %u:%a "$record") == 0:600 ]] ||
+        die 'No trusted local record for this login image.'
+    IFS= read -r digest <"$record" || die 'Invalid local login build record.'
+    [[ $digest =~ ^[0-9a-f]{64}'  tandem.qcow2'$ ]] &&
+        cmp -s "$record" <(printf '%s\n' "$digest") || die 'Invalid local login build record.'
+    TANDEM_IMAGE=$TANDEM_VM_DIR/$build/tandem.qcow2
+    # Read user-writable metadata and inspect qcow2 headers without privilege.
+    setpriv --reuid "$uid" --regid "$(id -g "$uid")" --clear-groups --no-new-privs \
+        python3 -IB - "$TANDEM_IMAGE" "$digest" "$folder" "$gpu" <<'PY'
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+base, trusted, session, gpu = sys.argv[1:]
+directory = Path(base).parent
+files = ["tandem.qcow2", "SHA256SUMS", "login.sha256"]
+if gpu == "1":
+    files.append("login-gpu.sha256")
+for name in files:
+    path = directory / name
+    if not path.is_file() or path.resolve() != path or not path.stat().st_size:
+        sys.exit("Missing or invalid login image file: " + name)
+with (directory / "SHA256SUMS").open("rb") as sums:
+    manifest = sums.read(512)
+if not re.fullmatch(re.escape(trusted.encode()) + rb"\n[0-9a-f]{64}  tandem-desktop-vm\.deb\n", manifest):
+    sys.exit("Login image manifest does not match the local build.")
+if session:
+    overlay = Path(session) / "session.qcow2"
+    data = json.loads(subprocess.check_output(["qemu-img", "info", "-f", "qcow2", "--output=json", overlay]))
+    if data.get("backing-filename") != base or data.get("backing-filename-format") != "qcow2":
+        sys.exit("Login write layer belongs to another image.")
+if subprocess.run(["sha256sum", "--check", "--status", "-"], cwd=directory,
+                  input=(trusted + "\n").encode()).returncode:
+    sys.exit("Login image SHA-256 verification failed.")
+PY
+elif [[ -z $folder ]]; then
     TANDEM_IMAGE=$(realpath -e "$TANDEM_BUILD_DIR/current/tandem.qcow2")
     [[ $TANDEM_IMAGE =~ ^$TANDEM_VM_DIR/$image/tandem\.qcow2$ && -f $TANDEM_IMAGE ]] ||
         die 'Expected an independent login image on the H drive.'
@@ -74,6 +138,10 @@ else
         [[ -f $manifest && -s $manifest && ! -L $manifest ]] ||
             die 'This login image lacks the GPU login display. Build a GPU-capable login image first.'
     fi
+fi
+if [[ -n $folder ]]; then
+    launch resume-headless
+else
     export TANDEM_IMAGE
     launch start
 fi

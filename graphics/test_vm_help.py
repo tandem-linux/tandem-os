@@ -23,7 +23,7 @@ class LocalHelp(unittest.TestCase):
     @patch("vm_help.wsl")
     def test_login_is_independent(self, wsl):
         login_path = self.run_path.replace("vm-preview", "vm-login")
-        for edition in ("login", "login-gpu"):
+        for edition in ("login", "login-gpu", "login-" + self.example, "login-gpu-" + self.example):
             wsl.reset_mock()
             wsl.side_effect = [login_path, "c" * 16]
             self.assertEqual(vm_help.reveal(self.example, edition), "c" * 16)
@@ -44,6 +44,31 @@ class LocalHelp(unittest.TestCase):
                 vm_help.reveal(self.example, edition)
             self.assertEqual(wsl.call_count, 1)
             self.assertFalse(wsl.call_args.kwargs.get("admin"))
+
+    @patch("vm_help.wsl")
+    def test_build_id_pins_the_running_image(self, wsl):
+        # Even a newly opened dialog must not adopt another state marker.
+        other = self.example.replace("Z1Ffe3", "z1ffe3")
+        wsl.return_value = self.run_path.replace("vm-preview", "vm-login").replace(self.example, other)
+        for base in ("login", "login-gpu"):
+            edition = base + "-" + self.example
+            self.assertEqual(vm_help.split_edition(edition), (base, self.example))
+            wsl.reset_mock()
+            with self.assertRaises(ValueError):
+                vm_help.reveal(other, edition)
+            self.assertEqual(wsl.call_count, 1)
+            self.assertEqual(wsl.call_args.args[-1], edition)
+            self.assertFalse(wsl.call_args.kwargs.get("admin"))
+
+    @patch("vm_help.wsl")
+    def test_only_exact_login_build_ids_are_accepted(self, wsl):
+        for edition in ("demo-" + self.example, "preview-" + self.example,
+                        "login-" + self.example + "/other", "login-gpu-" + self.example + "\n",
+                        "login-" + self.example.upper(), "login-gpu-" + self.example[:-1],
+                        "login-../" + self.example, "login-gpu-" + self.example + ";true"):
+            with self.assertRaises(ValueError):
+                vm_help.image_id(edition)
+        wsl.assert_not_called()
 
     @patch("vm_help.wsl")
     def test_never_reads_after_a_switch_or_an_unknown_path(self, wsl):

@@ -7,6 +7,16 @@ import tkinter as tk
 
 EDITIONS = {"preview": ("preview", "集成预览版"), "demo": ("preview", "新版体验"),
             "login": ("login", "独立登录版"), "login-gpu": ("login", "GPU 独立登录版")}
+BUILD = r"debian13-[0-9]{8}-[0-9]{6}-[A-Za-z0-9]{6}"
+
+
+def split_edition(edition):
+    if edition in EDITIONS:
+        return edition, ""
+    match = re.fullmatch(r"(login(?:-gpu)?)-(" + BUILD + ")", edition)
+    if not match:
+        raise ValueError("Unknown edition")
+    return match.groups()
 
 
 def wsl(*args, admin=False):
@@ -20,16 +30,15 @@ def wsl(*args, admin=False):
 
 def image_id(edition):
     # Always bind to the running session, never the most recently built image.
-    if edition not in EDITIONS:
-        raise ValueError("Unknown edition")
-    storage = EDITIONS[edition][0]
+    base, build = split_edition(edition)
+    storage = EDITIONS[base][0]
     folder = wsl("sh", "-ec",
                  's="$HOME/.local/state/tandem-vm-$1"; '
                  'test ! -L "$s" && test ! -L "$s/qmp.sock" && test -S "$s/qmp.sock" && '
                  'test ! -L "$s/path" && test -f "$s/path" && cat "$s/path"', "sh", edition)
-    match = re.fullmatch("/mnt/h/tandem-linux/vm-" + storage +
-                         r"/(debian13-[0-9]{8}-[0-9]{6}-[A-Za-z0-9]{6})/run-[0-9]{8}-[0-9]{6}-[A-Za-z0-9]{6}", folder)
-    if not match:
+    match = re.fullmatch("/mnt/h/tandem-linux/vm-" + storage + "/(" + BUILD +
+                         r")/run-[0-9]{8}-[0-9]{6}-[A-Za-z0-9]{6}", folder)
+    if not match or (build and build != match[1]):
         raise ValueError("Unknown image")
     return match[1]
 
@@ -38,7 +47,7 @@ def reveal(expected, edition):
     if expected != image_id(edition):
         raise ValueError("The current session has changed")
     # This is the build's dedicated local unlock file, not a guest login query.
-    storage = EDITIONS[edition][0]
+    storage = EDITIONS[split_edition(edition)[0]][0]
     value = wsl("sh", "-ec", 'test -f "$1" && test ! -L "$1" && '
                 'test "$(realpath -e "$1")" = "$1" && '
                 'test "$(stat -c %u:%a "$1")" = 0:600 && cat "$1"',
@@ -50,12 +59,14 @@ def reveal(expected, edition):
 
 def main():
     edition = sys.argv[1] if len(sys.argv) > 1 else "preview"
-    if edition not in EDITIONS:
-        raise SystemExit(2)
-    login = EDITIONS[edition][0] == "login"
+    try:
+        base, build = split_edition(edition)
+    except ValueError:
+        raise SystemExit(2) from None
+    login = EDITIONS[base][0] == "login"
     root = tk.Tk()
     root.withdraw()
-    root.title("Tandem OS  ·  " + EDITIONS[edition][1])
+    root.title("Tandem OS  ·  " + EDITIONS[base][1] + ("  ·  " + build if build else ""))
     root.configure(bg="#f3f6fb")
     root.resizable(False, False)
     font = "Microsoft YaHei UI"
@@ -69,6 +80,8 @@ def main():
                               max(0, root.winfo_screenheight()//2-155)))
     tk.Frame(root, height=21, bg="#f3f6fb").pack()
     label("登录虚拟机" if login else "虚拟机解锁", 16, "#172940")
+    if build:
+        label(("GPU" if base == "login-gpu" else "CPU") + "  ·  " + build, 10, "#455b78")
     try:
         expected = image_id(edition)
     except (OSError, ValueError, subprocess.SubprocessError):

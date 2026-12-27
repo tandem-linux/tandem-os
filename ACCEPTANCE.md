@@ -2,6 +2,14 @@
 
 本次在 Windows 的 Ubuntu WSL2 环境使用 QEMU 10.2.1 和 KVM，客体为 Debian 13.8 amd64、Linux 6.12.117。虚拟机从 QCOW2 自带的 EXTLINUX、内核及 initramfs 启动。默认没有网卡，未把宿主个人目录映射进虚拟机。测试使用 Qt 生成的示例图和独立写入层。
 
+## 2026-12-27 按版本启动登录镜像
+
+在 Windows 使用 `.\login.ps1 gpu build debian13-20261227-232001-hvGilc start`，单独创建 `run-20261227-233431-cuXKrk`。这一构建早于独立摘要记录，已根据下节验收摘要重新核对基盘，并在 WSL 本机登记。
+
+- Windows 查看器通道收到带账号和密码提示的 1440 × 900 登录帧。F1 通过会话路径定位到该构建号，未读取密码。检查确认 SDDM 与 Sway 使用 `/dev/dri/renderD128`，VirGL 报告 D3D12 与 GTX 1660 SUPER。
+- 关闭独立测试虚拟机，再通过 WSL 的 `login.sh gpu build` 和同一构建号执行 `open`。原写入层和显卡检查均通过。最后只关闭此次测试会话，普通登录版、集成预览版、新版体验窗口仍在运行。
+- WSL 普通用户运行 `python3 -IB tests/test-login-build.py` 和 `python3 -IB tests/test-sessions.py`，检查两种渲染模式的版本隔离、错误记录、基盘不符和只读状态报告。Windows 图形模块 14 项单测通过。指定版本的软件渲染入口仅做脚本和临时磁盘验证。
+
 ## 2026-12-27 文件管理器与 USB 移动卷
 
 [复测命令](DEVELOPMENT.md#移动设备)使用 `H:\tandem-linux\vm-login\debian13-20261227-232001-hvGilc`，对应桌面 `e03cee7`，包版本 `4.1.0~preview21+vm20261227152010`。UDisks2 为 `2.10.1-12.1+deb13u2`。内核启动时使用 `noresume`，避免构建环境的交换盘信息被当作本机休眠设备。Windows 和 WSL 分别校验以下文件。另核对 97 个桌面和 SDK 文件、两个索引单元、10 个登录文件和三个 GPU 服务文件。

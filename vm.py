@@ -191,8 +191,19 @@ if grep -Eqi 'llvmpipe|softpipe|Microsoft Basic Render' <<<"$gl"; then exit 1; f
 """
 
 
+LOGIN_STATE = re.compile(
+    r"tandem-vm-(login(?:-gpu)?)(?:-(debian13-[0-9]{8}-[0-9]{6}-[A-Za-z0-9]{6}))?")
+
+
 def is_login_edition():
-    return state.name in ("tandem-vm-login", "tandem-vm-login-gpu") or os.environ.get("TANDEM_VM_LOGIN") == "sddm"
+    return bool(LOGIN_STATE.fullmatch(state.name)) or os.environ.get("TANDEM_VM_LOGIN") == "sddm"
+
+
+def login_options():
+    match = LOGIN_STATE.fullmatch(state.name)
+    gpu = match[1] == "login-gpu" if match else os.environ.get("TANDEM_VM_GPU") == "1"
+    build = f"build {match[2]} " if match and match[2] else ""
+    return ("gpu " if gpu else "") + build
 
 
 def check():
@@ -216,8 +227,7 @@ def check():
             last = str(e)
         time.sleep(1)
     if is_login_edition():
-        edition = "gpu " if os.environ.get("TANDEM_VM_GPU") == "1" else ""
-        sys.exit(f"No active SDDM greeter or Tandem desktop. {last}\nCheck this login VM's serial.log and '.\\login.ps1 {edition}logs'.")
+        sys.exit(f"No active SDDM greeter or Tandem desktop. {last}\nCheck this login VM's serial.log and '.\\login.ps1 {login_options()}logs'.")
     sys.exit(f"No active Tandem desktop. {last}\nCheck serial.log and 'bash vm.sh logs'.")
 
 
@@ -544,8 +554,13 @@ def sessions(load=False):
     names = {"cpu": "", "gl-lab": "-gl", "dev-cpu": "-dev", "gpu": "-gpu",
              "inbox": "-inbox", "rename": "-rename", "preview": "-preview", "demo": "-demo",
              "login": "-login", "login-gpu": "-login-gpu"}
+    for folder in sorted(base.glob("tandem-vm-login*")):
+        match = LOGIN_STATE.fullmatch(folder.name)
+        if match and match[2] and not folder.is_symlink() and folder.is_dir():
+            names[f"{match[1]}@{match[2]}"] = folder.name.removeprefix("tandem-vm")
+    width = max(map(len, names))
     extra = f'{"CPU %":>7}  {"Display":13}  ' if load else ""
-    print(f'{"Edition":10} {"QEMU":15} {"KVM":4} {"RSS MiB":>8}  {extra}Session')
+    print(f'{"Edition":{width}} {"QEMU":15} {"KVM":4} {"RSS MiB":>8}  {extra}Session')
     rows = []
     for name, suffix in names.items():
         folder = base/("tandem-vm"+suffix)
@@ -598,7 +613,7 @@ def sessions(load=False):
             except (OSError, ValueError, IndexError):
                 pass  # Exited or replaced while sampling.
         extra = f"{usage:>7}  {card:13}  " if load else ""
-        print(f"{name:10} {status:15} {kvm:4} {memory:>8}  {extra}{session}")
+        print(f"{name:{width}} {status:15} {kvm:4} {memory:>8}  {extra}{session}")
     if load:
         info = {key: int(value.split()[0]) for key, value in
                 (line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines())}
