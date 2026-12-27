@@ -4,7 +4,7 @@
 
 ## 从哪里开始
 
-有组织仓库权限时，将三个工作目录放在同一级。VM 工程位于桌面仓库的独立分支，单独检出可保留两份工作树。日常构建使用主仓内的 `services/aci`。独立仓库用于验证互操作和 SDK 示例。
+在 Ubuntu Bash 中准备 Git 和可访问组织私有仓库的 SSH 配置、Python 3.11 以上、带 rustfmt 的近期 Rust 稳定版。将三个工作目录放在同一级。VM 工程位于桌面仓库的独立分支，单独检出可保留两份工作树。日常构建使用主仓内的 `services/aci`。独立仓库用于验证互操作和 SDK 示例。
 
 ```bash
 git clone --single-branch --branch feature/aci-workflows git@github.com:tandem-linux/tandem-os.git tandem-os
