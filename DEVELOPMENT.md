@@ -124,6 +124,19 @@ sudo env TANDEM_QA_DESKTOP=followup bash tests/lab-lock.sh "$disk" "$digest"
 sudo env TANDEM_QA_DESKTOP=followup bash tests/lab-lock.sh "$disk" "$digest" gpu
 ```
 
+### 在文件中显示
+
+专用会话的文件管理器支持前台单项定位。打开 Markdown 清单的创建或归档回执，点「在文件中显示」。外部应用可以在登录用户的会话总线上调用 `org.freedesktop.FileManager1` 的 `ShowItems` 或 `ShowFolders`。只接受家目录所在本地文件系统内的可见普通文件和目录。短暂描边不会产生选区。当前手选文件、打开任务中心、显示欢迎页或锁屏时不会排队切换。
+
+在与 GPU 登录验收相同的 Pillow 和 OCR 环境中复验。两轮各自使用临时写入层，在新客体的家目录创建中文带空格路径及测试用的普通文件与链接。每轮都在真正的 SDDM 登录会话中通过独立的 gdbus 进程发起请求。
+
+```bash
+disk=/mnt/h/tandem-linux/vm-login/debian13-20261228-013747-3NCm8e/tandem.qcow2
+digest=d02a47d99781df0f25efc95d0c4e7ea439c0b277d9940a0ffe8c7bcb7655d21b
+sudo env TANDEM_QA_DESKTOP=files bash tests/lab-lock.sh "$disk" "$digest"
+sudo env TANDEM_QA_DESKTOP=files bash tests/lab-lock.sh "$disk" "$digest" gpu
+```
+
 ### 暂停与恢复
 
 带 `vm-pause.sha256` 的 SDDM 镜像支持在本地查看器内暂停。先登录，在桌面菜单或欢迎页（Ctrl+Alt+W）选择「暂停虚拟机」。确认后，桌面先等锁屏程序就绪，再由 logind 发起系统睡眠事务。客体在本次锁屏、设备和会话核验通过后才请求宿主暂停虚拟 CPU。SDDM 登录页不提供暂停。没有查看器时无法从客体发起暂停。

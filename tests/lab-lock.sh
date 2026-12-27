@@ -86,7 +86,7 @@ if [[ ${TANDEM_QA_REVIEW:-0} == 1 ]]; then
 fi
 if [[ -n ${TANDEM_QA_DESKTOP:-} ]]; then
     [[ $TANDEM_VM_LOGIN == sddm && ${TANDEM_QA_USB:-0} == 0 && -z ${TANDEM_QA_SHARE:-} &&
-       ${TANDEM_QA_REVIEW:-0} == 0 && $TANDEM_QA_DESKTOP =~ ^(notices|audio|calendar|reminder|refresh|followup|pause)$ &&
+       ${TANDEM_QA_REVIEW:-0} == 0 && $TANDEM_QA_DESKTOP =~ ^(notices|audio|calendar|reminder|refresh|followup|pause|files)$ &&
        ( $TANDEM_QA_DESKTOP != pause || -s ${image%/*}/vm-pause.sha256 ) &&
        ( $TANDEM_QA_DESKTOP != refresh || $TANDEM_VM_GPU == 1 ) &&
        -f tests/guest-$TANDEM_QA_DESKTOP.py ]] ||
@@ -597,11 +597,28 @@ if suite=="pause":
     sys.exit(0)
 if suite:
     # A dedicated feature run shares only the fresh login fixture.
-    require(suite in ("review","audio","calendar","notices","reminder","refresh","followup"),"Unknown feature test")
+    require(suite in ("review","audio","calendar","notices","reminder","refresh","followup","files"),"Unknown feature test")
     try:
         exercise=runpy.run_path("tests/guest-"+suite+".py")["exercise"]
         if suite=="reminder":
             exercise(vm,frame,save,click,chord,lambda:login_again(original))
+        elif suite=="files":
+            def while_locked(probe):
+                chord("ctrl","alt","l")
+                wait_frame("files-09-lock",lambda p:empty(p) and not alert(p),12)
+                require(locker() and original==session(),"expected a locked file manager")
+                probe()
+                require(locker() and original==session(),"file manager interrupted the lock")
+                type_keys(fixture)
+                wait_frame("files-masked",lambda p:dots(p,len(fixture)),keep=False)
+                chord("ret")
+                deadline=time.monotonic()+15
+                while locker():
+                    require(time.monotonic()<deadline,"file manager desktop did not unlock")
+                    time.sleep(.2)
+                time.sleep(1.4)
+                require(original==session(),"file manager session changed")
+            exercise(vm,frame,save,click,chord,while_locked)
         elif suite=="refresh":
             exercise(vm,frame,save,click,chord,viewer)
             require(original==session(),"Test terminal changed the desktop session")
