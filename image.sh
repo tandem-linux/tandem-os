@@ -60,7 +60,7 @@ src=$root/build/tandem-os
 install -d "$app"/{session,tools} "$mnt/etc/systemd/system/graphical.target.wants"
 install -m755 "$src/apps/desktop"/{tandem-os,tandem-indexd,run.sh,run-indexd.sh} "$app/"
 cp -r "$src/apps/desktop"/{assets,qml} "$app/"
-install -m755 "$src/platform/session"/{start.sh,desktop.sh,lock.sh} "$app/session/"
+install -m755 "$src/platform/session"/{start.sh,desktop.sh,lock.sh,password.sh} "$app/session/"
 install -m644 "$src/platform/session/sway.conf" "$app/session/"
 if [[ -n ${TANDEM_LOCK_DIR:-} ]]; then
     locker=$(realpath -e "$TANDEM_LOCK_DIR")
@@ -257,6 +257,9 @@ if [[ $login_mode == sddm ]]; then
     test ! -f "$mnt/etc/systemd/system/tandem-vm.service"
     test ! -L "$mnt/etc/systemd/system/graphical.target.wants/tandem-vm.service"
     test -f "$mnt/etc/pam.d/sddm"
+    # Let the system password tool use its own translated PAM prompts.
+    # Do not change the default locale of the other desktop applications.
+    chroot "$mnt" localedef -i zh_CN -f UTF-8 zh_CN.UTF-8
     test -x "$mnt/etc/sddm/wayland-session"
     test -f "$mnt/usr/lib/systemd/system/sddm.service"
     ln -sfnT /usr/lib/systemd/system/sddm.service "$mnt/etc/systemd/system/display-manager.service"

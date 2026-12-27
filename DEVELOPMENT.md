@@ -64,6 +64,34 @@ sudo env TANDEM_QA_WAIT_LOGOUT=1 bash tests/lab-lock.sh "$disk" "$digest" gpu
 
 验收只在新写入层内生成临时测试密码。测试会确认登录前没有用户桌面，再验证登录页明暗切换、大小写提示、用户登录、输入法、音频和索引服务、锁屏、注销、再次登录和桌面设置持久性。不会读构建时的初始密码。
 
+### 账户与登录
+
+登录后从 Dock 打开「设置」，点「账户与登录」右侧的「管理」。这里可以修改当前本机用户的密码，或把自动锁屏设为 1、5、15 分钟。当前时限和下次登录时限会分别显示。**Ctrl+Q** 或品牌菜单中的「注销…」都要明确确认。按 **Esc** 可以返回，回车不会直接注销。
+
+改密时由独立的 [foot 终端](https://manpages.debian.org/trixie/foot/foot.ini.5.en.html) 运行 [Debian passwd](https://manpages.debian.org/trixie/passwd/passwd.1.en.html)。按照中文提示输入当前密码和两次新密码，每次按回车，输入时不显示字符。提交前可按 Esc 取消。改完后，当前写入层的登录和锁屏都要使用新密码。**F1 只能查看基盘初始密码**，改密不会改写构建记录或其他会话。
+
+下面的验收创建独立的无网卡登录客体，全程只用临时生成的测试输入。先检查快捷键不会误注销，取消改密后仍能解锁，再完成改密及锁屏解锁，通过品牌菜单注销并重新登录。最后等待一分钟自动锁屏，期间加一次输入验证计时重新开始。不会读取基盘的初始密码文件。
+
+```bash
+disk=/mnt/h/tandem-linux/vm-login/debian13-20261228-023532-FIE0zJ/tandem.qcow2
+digest=910b3bc259389ddc1c7c31aa524d8eb2281ddfd4838cc9c6e98ea33239de7b13
+sudo env TANDEM_QA_DESKTOP=account bash tests/lab-lock.sh "$disk" "$digest"
+sudo env TANDEM_QA_DESKTOP=account bash tests/lab-lock.sh "$disk" "$digest" gpu
+```
+
+### 手选照片，无需开启目录索引
+
+在「文件」里进入个人目录下的普通文件夹，按住 Ctrl 选择几张图片。按 **Ctrl+Shift+K**，输入「把选中的图片整理成核对清单」。确认张数和目录，只允许读取本次选图。查看缩略图后预览，给清单命名，单独确认保存。可以按 **Ctrl+Shift+J** 查看回执，重登后未修改的结果仍能撤销。
+
+在未配置索引的新会话里，测试选中三张样图中的首尾两张。第一次预览后取消，第二次确认保存。核对持久化内容和后台索引服务状态，注销、登录、打开回执、撤销，再核对三张原图的摘要。
+
+```bash
+disk=/mnt/h/tandem-linux/vm-login/debian13-20261228-022850-AA0xQ7/tandem.qcow2
+digest=f2f5167f2ef4558a2d8871d98a6714de76b97c993e9c85af88456f0b163672fd
+sudo env TANDEM_QA_DESKTOP=manual bash tests/lab-lock.sh "$disk" "$digest"
+sudo env TANDEM_QA_DESKTOP=manual bash tests/lab-lock.sh "$disk" "$digest" gpu
+```
+
 ### 出行备忘与副本核对
 
 在上面的构建命令中加入 `TANDEM_TRAVEL_DEMO=1`，使用包含 `reviewable_inbox.py` 的新附加组件。它将示例提供方和声明安装在客体的 `/usr/lib/tandem/checklists/net.example.Travel/`，在镜像目录生成 `travel.sha256`。默认构建仅提供 SDK，未向桌面注册此应用。此选项只在构建基盘时生效，单独更换桌面包不会安装示例。

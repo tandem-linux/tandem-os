@@ -13,6 +13,7 @@ set -a
 source /etc/tandem-vm-login.conf
 if [[ -f /etc/tandem-ai.env ]]; then source /etc/tandem-ai.env; fi
 set +a
+export TANDEM_LOGIN_VIEWER=1
 unset TANDEM_VM_PAUSE
 if [[ -c /dev/virtio-ports/org.tandem.pause.0 ]]; then
     export TANDEM_VM_PAUSE=1

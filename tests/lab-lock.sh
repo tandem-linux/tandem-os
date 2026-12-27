@@ -90,7 +90,7 @@ if [[ ${TANDEM_QA_SAVE_COPY:-0} == 1 ]]; then
 fi
 if [[ -n ${TANDEM_QA_DESKTOP:-} ]]; then
     [[ $TANDEM_VM_LOGIN == sddm && ${TANDEM_QA_USB:-0} == 0 && -z ${TANDEM_QA_SHARE:-} &&
-       ${TANDEM_QA_REVIEW:-0} == 0 && $TANDEM_QA_DESKTOP =~ ^(notices|audio|calendar|reminder|refresh|followup|pause|files|layout|intent)$ &&
+       ${TANDEM_QA_REVIEW:-0} == 0 && $TANDEM_QA_DESKTOP =~ ^(notices|audio|calendar|reminder|refresh|followup|pause|files|layout|intent|account|manual)$ &&
        ( $TANDEM_QA_DESKTOP != pause || -s ${image%/*}/vm-pause.sha256 ) &&
        ( $TANDEM_QA_DESKTOP != refresh || $TANDEM_VM_GPU == 1 ) &&
        -f tests/guest-$TANDEM_QA_DESKTOP.py ]] ||
@@ -540,11 +540,27 @@ def restored(pixels):
     # Ignore small changes to the clock, cursor and transient status icons.
     return not empty(pixels) and sum(abs(a-b)>24 for a,b in zip(pixels[::113],before[::113]))<W*H*3/113*.12
 
-def login_again(previous):
+def login_again(previous,*,menu=False):
     if os.environ.get("TANDEM_QA_DESKTOP")=="reminder":
         wait_frame("reminder-closed",restored,8)
         time.sleep(.7)
-    chord("ctrl","q")
+    confirm=guest(r"""
+        pid=$(pgrep -xu tandem tandem-os)
+        if grep -zFxq 'TANDEM_SDDM_SESSION=1' "/proc/$pid/environ"; then echo yes; fi
+    """)
+    if menu:
+        require(confirm=="yes","login image has no logout confirmation")
+        click(46,19)
+        chord("end")
+        time.sleep(.35)
+        save("logout-menu",frame())
+        chord("ret")
+    else:
+        chord("ctrl","q")
+    if confirm=="yes":
+        wait_frame("logout-confirm",logout_pending,6)
+        require(previous==session(),"logout shortcut ended the session without confirmation")
+        click(823,498)
     deadline=time.monotonic()+35
     while time.monotonic()<deadline:
         if guest(vm["GREETER_HEALTH"],optional=True) and not guest("pgrep -xu tandem tandem-os",optional=True):
@@ -571,6 +587,14 @@ def login_again(previous):
     require(all(old!=new for old,new in zip(previous.split(),fresh.split())),
             "expected a fresh login, compositor and desktop after logout")
     return fresh
+
+def logout_pending(pixels):
+    # The default action is the blue Cancel button, not the adjacent Log Out.
+    def blue(x):
+        return sum(1 for y in range(486,511,2) for a in range(x-35,x+36,2)
+                   for r,g,b in [pixels[3*(W*y+a):3*(W*y+a)+3]]
+                   if b-r>65 and g-r>21 and 133<b<222)
+    return blue(715)>245 and blue(823)<80
 
 suite="review" if os.environ.get("TANDEM_QA_REVIEW")=="1" else os.environ.get("TANDEM_QA_DESKTOP")
 if suite=="pause":
@@ -601,11 +625,34 @@ if suite=="pause":
     sys.exit(0)
 if suite:
     # A dedicated feature run shares only the fresh login fixture.
-    require(suite in ("review","audio","calendar","notices","reminder","refresh","followup","files","layout","intent"),"Unknown feature test")
+    require(suite in ("review","audio","calendar","notices","reminder","refresh","followup","files","layout","intent","account","manual"),"Unknown feature test")
     try:
         exercise=runpy.run_path("tests/guest-"+suite+".py")["exercise"]
         if suite=="reminder":
             exercise(vm,frame,save,click,chord,lambda:login_again(original))
+        elif suite=="manual":
+            exercise(vm,frame,save,click,chord,lambda:login_again(original),send)
+        elif suite=="account":
+            def rotate():
+                global fixture
+                fixture="".join(secrets.choice(string.ascii_lowercase) for _ in range(18))
+            def unlock(expected,automatic=False):
+                if not automatic:
+                    chord("ctrl","alt","l")
+                wait_frame("account-idle" if automatic else "account-lock",
+                           lambda p:empty(p) and not alert(p),18)
+                require(locker() and expected==session(),"expected a real native lock")
+                type_keys(fixture)
+                wait_frame("account-masked",lambda p:dots(p,len(fixture)),keep=False)
+                chord("ret")
+                deadline=time.monotonic()+12
+                while locker():
+                    require(time.monotonic()<deadline,"account did not unlock")
+                    time.sleep(.3)
+                time.sleep(1)
+                require(expected==session(),"unlock replaced the current session")
+            exercise(vm,frame,save,click,chord,guest,session,locker,logout_pending,
+                     lambda:type_keys(fixture),rotate,unlock,lambda:login_again(original,menu=True))
         elif suite=="files":
             def while_locked(probe):
                 chord("ctrl","alt","l")
@@ -631,7 +678,8 @@ if suite:
             exercise(vm,frame,save,click,chord,**extra)
             require(original==session(),suite+" changed the desktop session")
     except Exception:
-        save(suite+"-unexpected",frame())
+        if suite!="account":
+            save(suite+"-unexpected",frame())
         raise
     if gpu:
         viewer.close()
