@@ -1,5 +1,6 @@
 // On-demand display for the dedicated local VM. No network or clipboard.
 #include "frame.h"
+#include "damage.h"
 #include <QCoreApplication>
 #include <QBuffer>
 #include <QImage>
@@ -22,6 +23,7 @@ struct Capture {
     uint32_t w=0,h=0,stride=0,fmt=0;
     bool failed=false, ready=false, flip=false, first=true;
     QRect damage;
+    FrameDamage changes;
 
     ~Capture(){
         if(buffer)wl_buffer_destroy(buffer);
@@ -65,7 +67,7 @@ struct Capture {
         QImage image(static_cast<const uchar*>(pixels),w,h,stride,
             (fmt==WL_SHM_FORMAT_XRGB8888||fmt==WL_SHM_FORMAT_ARGB8888)?QImage::Format_RGB32:QImage::Format_RGBX8888);
         if(flip)image=image.mirrored(false,true);
-        QRect area=(first||flip||damage.isEmpty())?image.rect():damage.intersected(image.rect());
+        const QRect area=changes.update(image, flip ? image.rect() : damage, first);
         if(area.isEmpty())return true;
         QByteArray bytes;
         QBuffer out(&bytes);

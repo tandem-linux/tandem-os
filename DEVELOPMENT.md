@@ -22,13 +22,28 @@ digest=92238e055beddff3a1238203a409fbaeabb821113b4f683bffed64c466578273
 sudo bash tests/lab.sh move-image "$disk" "$digest"
 ```
 
+### 试用局部刷新
+
+集成预览版基盘 `debian13-20261227-195309-UUqdlZ` 包含新版画面采集程序和下文的本机待办功能。已打开的窗口和虚拟机不会自动升级。重新打开查看器可以单独使用 Windows 端的缩放优化。要同时用到虚拟机端的像素比对，需要从新基盘启动。只升级桌面包不会替换系统图形程序。
+
+在 `tandem-distro` 目录执行以下命令前，请保存文件并让集成预览版正常关机。新会话有独立写入层，旧文件和回执留在原会话。执行 `start` 会改变下一次 `resume` 的目标，需要继续用旧会话时请用下文的试装方法。
+
+```powershell
+.\gpu.ps1 preview start
+if ($LASTEXITCODE -ne 0) { throw '请检查 preview info，不要重复启动' }
+.\gpu.ps1 preview view
+.\gpu.ps1 preview renderer
+```
+
+查看[画面传输与像素测试](graphics/README.md)和[实测结果](ACCEPTANCE.md#2026-12-27-输入时的局部刷新)。
+
 ### 从报销图片到本机待办
 
 这条流程需要 `4.1.0~preview21+vm20261227113728` 或包含相应功能的新版桌面包。启动后运行 `.\gpu.ps1 preview verify-desktop` 核对版本。若已打开的是上一版虚拟机，`preview open` 只连接已有会话。请先保存工作、关闭查看器并正常关机。要保留已有文件，按照[试装步骤](UPDATES.md)使用 `preview` 会话和以下新包。也可在关机后用 `.\gpu.ps1 preview start`、`.\gpu.ps1 preview view` 从新基盘进入全新的体验会话。
 
 ```powershell
-$package = '/mnt/h/tandem-linux/vm-preview/debian13-20261227-193716-5tK0AG/tandem-desktop-vm.deb'
-$digest = '06cdcb3355ac1edadcd8130097aa74d050dfda04ec813d72cc5171f5e7a8f19c'
+$package = '/mnt/h/tandem-linux/vm-preview/debian13-20261227-195309-UUqdlZ/tandem-desktop-vm.deb'
+$digest = '095a403716ae1aa889f922d488264aed9e5f15c7606d62ffb4040584b0a31a18'
 .\gpu.ps1 preview stage-upgrade $package $digest
 if ($LASTEXITCODE -ne 0) { throw '请先检查 preview history' }
 .\gpu.ps1 preview open
@@ -41,8 +56,8 @@ if ($LASTEXITCODE -ne 0) { throw '请先检查 preview history' }
 使用同样的预览版构建命令生成镜像。以下是本机 H 盘成品的独立复验命令，使用固定基盘和单独写入层。
 
 ```bash
-disk=/mnt/h/tandem-linux/vm-preview/debian13-20261227-193716-5tK0AG/tandem.qcow2
-digest=fcfb9cb2cd21ee51a6be37e55fc1f17d7cac492e18ca73e47c7b520f79151277
+disk=/mnt/h/tandem-linux/vm-preview/debian13-20261227-195309-UUqdlZ/tandem.qcow2
+digest=4226ecd1f0ed79a7ca0b2b0c1083de2533aa38462a3819c632c22c9f69636bad
 sudo bash tests/lab.sh handoff-image "$disk" "$digest"
 ```
 

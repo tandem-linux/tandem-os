@@ -52,7 +52,7 @@ fi
 if [[ ${TANDEM_GL_TOOLS:-0} == 1 ]]; then
     install -m644 "$here/guest/gl-probe.cpp" "$root/build/gl-probe.cpp"
     install -d "$root/build/graphics"
-    install -m644 "$here/graphics"/{build.sh,display.cpp,wlr-screencopy-unstable-v1.xml} "$root/build/graphics/"
+    install -m644 "$here/graphics"/{build.sh,display.cpp,damage.h,wlr-screencopy-unstable-v1.xml} "$root/build/graphics/"
     chroot "$root" bash /build/graphics/build.sh
     install -m755 "$root/build/graphics/tandem-display" "$mnt/usr/local/bin/tandem-display"
     chroot "$root" bash -ec 'cd /build && c++ -fPIC -std=c++17 gl-probe.cpp -o gl-probe $(pkg-config --cflags --libs Qt5Gui Qt5Core)'
