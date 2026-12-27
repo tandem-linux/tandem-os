@@ -1,18 +1,30 @@
 # 用 Python 接入桌面清单
 
-任务生成的清单可以把**标题和未勾选项**交给另一款本机应用。用户在「本机待办 → 切换应用」选择目标，核对内容后点「确认创建副本」。第三方应用通过 `tandem.checklist.v1` 提供创建、核对和归档三个 ACI 动作。桌面不随请求附带图片、路径、OCR 记录或原始提示词。标题和项目文字本身仍可能含有私人信息。
+用户在任务清单的「本机待办 → 切换应用」中选择目标，点「确认创建副本」才会交出**标题和未勾选项**。桌面不附带图片、路径、OCR 记录或原始提示词。标题和项目文字本身仍可能包含私人信息。
 
-**管理员安装即允许代码以登录用户的身份运行。** 发现应用时，宿主就会在一次性目录启动候选程序，检查声明和动作，不调用业务动作。用户确认控制的是桌面何时发出写请求。私有 ACI 会话、临时 HOME 和 Python 隔离模式都不能限制程序以该用户的权限读写文件或联网。管理员应审核代码和软件来源，应用也应避免在导入、启动和探测时处理用户内容。摘要只能核对文件字节，不能证明发布者身份。
+| 应用声明 | 可用操作 |
+| --- | --- |
+| `tandem.checklist.v1` | 创建副本、查询状态、归档未修改的副本 |
+| `tandem.checklist.v2` | 保留 v1 操作，另可由用户点「核对副本」读取正文，与当前清单对照 |
+
+两种声明都使用 ACI v1。发现应用、选中目标、创建副本和恢复任务均不授权读取副本正文。每次读取都需用户点击。
+
+**管理员安装即允许代码以登录用户的身份运行。** 发现时，宿主在一次性目录启动候选程序，检查声明和动作，不调用业务动作。用户确认控制桌面何时发出写入或读取正文的请求。私有 ACI 会话、临时 HOME 和 Python 隔离模式都不能限制程序以该用户的权限读写文件或联网。管理员应审核代码和软件来源，应用也应避免在导入、启动和探测时处理用户内容。摘要只能核对文件字节，不能证明发布者身份。
 
 ## 生成一个可运行的包
 
-在 Linux 上用 Bash、Python 3.11 以上及标准库 SQLite。以下命令从源码根目录执行，只写入新建的临时目录。示例「出行备忘」复用随桌面提供的 `inbox.py`，使用自己的应用 ID 和独立数据库。正式发布时请换成自己的 ID 和名称，同时更新脚本和声明。
+在 Linux 上用 Bash、Python 3.11 以上及标准库 SQLite。从源码根目录执行以下命令，只写入新建的临时目录。默认打包可核对正文的[出行备忘示例](../services/aci/sdk/python/reviewable_inbox.py)。如需原三动作示例，将第一行改为 `profile=tandem.checklist.v1`。两个示例共用同一应用 ID，安装时只选一种。正式发布请在脚本和声明中使用自己的 ID 和名称。
 
 ~~~bash
+profile=tandem.checklist.v2
 build=$(mktemp -d)
 pkg="${build:?}/net.example.Travel"
 mkdir "$pkg"
-cat > "$pkg/provider.py" <<'PY'
+if [[ $profile == tandem.checklist.v2 ]]
+then
+    cp services/aci/sdk/python/reviewable_inbox.py "$pkg/provider.py"
+else
+    cat > "$pkg/provider.py" <<'PY'
 from pathlib import Path
 import sys
 
@@ -25,22 +37,23 @@ inbox.MANIFEST = dict(inbox.MANIFEST, id=inbox.APP, name="出行备忘")
 if __name__ == "__main__":
     inbox.main()
 PY
+fi
 
 sum=$(sha256sum < "$pkg/provider.py")
 cat > "$pkg/app.json" <<JSON
 {
   "id": "net.example.Travel",
   "name": "出行备忘",
-  "profile": "tandem.checklist.v1",
+  "profile": "$profile",
   "sha256": "${sum%% *}"
 }
 JSON
 printf '包目录 %s\n' "$pkg"
 ~~~
 
-宿主按 `python3 -IB provider.py serve /绝对路径/数据目录` 启动。它只把校验过的 `provider.py` 和内置的 `inbox.py`、`tandem_aci.py` 放在同一个临时目录。由于 `-I` 不会自动加入脚本目录，示例显式添加了该目录。注册使用 `inbox.MANIFEST`，仅改 `inbox.APP` 会造成 ID 不匹配。程序通过 `inbox.main()` 解析参数并调用 `inbox.serve(directory)`。直接在普通终端运行 `serve` 还需要对应的私有 ACI 管理器。
+宿主按 `python3 -IB provider.py serve /绝对路径/数据目录` 启动。它只把校验过的 `provider.py` 和内置的 `inbox.py`、`tandem_aci.py` 放在同一个临时目录。`-I` 不会自动加入脚本目录，两个示例都显式添加了它。v1 示例注册 `inbox.MANIFEST`，v2 示例注册自己扩展的 `MANIFEST`。直接在普通终端运行 `serve` 还需要对应的私有 ACI 管理器。
 
-在同一终端检查自己刚生成的包。此检查会加载示例代码，验证摘要及运行时声明，无需安装或启动桌面。
+在同一终端检查刚生成的示例包。以下检查会执行脚本中的顶层代码，仅用于已审核的示例。它检查摘要和声明，无需安装或启动桌面。
 
 ~~~bash
 python3 -IB - "$pkg" <<'PY'
@@ -49,17 +62,23 @@ from pathlib import Path
 
 pkg = Path(sys.argv[1])
 meta = json.loads((pkg / "app.json").read_bytes())
-assert meta["id"] == pkg.name and meta["profile"] == "tandem.checklist.v1"
+assert meta["id"] == pkg.name and meta["profile"] in ("tandem.checklist.v1", "tandem.checklist.v2")
 assert hashlib.sha256((pkg / "provider.py").read_bytes()).hexdigest() == meta["sha256"]
 with tempfile.TemporaryDirectory() as tmp:
     for script in ("inbox.py", "tandem_aci.py"):
         shutil.copyfile(Path("services/aci/sdk/python") / script, Path(tmp) / script)
     script = shutil.copyfile(pkg / "provider.py", Path(tmp) / "provider.py")
-    app = runpy.run_path(str(script))["inbox"]
-    assert app.APP == app.MANIFEST["id"] == meta["id"]
-    assert app.MANIFEST["name"] == meta["name"]
-    assert {a["id"] for a in app.MANIFEST["actions"]} == {"get_status", "create", "undo"}
-    print(app.APP, app.MANIFEST["name"])
+    sys.path.insert(0, tmp)
+    entry = runpy.run_path(str(script))
+    manifest = entry.get("MANIFEST", entry["inbox"].MANIFEST)
+    assert manifest["id"] == meta["id"] and manifest["name"] == meta["name"]
+    expected = {"create": "write", "get_status": "read", "undo": "write"}
+    if meta["profile"] == "tandem.checklist.v2":
+        expected["read_copy"] = "read"
+    actions = manifest["actions"]
+    assert len(actions) == len(expected) and {a["id"]: a["effect"] for a in actions} == expected
+    assert all(a["version"] == 1 and a["scope"] == "global" for a in actions)
+    print(manifest["id"], manifest["name"], meta["profile"])
 PY
 ~~~
 
@@ -78,28 +97,39 @@ PY
 - `id` 与目录名、注册 ID 完全一致，总长不超过 80 个字符。至少三段，用点分隔。每段以 ASCII 字母开头，其余只能用 ASCII 字母和数字。`org.tandem.` 前缀和 `org.example.Inbox` 保留给系统。
 - `name` 与注册名称完全一致，长度 1 至 24 个 Unicode 码点。禁止首尾空白、尖括号以及 Unicode 的 C、Z 类字符，内部普通空格除外。不能使用「本机待办」或「Markdown 清单」。
 
-第三方数据目录由宿主传入，示例对应 `${XDG_DATA_HOME:-$HOME/.local/share}/tandem-checklist-net.example.Travel`。这里的环境变量取自桌面会话。提供方的 HOME 和工作目录是临时的，请以命令行参数为准。示例首次连接会初始化空库 `inbox.sqlite3`，目录权限 0700，库文件权限 0600。记录以明文保存在用户本机，归档仍保留原文。
+第三方数据目录由宿主传入，示例对应 `${XDG_DATA_HOME:-$HOME/.local/share}/tandem-checklist-net.example.Travel`。环境变量取自桌面会话。提供方的 HOME 和工作目录是临时的，请以命令行参数为准。v1 示例首次查询时会初始化空库，v2 示例只在首次创建时初始化。目录权限 0700，`inbox.sqlite3` 权限 0600。示例在本机保存明文，归档仍保留原文。其他应用的数据处理方式以其实际实现为准。
 
 ## 自行实现存储
 
-以 [inbox.py 的 MANIFEST](../services/aci/sdk/python/inbox.py) 为准。注册时必须正好包含下列三个全局 v1 动作，输入输出均为封闭对象。宿主核对应用名称、应用 ID、动作 ID 集合、版本、作用域、读写类型和输入输出声明，并要求三个动作来自同一登记代次。
+v1 必须恰好提供前三个动作，v2 必须提供全部四个。动作均为全局、版本 1，输入输出均为封闭对象。宿主核对应用名称和 ID、可见的动作集合、版本、作用域、读写类型及输入输出声明，要求动作来自同一登记代次。v2 还核对动作名称。前三项的声明见 [inbox.py](../services/aci/sdk/python/inbox.py)。
 
 | 动作 | 类型 | 必填参数 | 应用行为 |
 | --- | --- | --- | --- |
 | `get_status` | read | `op_id` | 只查本应用中这个操作的状态，不创建副本 |
 | `create` | write | `op_id`、`title`、`items` | 按确认的顺序和原文保存，持久化成功再回复 |
 | `undo` | write | `op_id`、`receipt`、`expected_version` | 核对回执和版本，只归档未被用户修改的副本 |
+| `read_copy` | read | 与 `undo` 相同 | 仅 v2，核对回执与版本后，只读返回一份副本 |
 
 `op_id` 是桌面提供的带连字符的小写 UUID。标题最多 72 字，清单 1 至 150 项，每项最多 90 字，均为非空白单行纯文本。没有未完成项时，桌面仍可查询历史状态，但不会发起空清单创建。
 
-每个动作只返回 `op_id`、`status`、`receipt`、`version`、`count`。查无记录时用 `missing`、空字符串回执、版本和数量均为 0。创建成功用 `created`、应用生成的 32 位小写十六进制回执、版本 1 和实际项目数。手动修改后用 `changed`，归档后用 `undone`，两者均保留回执并递增版本。重复创建只返回原操作现状，不同内容复用同一编号应拒绝。重复提交原归档请求不能再次改动数据。详见 [回执与冲突处理](../services/aci/sdk/python/INBOX.md)。
+前三个动作只返回 `op_id`、`status`、`receipt`、`version`、`count`。查无记录时用 `missing`、空字符串回执、版本和数量均为 0。创建成功用 `created`、应用生成的 32 位小写十六进制回执、版本 1 和实际项目数。手动修改后用 `changed`，归档后用 `undone`，两者均保留回执并递增版本。重复创建只返回原操作现状，不同内容复用同一编号应拒绝。重复提交原归档请求不能再次改动数据。详见[回执与冲突处理](../services/aci/sdk/python/INBOX.md)。
+
+### v2 只读核对
+
+1. 只有通过四项动作核验的 v2 应用，发现结果才会在 `id`、`name`、`binding` 之外增加 `read_copy`，值为布尔 `true`。用户点击「核对副本」后，桌面关闭原撤销确认，只向宿主提交 `op_id`、`target`、`binding` 和值为 `true` 的 `read_copy`。
+2. 宿主重新核对应用绑定，启动独立的只读 ACI 会话。此时只能看到 `get_status` 和 `read_copy`。宿主依次调用 `get_status → read_copy → get_status`，把第一次查询取得的回执和版本用于中间的读取，不重发原清单标题或项目。
+3. `read_copy` 的动作名称为「核对清单副本」。应用须在同一只读快照中校验记录，只对 `created` 或 `changed` 返回上述五个字段和 `title`、`items`。查无记录、已归档、回执或版本不符时拒绝读取。参见[只读提供方示例](../services/aci/sdk/python/REVIEWABLE_INBOX.md)。
+4. 宿主复核三次结果中的五个字段、正文格式、条数和应用绑定。核验成功后，桌面收到的字段只有 `op_id`、`target`、`status`（值为 `copy`）、`count`、`title`、`items`。不把正文、回执或令牌写入日志。只读授权限制本次 ACI 调用，应用代码仍以登录用户身份运行。
 
 ## 验证与升级
 
 在助手中输入「把未完成项交给出行备忘」或「把当前清单交给 net.example.Travel」。如果想先选图再整理，也可说「把这些图片交给出行备忘」。第一次分析只核对注册信息和动作，发现重名时需要用完整 ID 选择。不要在启动或注册时触发业务写入。用户也能直接在「本机待办」页切换应用。
 
 1. 管理员安装后，在持久桌面会话打开一份至少有两项的任务清单，勾掉一项，再点「本机待办 → 切换应用」。核对「出行备忘」及 `net.example.Travel`。若未出现，先检查权限、摘要、注册信息和启动速度。宿主按目录名顺序最多接纳六个通过静态检查的第三方候选，单个候选的 ACI 探测限时 1.5 秒，探测失败的候选不会显示。
-2. 选择「出行备忘」，检查预览只列出剩余项目。取消后重新选择，应仍可预览。确认创建副本，重新打开并选择同一应用，应从原编号读回数量。单独确认「撤销副本」后应显示已归档。再用另一份任务验证用户手动编辑后不可撤销。
-3. 升级时保持 ID 和已有回执，重新计算摘要，成套部署脚本与声明。宿主把 ID、名称、脚本及两个共享模块的字节摘要绑定到本次选择，并在写入前复查。升级后若旧确认失效，请重新切换应用、核对状态并确认。若连接在写入后中断，先用原编号核对，避免自动重发。
+2. 选择「出行备忘」，检查预览只列出剩余项目。取消后重新选择，应仍可预览。确认创建副本，重新打开并选择同一应用，应从原编号读回数量。
+3. v2 可在创建后点「核对副本」。回到原清单勾掉一项，再进入同一应用核对，该项应只出现在副本一侧。详见[任务中心的对照操作](TASKS.md#核对第三方应用中的副本)。
+4. 在状态页点「撤销副本」将未修改的副本归档。归档后应显示「已撤销副本」，不能再读取正文。另用一份任务验证手动修改后的副本不可撤销，v2 仍可核对。
+
+升级时保持 ID 和已有回执，重新计算摘要，成套部署脚本与声明。v1 的绑定算法不变，包含 ID、名称、脚本和两个共享模块的摘要。v2 额外绑定 `profile`。换版后需重新选择应用，旧确认不能沿用。若连接在写入后中断，先用原编号核对，避免自动重发。
 
 实现位置见 [包发现](../apps/desktop/tools/checklist_apps.py)、[私有会话](../apps/desktop/tools/private_aci.py) 和 [复核与写入](../apps/desktop/tools/inbox_host.py)。

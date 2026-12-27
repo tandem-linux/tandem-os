@@ -36,14 +36,16 @@ def stop(proc):
             proc.wait()
 
 
-def private_apps(stack, root, provider, program, *args, pass_fds=(), binding=None):
+def private_apps(stack, root, provider, program, *args, pass_fds=(), binding=None, read_only=False):
     # Only the child process executing this specific local adapter ever has
     # the private manager's temporary client grant. No change to the login ACI.
     if provider == "org.tandem.Files":
-        require(program == APP / "tools/rename_host.py" and binding is None)
+        require(program == APP / "tools/rename_host.py" and binding is None and not read_only)
     else:
         require(program is None and not pass_fds and len(args) == 1)
-        program = resolve(SDK, provider, binding).stage(root)
+        app = resolve(SDK, provider, binding)
+        require(not read_only or app.read_copy)
+        program = app.stage(root)
     runner = root / "app-python"
     shutil.copyfile(Path(sys.executable).resolve(), runner)
     runner.chmod(0o700)
@@ -55,10 +57,11 @@ def private_apps(stack, root, provider, program, *args, pass_fds=(), binding=Non
     policy = root / "XDG_CONFIG_HOME/aci/config.toml"
     policy.parent.mkdir(mode=0o700)
     grant = secrets.token_hex(32)
+    access = '["read"]' if read_only else '["read","write"]'
     policy.write_text(
         f'[[providers]]\nid="{provider}"\nexecutable={json.dumps(str(runner))}\n'
         f'sha256="{hashlib.sha256(runner.read_bytes()).hexdigest()}"\n'
-        f'[[clients]]\nname="desktop-review"\naccess=["read","write"]\ntoken="{grant}"\n')
+        f'[[clients]]\nname="desktop-review"\naccess={access}\ntoken="{grant}"\n')
     # Create both children before entering asyncio or starting any threads.
     # On an abrupt host exit Linux also terminates the private processes.
     libc = ctypes.CDLL(None)
@@ -99,7 +102,8 @@ async def discover(client, manifest, *, match_name=False):
                 break
             await asyncio.sleep(.03)
     expected = {a["id"]: a for a in manifest["actions"]}
-    require({a["id"] for a in await client.list_actions(provider)} == set(expected))
+    visible = await client.list_actions(provider)
+    require(len(visible) == len(expected) and {a["id"] for a in visible} == set(expected))
     actions = {}
     for name, spec in expected.items():
         detail = await client.describe_action(provider, name)

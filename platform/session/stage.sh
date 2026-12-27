@@ -59,6 +59,9 @@ if [[ -f "$root/tools/tandem-agent" ]]; then
         install -m644 "$root"/sdk/python/{tandem_aci.py,_workflow_plan.py,workflow.py,inbox.py,INBOX.md} "$app/sdk/python/"
         if [[ -f "$root/tools/checklist_apps.py" ]]; then
             install -m644 "$root"/sdk/python/{markdown_tasks.py,MARKDOWN_TASKS.md} "$app/sdk/python/"
+            if [[ -f "$root/sdk/python/reviewable_inbox.py" ]]; then
+                install -m644 "$root"/sdk/python/{reviewable_inbox.py,REVIEWABLE_INBOX.md} "$app/sdk/python/"
+            fi
         fi
     fi
     agentdeps='python3 (>= 3.11), dbus-bin, '

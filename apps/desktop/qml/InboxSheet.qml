@@ -9,15 +9,18 @@ Glass {
     readonly property string phase: controller ? controller.phase : "checking"
     readonly property bool draft: visible && phase==="draft"
     readonly property bool choosing: visible && phase==="choosing"
-    readonly property bool expanded: draft || choosing
+    readonly property var diff: visible && phase==="comparing" && controller ? controller.comparison : null
+    readonly property bool comparing: !!diff
+    readonly property bool expanded: draft || choosing || comparing
     readonly property bool markdown: !!controller && controller.markdown
     readonly property bool thirdParty: !!controller && controller.thirdParty
-    readonly property bool pending: phase==="checking" || phase==="creating" || phase==="undoing" || phase==="discovering"
-    readonly property bool recheck: ["created","changed","undone","error","empty"].indexOf(phase)>=0
+    readonly property bool pending: phase==="checking" || phase==="creating" || phase==="undoing" || phase==="discovering" || phase==="reading"
+    readonly property bool recheck: ["created","changed","undone","error","empty","comparing"].indexOf(phase)>=0
     readonly property bool compact: width<480 || desk.height<425
     readonly property int inset: compact?14:23
     readonly property int count: controller?controller.count:0
     readonly property color blue: desk.dark?"#adceff":"#235b99"
+    readonly property color amber: desk.dark?"#ffc08f":"#974210"
     readonly property color field: desk.dark?"#ad121e2e":"#dcffffff"
     width: Math.min(610,desk.width-24)
     height: Math.min(desk.height-desk.barH-24,
@@ -34,7 +37,7 @@ Glass {
         if(!visible)return
         page.contentY=0
         // A status reply must not put a write under the user's Enter key.
-        if(draft || choosing || page.contentHeight>page.height)page.forceActiveFocus()
+        if(expanded || page.contentHeight>page.height)page.forceActiveFocus()
         else closeButton.forceActiveFocus()
     }
     onVisibleChanged:if(visible)Qt.callLater(focusPage)
@@ -43,9 +46,9 @@ Glass {
         if(event.key===Qt.Key_Escape){event.accepted=true;desk.dismiss();return}
         if(event.key!==Qt.Key_Tab && event.key!==Qt.Key_Backtab)return
         var buttons=[closeButton,switchButton]
-        if(draft || choosing || page.contentHeight>page.height)buttons.push(page)
+        if(expanded || page.contentHeight>page.height)buttons.push(page)
         for(var i=0;i<targets.count;i++)buttons.push(targets.itemAt(i))
-        buttons=buttons.concat([cancelButton,refreshButton,createButton,undoButton,finishButton])
+        buttons=buttons.concat([readButton,cancelButton,refreshButton,againButton,createButton,undoButton,finishButton])
             .filter(function(item){return item && item.enabled && item.visible && item.activeFocusOnTab})
         var index=buttons.indexOf(Window.activeFocusItem)
         var step=event.key===Qt.Key_Backtab || (event.modifiers & Qt.ShiftModifier)?-1:1
@@ -69,7 +72,7 @@ Glass {
         TaskButton {
             id:switchButton;objectName:"inbox-switch";text:"切换应用"
             visible:!!sheet.controller && sheet.controller.canSwitch && !sheet.choosing && sheet.phase!=="discovering"
-            enabled:visible && !sheet.pending
+            enabled:visible && (!sheet.pending || sheet.phase==="reading")
             anchors.right:closeButton.left;anchors.rightMargin:4;anchors.verticalCenter:parent.verticalCenter
             subtle:true;foreground:sheet.blue
             onClicked:sheet.controller.switchApps()
@@ -117,7 +120,7 @@ Glass {
         Column {
             id:body
             width:page.width-8
-            y:sheet.draft?0:Math.max(0,(page.height-height)/2)
+            y:sheet.expanded?0:Math.max(0,(page.height-height)/2)
             spacing:sheet.compact?8:12
             Caption {
                 objectName:"inbox-status";width:parent.width;strong:true
@@ -130,6 +133,8 @@ Glass {
                         case "creating":return "正在创建副本…"
                         case "created":return "已创建独立副本"
                         case "changed":return "副本已修改，无法撤销"
+                        case "reading":return "正在只读核对副本…"
+                        case "comparing":return sheet.diff && sheet.diff.identical?"标题与未完成项一致":"原清单与副本有差异"
                         case "undone":return "已撤销副本"
                         case "error":return "暂时无法核实副本状态"
                         }
@@ -159,6 +164,8 @@ Glass {
                         case "draft":return "这是本机已安装的应用。请核对名称和应用编号。确认后会将清单标题和下方未完成项交给它创建副本。请先了解该应用如何处理这些数据。"
                         case "created":return "该应用已创建包含 "+sheet.count+" 项的副本。撤销只针对该应用中的这份副本，保留原清单。"
                         case "changed":return "该应用中的副本已更改，已保留你的修改。"
+                        case "reading":return "仅按操作编号读取副本，不发送原清单内容。"
+                        case "comparing":return "仅显示本次读取的内容。不会同步、更改清单或交给模型。"
                         case "undone":return "已在所选应用中撤销本次创建的副本，原清单仍可使用。"
                         }
                     }
@@ -180,6 +187,91 @@ Glass {
                     }
                 }
                 visible:!!text
+            }
+            Rectangle {
+                visible:!!sheet.controller && sheet.controller.canReadCopy
+                width:parent.width;height:reader.height+22
+                color:sheet.field;radius:12
+                Column {
+                    id:reader;x:12;y:11;width:parent.width-2*x;spacing:9
+                    Caption {
+                        width:parent.width;px:sheet.compact?13:14
+                        text:"只读最新副本，在本机与原清单的当前未完成项对照。不会更改任一清单。"
+                        wrapMode:Text.Wrap;elide:Text.ElideNone
+                    }
+                    TaskButton {
+                        id:readButton;objectName:"inbox-read-copy";text:"核对副本";primary:true
+                        onActiveFocusChanged:if(activeFocus)page.reveal(this)
+                        onClicked:if(visible)sheet.controller.readCopy()
+                    }
+                }
+            }
+            Caption {
+                visible:sheet.comparing;objectName:"inbox-copy-summary";width:parent.width
+                px:sheet.compact?13:14;strong:true;color:sheet.blue
+                wrapMode:Text.Wrap;elide:Text.ElideNone;lineHeight:1.15
+                text:{
+                    var d=sheet.diff
+                    if(!d)return ""
+                    var labels=[d.localTitle===d.copyTitle?"标题相同":"标题不同",
+                                "原清单未完成 "+d.localCount+" 项","副本 "+d.copyCount+" 项"]
+                    var changes=[]
+                    if(d.localOnly)changes.push("仅原清单 "+d.localOnly+" 项")
+                    if(d.copyOnly)changes.push("仅副本 "+d.copyOnly+" 项")
+                    if(d.reordered)changes.push("相同项顺序不同")
+                    return labels.join(" · ")+(changes.length?"\n"+changes.join(" · "):"")
+                }
+            }
+            Repeater {
+                model:sheet.diff?[{local:sheet.diff.localTitle,copy:sheet.diff.copyTitle}].concat(sheet.diff.rows):[]
+                Rectangle {
+                    id:pair
+                    readonly property bool heading:index===0
+                    readonly property bool different:modelData.local!==modelData.copy ||
+                        (!heading && (modelData.inLocal!==index-1 || modelData.inCopy!==index-1))
+                    width:body.width;height:pairContent.height+20
+                    color:sheet.field;radius:12
+                    border.color:different?(desk.dark?"#886744":"#e8c5a3"):desk.line
+                    Grid {
+                        id:pairContent
+                        x:12;y:10;width:parent.width-2*x
+                        columns:sheet.compact?1:2;columnSpacing:16;rowSpacing:9
+                        Repeater {
+                            model:2
+                            Column {
+                                readonly property bool localSide:index===0
+                                readonly property var value:localSide?pair.row.local:pair.row.copy
+                                readonly property int peer:pair.heading?-1:(localSide?pair.row.inCopy:pair.row.inLocal)
+                                readonly property string other:localSide?"副本":"原清单"
+                                width:(pairContent.width-(pairContent.columns-1)*pairContent.columnSpacing)/pairContent.columns
+                                spacing:3
+                                Caption {
+                                    width:parent.width;px:12;strong:true;wrapMode:Text.Wrap;elide:Text.ElideNone
+                                    color:pair.different?sheet.amber:desk.muted
+                                    text:{
+                                        var side=parent.localSide?"原清单":"副本"
+                                        if(pair.heading)return side+"标题"
+                                        if(parent.value===null)return side+" · 无此项"
+                                        var label=side+" · 第 "+pair.number+" 项"
+                                        if(!pair.different)return label
+                                        if(parent.peer<0)return label+" · 仅此处"
+                                        return label+" · 见"+parent.other+"第 "+(parent.peer+1)+" 项"
+                                    }
+                                }
+                                Caption {
+                                    objectName:(parent.localSide?"inbox-local-":"inbox-copy-")+
+                                               (pair.heading?"title":"item-"+(pair.number-1))
+                                    width:parent.width;visible:parent.value!==null
+                                    text:parent.value===null?"":parent.value;textFormat:Text.PlainText
+                                    strong:pair.heading;px:pair.heading?16:14
+                                    wrapMode:Text.Wrap;elide:Text.ElideNone
+                                }
+                            }
+                        }
+                    }
+                    readonly property var row:modelData
+                    readonly property int number:index
+                }
             }
             Repeater {
                 id:targets
@@ -243,8 +335,13 @@ Glass {
             onClicked:desk.dismiss()
         }
         TaskButton {
-            id:refreshButton;objectName:"inbox-recheck";visible:sheet.recheck;text:"重新核对"
+            id:refreshButton;objectName:"inbox-recheck";visible:sheet.recheck;text:sheet.comparing?"返回状态":"重新核对"
             onClicked:sheet.controller.refresh()
+        }
+        TaskButton {
+            id:againButton;objectName:"inbox-read-again";visible:sheet.comparing
+            anchors.right:parent.right;text:"再次核对副本";primary:true
+            onClicked:if(visible)sheet.controller.readCopy()
         }
         TaskButton {
             id:createButton;objectName:"inbox-create";visible:sheet.draft;enabled:visible&&rows.count>0
@@ -259,7 +356,7 @@ Glass {
             onClicked:if(visible)sheet.controller.undo()
         }
         TaskButton {
-            id:finishButton;visible:!sheet.draft && sheet.phase!=="created"
+            id:finishButton;visible:!sheet.draft && !sheet.comparing && sheet.phase!=="created"
             anchors.right:parent.right;text:sheet.pending||sheet.choosing?"关闭":"完成"
             onClicked:desk.dismiss()
         }

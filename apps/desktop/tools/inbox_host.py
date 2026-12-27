@@ -1,11 +1,12 @@
 """Foreground checklist discovery and review. Private pipe, no public listener."""
 import asyncio
-from contextlib import ExitStack
+from contextlib import ExitStack, asynccontextmanager
 import json
 import os
 from pathlib import Path
 import re
 import secrets
+import select
 import sys
 import tempfile
 import time
@@ -13,7 +14,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from private_aci import SDK, discover, private_apps
 from checklist_apps import INBOX, MARKDOWN, candidates, resolve
-from inbox import MANIFEST
+from inbox import MANIFEST, OUTPUT
 from tandem_aci import Session
 from workflow import Workflow, signature
 
@@ -23,16 +24,42 @@ def require(condition):
         raise ValueError("Invalid Inbox state")
 
 
+def unique_object(pairs):
+    value = dict(pairs)
+    require(len(value) == len(pairs))
+    return value
+
+
 def receive():
     line = sys.stdin.buffer.readline(98305)
     if not line:
         raise EOFError
     require(len(line) <= 98304 and line.endswith(b"\n"))
-    return json.loads(line)
+    return json.loads(line, object_pairs_hook=unique_object)
 
 
-def contract(app):
-    return dict(MANIFEST, id=app.key, name=app.name)
+def contract(app, *, read_only=False):
+    actions = list(MANIFEST["actions"])
+    if app.read_copy:
+        methods = {item["id"]: item for item in actions}
+        fields = methods["create"]["input"]["properties"]
+        output = dict(OUTPUT, required=[*OUTPUT["required"], "title", "items"],
+                      properties=dict(OUTPUT["properties"], title=fields["title"], items=fields["items"]))
+        actions.append(dict(id="read_copy", name="核对清单副本", scope="global", version=1, effect="read",
+                            input=methods["undo"]["input"], output=output))
+    if read_only:
+        require(app.read_copy)
+        actions = [item for item in actions if item["effect"] == "read"]
+    return dict(MANIFEST, id=app.key, name=app.name, actions=actions)
+
+
+async def verified_actions(client, app, *, read_only=False):
+    manifest = contract(app, read_only=read_only)
+    actions = await discover(client, manifest, match_name=True)
+    if app.read_copy:
+        # The SDK signature covers schemas and effects, but not display names.
+        require(all(actions[spec["id"]]["name"] == spec["name"] for spec in manifest["actions"]))
+    return actions
 
 
 async def probe(grant, app):
@@ -40,7 +67,7 @@ async def probe(grant, app):
     # an empty, disposable store without calling any of the application's actions.
     async with asyncio.timeout(1.5), Session() as client:
         await client.authenticate(grant)
-        await discover(client, contract(app), match_name=True)
+        await verified_actions(client, app)
 
 
 def catalog():
@@ -57,7 +84,10 @@ def catalog():
         except Exception:
             # One missing or incompatible application cannot approve another one.
             continue
-        rows.append(dict(id=app.key, name=app.name, binding=app.binding))
+        row = dict(id=app.key, name=app.name, binding=app.binding)
+        if app.read_copy:
+            row["read_copy"] = True
+        rows.append(row)
     return rows
 
 
@@ -73,7 +103,7 @@ async def drive(root, grant, source, app, selection):
 
     async with Session() as client:
         await client.authenticate(grant)
-        actions = await discover(client, contract(app), match_name=True)
+        actions = await verified_actions(client, app)
 
         async def status():
             row = await client.call_action(actions["get_status"], {"op_id": op_id}, timeout_ms=3500)
@@ -130,12 +160,82 @@ async def drive(root, grant, source, app, selection):
         send(row["status"], row["count"])
 
 
-def storage(key):
+def validate_content(title, items):
+    require(isinstance(items, list) and len(items) <= 150)
+    for text, cap in [(title, 72)] + [(s, 90) for s in items]:
+        require(isinstance(text, str) and text.strip() and len(text) <= cap and
+                not re.search(r"[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069\ud800-\udfff]", text))
+
+
+def require_open_pipe():
+    # A copy request is one line. The desktop keeps the pipe open until
+    # delivery. EOF (or further input) ends this one foreground permission.
+    if select.select([sys.stdin], [], [], 0)[0]:
+        raise EOFError
+
+
+@asynccontextmanager
+async def copy_session():
+    loop = asyncio.get_running_loop()
+    task = asyncio.current_task()
+    fd = sys.stdin.fileno()
+
+    def revoke():
+        loop.remove_reader(fd)
+        task.cancel()  # Session.call_action also cancels its in-flight ACI request.
+
+    require_open_pipe()
+    loop.add_reader(fd, revoke)
+    try:
+        async with Session() as client:
+            yield client
+    except asyncio.CancelledError:
+        raise EOFError from None
+    finally:
+        loop.remove_reader(fd)
+
+
+async def read_copy(grant, app, op_id):
+    # A separate manager exposes only the two reads. No workflow, write
+    # approval, receipt or content from a previous host process is reused.
+    async with copy_session() as client:
+        await client.authenticate(grant)
+        access = await client.access()
+        require(access["can_read"] is True and access["can_write"] is False)
+        actions = await verified_actions(client, app, read_only=True)
+        resolve(SDK, app.key, app.binding)
+
+        async def status():
+            require_open_pipe()
+            row = await client.call_action(actions["get_status"], {"op_id": op_id}, timeout_ms=3500)
+            require(isinstance(row, dict) and row.keys() == set(OUTPUT["required"]))
+            require(row["op_id"] == op_id and row["status"] in ("created", "changed"))
+            require(type(row["count"]) is int and 1 <= row["count"] <= 150
+                    and type(row["version"]) is int and row["version"] > 0
+                    and isinstance(row["receipt"], str) and re.fullmatch(r"[a-f0-9]{32}", row["receipt"]))
+            return row
+
+        before = await status()
+        args = dict(op_id=op_id, receipt=before["receipt"], expected_version=before["version"])
+        # EOF and a status response may be ready in the same event loop turn.
+        require_open_pipe()
+        copy = await client.call_action(actions["read_copy"], args, timeout_ms=3500)
+        require(await status() == before)
+        require(isinstance(copy, dict) and copy.keys() == before.keys() | {"title", "items"})
+        require(all(type(copy[k]) is type(v) and copy[k] == v for k, v in before.items()))
+        validate_content(copy["title"], copy["items"])
+        require(len(copy["items"]) == before["count"])
+        return dict(op_id=op_id, target=app.key, status="copy", count=before["count"],
+                    title=copy["title"], items=copy["items"])
+
+
+def storage(key, *, read_only=False):
     if key == MARKDOWN:
         return Path.home()/"Documents/Tandem"
     base = Path(os.environ.get("XDG_DATA_HOME") or Path.home()/".local/share")
     require(base.is_absolute())
-    base.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not read_only:
+        base.mkdir(mode=0o700, parents=True, exist_ok=True)
     return base.resolve()/("tandem-inbox" if key == INBOX else "tandem-checklist-"+key)
 
 
@@ -150,18 +250,29 @@ def main():
     if "target" in source:
         selection = {field: source.pop(field) for field in ("target", "binding")}
         require(all(isinstance(s, str) and s for s in selection.values()))
-    require(source.keys() == {"op_id", "title", "items"})
     require(isinstance(source["op_id"], str) and re.fullmatch(
         r"[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}", source["op_id"]))
-    require(isinstance(source["items"], list) and len(source["items"]) <= 150)
-    for text, cap in [(source["title"], 72)] + [(s, 90) for s in source["items"]]:
-        require(isinstance(text, str) and text.strip() and len(text) <= cap and
-                not re.search(r"[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069\ud800-\udfff]", text))
+    reading = "read_copy" in source
+    if reading:
+        require(selection and source.keys() == {"op_id", "read_copy"} and source["read_copy"] is True)
+        require_open_pipe()
+    else:
+        require(source.keys() == {"op_id", "title", "items"})
+        validate_content(source["title"], source["items"])
     app = resolve(SDK, selection.get("target", INBOX), selection.get("binding"))
+    require(not reading or app.read_copy)
     with tempfile.TemporaryDirectory(prefix="td-inbox-", dir="/tmp") as tmp, ExitStack() as stack:
         root = Path(tmp)
-        grant = private_apps(stack, root, app.key, None, storage(app.key), binding=app.binding)
-        asyncio.run(drive(root, grant, source, app, selection))
+        grant = private_apps(stack, root, app.key, None, storage(app.key, read_only=reading),
+                             binding=app.binding, read_only=reading)
+        if not reading:
+            asyncio.run(drive(root, grant, source, app, selection))
+            return
+        result = asyncio.run(read_copy(grant, app, source["op_id"]))
+    resolve(SDK, app.key, app.binding)
+    require_open_pipe()
+    sys.stdout.buffer.write(json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n")
+    sys.stdout.buffer.flush()
 
 
 if __name__ == "__main__":

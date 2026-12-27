@@ -110,7 +110,11 @@ Glass {
                 var row=rows[i]
                 if(row.id==="org.example.Inbox" && row.name==="本机待办")
                     apps.push({id:row.id,name:row.name,binding:row.binding})
-                else if(Target.valid(row))apps.push(Target.copy(row))
+                else {
+                    // Live capabilities never become part of the saved destination.
+                    var target={id:row.id,name:row.name,binding:row.binding}
+                    if(Target.valid(target))apps.push(target)
+                }
             }
             if(!sheet.showPlan(apps))sheet.staleGoal()
         }

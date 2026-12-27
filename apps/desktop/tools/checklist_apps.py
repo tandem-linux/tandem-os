@@ -12,6 +12,8 @@ MARKDOWN = "org.tandem.Markdown"
 BUILTINS = {INBOX: ("本机待办", "inbox.py"), MARKDOWN: ("Markdown 清单", "markdown_tasks.py")}
 REGISTRY = Path("/usr/lib/tandem/checklists")
 APP_ID = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:\.[A-Za-z][A-Za-z0-9]*){2,}")
+V1 = "tandem.checklist.v1"
+V2 = "tandem.checklist.v2"
 
 
 def require(condition):
@@ -44,7 +46,7 @@ def read_package(folder):
     require(trusted(meta) <= 2048)
     descriptor = json.loads(meta.read_bytes())
     require(isinstance(descriptor, dict) and descriptor.keys() == {"id", "name", "profile", "sha256"})
-    require(descriptor["profile"] == "tandem.checklist.v1" and descriptor["id"] == key)
+    require(descriptor["profile"] in (V1, V2) and descriptor["id"] == key)
     name = descriptor["name"]
     require(isinstance(name, str) and 1 <= len(name) <= 24 and name.strip() == name)
     require(name not in {title for title, _ in BUILTINS.values()})
@@ -53,7 +55,7 @@ def read_package(folder):
     require(0 < trusted(program) <= 512 * 1024)
     source = program.read_bytes()
     require(hashlib.sha256(source).hexdigest() == descriptor["sha256"])
-    return key, name, source
+    return key, name, source, descriptor["profile"]
 
 
 @dataclass(frozen=True)
@@ -61,11 +63,18 @@ class Checklist:
     key: str
     name: str
     files: dict
+    profile: str = V1
+
+    @property
+    def read_copy(self):
+        return self.profile == V2
 
     @property
     def binding(self):
         hashes = {name: hashlib.sha256(data).hexdigest() for name, data in self.files.items()}
-        value = json.dumps([self.key, self.name, hashes], sort_keys=True)
+        # V1 bindings are persisted in existing desktop receipts.
+        fields = [self.key, self.name, self.profile, hashes] if self.read_copy else [self.key, self.name, hashes]
+        value = json.dumps(fields, sort_keys=True)
         return hashlib.sha256(value.encode()).hexdigest()
 
     def stage(self, root):
@@ -89,10 +98,10 @@ def candidates(sdk):
     accepted = 0
     for folder in folders:
         try:
-            key, name, source = read_package(folder)
+            key, name, source, profile = read_package(folder)
         except (ValueError, OSError, RecursionError):
             continue
-        yield Checklist(key, name, {**shared, "provider.py": source})
+        yield Checklist(key, name, {**shared, "provider.py": source}, profile)
         accepted += 1
         if accepted == 6:
             return

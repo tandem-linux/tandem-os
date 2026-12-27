@@ -1,6 +1,7 @@
 import QtQuick 2.15
 import QtQuick.Window 2.15
 import "ChecklistTarget.js" as Target
+import "ChecklistDiff.js" as Diff
 
 // Explicit handoff from a saved local task list. The separate app never
 // receives file references, the task prompt, note bodies or the OCR record.
@@ -24,6 +25,14 @@ Item {
     readonly property string targetName:selectedApp.name
     property string checkedTarget:""
     property var apps:[]
+    // Only a fresh catalog can populate readTarget. Neither this capability
+    // nor the comparison ever enters a task, a receipt or the wish store.
+    property var readTarget:null
+    property var comparison:null
+    readonly property bool comparing:phase==="reading" || phase==="comparing"
+    readonly property bool verifiedReader:thirdParty && !!readTarget && checkedTarget===targetId &&
+        Target.equal(readTarget,selectedApp) && !!channel && typeof channel.readCopy==="function"
+    readonly property bool canReadCopy:foreground && verifiedReader && (phase==="created" || phase==="changed")
     readonly property bool markdown:targetId===markdownId
     readonly property bool thirdParty:!markdown && targetId!==inboxId
     readonly property string filePath:markdown && operation && channel && typeof channel.markdownPath==="function" ?
@@ -42,8 +51,14 @@ Item {
         if(app.id===markdownId)return "Markdown 清单"
         return app.name
     }
+    function catalogTarget(row){
+        if(row && row.read_copy===true && Object.keys(row).length===4)
+            return Target.copy({id:row.id,name:row.name,binding:row.binding})
+        return Target.copy(row)
+    }
     function releaseRequest(){
         phase="idle";checkedTarget="";operation="";title="";items=[];version="";count=0;error="";apps=[]
+        readTarget=null;comparison=null
         if(channel)channel.stop()
     }
     function reset(){
@@ -72,7 +87,7 @@ Item {
     }
     function switchApps(){
         if(!foreground || !canSwitch ||
-           ["draft","created","changed","undone","empty","error"].indexOf(phase)<0)return
+           ["draft","created","changed","undone","empty","error","reading","comparing"].indexOf(phase)<0)return
         // Discovery has no document payload and cannot continue a prior approval.
         releaseRequest()
         requestedApp=null
@@ -83,9 +98,13 @@ Item {
         if(!foreground || phase!=="choosing")return
         var selected=apps.find(function(app){return app.id===id})
         if(!selected)return
-        selectedApp=selected
-        phase="idle"
-        refresh()
+        releaseRequest()
+        selectedApp=selected.target || {id:selected.id,name:selected.name}
+        if(thirdParty && selected.read_copy===true && selected.target){
+            readTarget=Target.copy(selected.target)
+            requestedApp=Target.copy(selected.target)
+        }
+        checkDocument()
     }
     function snapshot(){
         var store=desk.wishes, doc=store.records[listId]
@@ -104,7 +123,7 @@ Item {
         return {id:doc.taskId,title:doc.title,items:todo,modified:doc.modified}
     }
     function refresh(){
-        if(!foreground || ["creating","undoing","checking","discovering","choosing"].indexOf(phase)>=0)return
+        if(!foreground || ["creating","undoing","checking","discovering","choosing","reading"].indexOf(phase)>=0)return
         releaseRequest()
         // A saved target is only a hint. Match a fresh catalog, even after a
         // restart, before sending the selected provider an ID for status.
@@ -139,19 +158,52 @@ Item {
         phase="undoing"
         channel.confirm(operation,"undo")
     }
+    function readCopy(){
+        if(!canReadCopy && !(foreground && verifiedReader && phase==="comparing"))return
+        var doc=snapshot()
+        if(!doc || doc.id!==operation || (phase==="comparing" && JSON.stringify(doc)!==version))
+            return fail("原清单已变化，请重新核对。")
+        phase="reading";comparison=null;version=JSON.stringify(doc)
+        // The independent read replaces any previous permission to undo.
+        channel.readCopy(operation,targetId,selectedApp.binding)
+    }
+    function validateRead(){
+        if(!comparing)return false
+        if(!foreground || !verifiedReader || JSON.stringify(snapshot())!==version){
+            fail("原清单或应用已变化，已关闭副本内容。请重新核对。")
+            return false
+        }
+        return true
+    }
+    onVerifiedReaderChanged:if(comparing && !verifiedReader)validateRead()
     onForegroundChanged:if(!foreground && listId){
         reset()
         if(desk.panel==="inbox")desk.dismiss()
     }
+    Connections {
+        target:desk.wishes
+        ignoreUnknownSignals:true
+        function onRecordsChanged(){control.validateRead()}
+        function onDataRevisionChanged(){control.validateRead()}
+        function onTaskEditorsChanged(){control.validateRead()}
+        function onSavedPayloadChanged(){control.validateRead()}
+    }
+    // Also catch out-of-process edits, only while this one read is open.
+    Timer {interval:1200;repeat:true;running:control.comparing;onTriggered:control.validateRead()}
     Connections {
         target:control.channel
         ignoreUnknownSignals:true
         function onDiscovered(rows){
             if(!control.foreground || control.phase!=="discovering")return
             if(control.requestedApp){
-                var matched=false
+                var matched=null
                 for(var j=0;rows && j<rows.length;j++){
-                    if(Target.equal(control.requestedApp,rows[j])){matched=true;break}
+                    var target=control.catalogTarget(rows[j])
+                    if(Target.equal(control.requestedApp,target)){
+                        matched=target
+                        if(control.thirdParty && rows[j].read_copy===true)control.readTarget=target
+                        break
+                    }
                 }
                 if(!matched)return control.fail("所选应用已更新或无法使用。请切换应用并重新核对。")
                 control.checkDocument()
@@ -165,11 +217,21 @@ Item {
                 if(!row || typeof row.id!=="string" || !row.id ||
                    typeof row.name!=="string" || !row.name.trim())continue
                 if(found.some(function(app){return app.id===row.id}))continue
-                found.push({id:row.id,name:control.appName(row)})
+                found.push({id:row.id,name:control.appName(row),target:control.catalogTarget(row),
+                            read_copy:row.read_copy===true})
             }
             if(!found.length)return control.fail("没有找到可用的应用，请稍后重新切换。")
             control.apps=found
             control.phase="choosing"
+        }
+        function onCopyReady(op,targetId,binding,title,items){
+            if(control.phase!=="reading" || !control.foreground || op!==control.operation ||
+               targetId!==control.targetId || binding!==control.selectedApp.binding || !control.validateRead())return
+            if(!title || !items || !items.length || items.length>150)
+                return control.fail("无法核实副本内容，请重新核对。")
+            var doc=JSON.parse(control.version)
+            control.comparison=Diff.compare(doc.title,doc.items,title,items)
+            control.phase="comparing"
         }
         function onResult(status,total){
             if(!control.foreground)return
@@ -178,6 +240,11 @@ Item {
                 return
             }
             if(control.checkedTarget!==control.targetId)return
+            if(control.comparing){
+                if(control.phase==="reading" && status==="error")
+                    control.fail("未能读取最新副本。请检查应用和副本状态后重新核对。")
+                return
+            }
             if(status==="error")return control.fail("连接已结束或确认已过期。请重新核对原任务，系统不会自动重试。")
             if(["checking","creating","undoing"].indexOf(control.phase)<0)return
             if((status==="draft" && control.phase!=="checking") ||

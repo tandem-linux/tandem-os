@@ -17,6 +17,7 @@ from task_selection import check_selection
 from task_rename import check_rename
 from task_move import check_move
 from task_handoff import check_handoff
+from task_review_copy import review_bundle
 
 BASE = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
@@ -333,6 +334,9 @@ def check_recovery():
 
 
 try:
+    if (env.get("TANDEM_WINDOW_TEST") == "isolated" and
+            env.get("TANDEM_TEST_HANDOFF_ONLY") == "1" and env.get("TANDEM_TEST_REVIEW_COPY") == "1"):
+        bundle = review_bundle(bundle, base, BASE.parents[1]/"services/aci/sdk/python")
     render()
     if args.service:
         service = Activation(bundle, env, "run-indexd.sh", "index.sock", runtime)

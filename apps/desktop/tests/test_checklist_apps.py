@@ -12,13 +12,16 @@ import tempfile
 import uuid
 
 APP = Path(__file__).resolve().parents[1]
+SDK = APP / "sdk/python"
+if not SDK.is_dir():
+    SDK = APP.parents[1] / "services/aci/sdk/python"
 sys.path.insert(0, str(APP / "tools"))
 import checklist_apps as registry
 
 # Only this test harness substitutes a temporary, user-owned installation root.
 # The executable host never consumes a registry path from the environment.
 HARNESS = """
-import sys, os, stat
+import asyncio, select, sys, os, stat
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 import checklist_apps as registry
@@ -31,10 +34,69 @@ def fixture(path, *, directory=False):
     return info.st_size
 registry.trusted = fixture
 registry.installed = lambda: sorted(root.iterdir())
+audit = sys.argv[3]
+if audit:
+    # Keep the manager, transport, registration and provider real. Observe
+    # calls and inject inconsistent replies only on the client side.
+    class Inspect(inbox_host.Session):
+        calls = []
+        async def list_actions(self, app_id):
+            grant = await self.access()
+            assert grant["can_read"] and not grant["can_write"]
+            rows = await super().list_actions(app_id)
+            assert sorted((row["id"], row["effect"]) for row in rows) == [
+                ("get_status", "read"), ("read_copy", "read")]
+            return rows
+
+        async def call_action(self, detail, args, **options):
+            name = detail["action_id"]
+            self.calls.append(name)
+            assert self.calls == ["get_status", "read_copy", "get_status"][:len(self.calls)]
+            assert detail["effect"] == "read"
+            if name == "read_copy":
+                assert args == dict(op_id=self.before["op_id"], receipt=self.before["receipt"],
+                                    expected_version=self.before["version"])
+            else:
+                assert set(args) == {"op_id"}
+            row = await super().call_action(detail, args, **options)
+            if audit.startswith("close-") and len(self.calls) == (2 if audit == "close-copy" else 1):
+                print('{"paused":true}', flush=True)
+                if audit == "close-pending":
+                    # The parent closes its end while this await is outstanding.
+                    await asyncio.Event().wait()
+                else:
+                    # Simulate EOF and a reply ready together, before the
+                    # event loop can deliver a pipe-readability callback.
+                    assert select.select([sys.stdin], [], [], 4)[0]
+            if len(self.calls) == 1:
+                self.before = row.copy()
+            elif len(self.calls) == 2:
+                changes = {
+                    "extra": dict(extra=True), "receipt": dict(receipt="0"*32),
+                    "op": dict(op_id="0"*36), "count": dict(count=True),
+                    "items": dict(items=["only one"]), "version": dict(version=True),
+                    "title": dict(title="x"*73), "empty": dict(items=["  ", "second"]),
+                    "controls": dict(items=["first", "second"+chr(0x202e)]),
+                    "long": dict(items=["first", "x"*91]),
+                }
+                row.update(changes.get(audit, {}))
+            elif audit == "changed":
+                row.update(status="changed", version=row["version"]+1)
+            elif audit == "archived":
+                row.update(status="undone")
+            elif audit == "replaced":
+                (root / detail["app_id"] / "provider.py").write_text("# upgraded")
+            return row
+    inbox_host.Session = Inspect
 try:
     inbox_host.main()
+    if audit == "valid":
+        assert len(Inspect.calls) == 3
+except AssertionError:
+    sys.exit(2)
 except EOFError:
-    pass
+    if audit.startswith("close-"):
+        assert Inspect.calls == (["get_status", "read_copy"] if audit == "close-copy" else ["get_status"])
 except Exception:
     sys.exit(1)
 """
@@ -51,20 +113,24 @@ inbox.main()
 
 
 @contextmanager
-def host(home, packages):
+def host(home, packages, *, audit=""):
     env = {"HOME": str(home), "LANG": "C.UTF-8", "PATH": "/usr/bin:/bin"}
-    with subprocess.Popen(["/usr/bin/python3", "-IB", "-c", HARNESS, APP/"tools", packages],
+    with subprocess.Popen(["/usr/bin/python3", "-IB", "-c", HARNESS, APP/"tools", packages, audit],
                           env=env, cwd="/", text=True, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
         def call(message, *, rejected=False):
-            print(json.dumps(message), file=proc.stdin, flush=True)
+            print(message if isinstance(message, str) else json.dumps(message), file=proc.stdin, flush=True)
             assert select.select([proc.stdout], [], [], 18)[0], "checklist host timed out"
             line = proc.stdout.readline()
             if rejected:
                 assert not line and proc.wait(timeout=4) == 1
                 return
             assert line, "checklist host closed without a response"
-            return json.loads(line)
+            reply = json.loads(line)
+            if reply.get("status") == "copy":
+                assert line == json.dumps(reply, ensure_ascii=False, separators=(",", ":"))+"\n"
+                assert proc.wait(timeout=4) == 0
+            return reply
 
         try:
             yield call
@@ -75,7 +141,9 @@ def host(home, packages):
             except subprocess.TimeoutExpired:
                 proc.kill()
                 raise
-            assert not proc.stderr.read()
+            if audit.startswith("close-"):
+                assert proc.returncode == 0
+            assert not proc.stdout.read() and not proc.stderr.read()
 
 
 def test(root):
@@ -87,15 +155,27 @@ def test(root):
     program = pkg / "provider.py"
     meta = pkg / "app.json"
 
-    def install(source=SOURCE, name="出行备忘"):
+    def install(source=SOURCE, name="出行备忘", profile=registry.V1):
         program.write_text(source)
-        meta.write_text(json.dumps(dict(profile="tandem.checklist.v1", name=name, id=EXTERNAL,
+        meta.write_text(json.dumps(dict(profile=profile, name=name, id=EXTERNAL,
                                         sha256=hashlib.sha256(program.read_bytes()).hexdigest())))
 
     def catalog():
         with host(home, packages) as request:
             apps = request({"discover": True})["apps"]
         assert [a["id"] for a in apps[:2]] == [registry.INBOX, registry.MARKDOWN]
+        for row in apps:
+            key = row["id"]
+            external = key == EXTERNAL
+            v2 = external and json.loads(meta.read_text())["profile"] == registry.V2
+            assert set(row) == {"id", "name", "binding"} | ({"read_copy"} if v2 else set())
+            if v2:
+                assert row["read_copy"] is True
+            provider = program if external else SDK / registry.BUILTINS[key][1]
+            files = {"provider.py": provider, "inbox.py": SDK/"inbox.py", "tandem_aci.py": SDK/"tandem_aci.py"}
+            hashes = {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in files.items()}
+            fields = [key, row["name"], *(["tandem.checklist.v2"] if v2 else []), hashes]
+            assert row["binding"] == hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
         return {a["id"]: dict(target=a["id"], binding=a["binding"]) for a in apps}
 
     for bad in ("", "伪装\u202e名称", "本机待办", "<b>test</b>"):
@@ -124,6 +204,9 @@ def test(root):
     op = str(uuid.uuid4())
     doc = dict(op_id=op, title="出行", items=["火车", "住宿"])
     target = apps[EXTERNAL]
+    for selection in apps.values():
+        with host(home, packages) as request:
+            request(dict(selection, op_id=op, read_copy=True), rejected=True)
     confirm = dict(target, op_id=op, confirm="create")
     data = home/".local/share"/("tandem-checklist-"+EXTERNAL)/"inbox.sqlite3"
     with host(home, packages) as request:
@@ -161,6 +244,86 @@ def test(root):
         assert state == "undone" and json.loads(content) == dict(title=doc["title"], items=doc["items"])
     assert not (home/"Documents").exists() and not (home/".local/share/tandem-inbox").exists()
     print("PASS third-party create, status across restart and independent undo")
+
+    provider = (SDK/"reviewable_inbox.py").read_text()
+    install(provider)  # V1 must not expose an unapproved fourth action.
+    assert EXTERNAL not in catalog()
+    install(profile=registry.V2)
+    assert EXTERNAL not in catalog()
+    for bad in ("MANIFEST['actions'][-1]['effect']='write'",
+                "MANIFEST['actions'][-1]['version']=2",
+                "MANIFEST['actions'][-1]['name']='不同操作'",
+                "MANIFEST['actions'][-1]['input']=_actions['get_status']['input']",
+                "MANIFEST['actions'][-1]['output']=inbox.OUTPUT",
+                "MANIFEST['actions'].append(dict(_actions['get_status'], id='other'))"):
+        start, main = provider.rsplit('if __name__ == "__main__":', 1)
+        install(start + bad + '\nif __name__ == "__main__":' + main, profile=registry.V2)
+        assert EXTERNAL not in catalog()
+    install(provider, profile=registry.V2)
+    target = catalog()[EXTERNAL]
+    new_op = str(uuid.uuid4())
+    source = dict(doc, op_id=new_op, **target)
+    read = dict(target, op_id=new_op, read_copy=True)
+    blank = root/"blank"
+    blank.mkdir()
+    for bad in (dict(read, read_copy=1), dict(read, read_copy=False), dict(read, title="extra"),
+                dict(read, items=[]), dict(read, confirm="create"), dict(read, binding=updated["binding"]),
+                dict(read, target=registry.INBOX), dict(op_id=new_op, read_copy=True),
+                dict(read, receipt="0"*32), dict(read, expected_version=1),
+                json.dumps(read)[:-1]+',"read_copy":true}'):
+        with host(blank, packages) as request:
+            request(bad, rejected=True)
+    with host(blank, packages, audit="missing") as request:
+        request(read, rejected=True)
+    assert not list(blank.iterdir())
+    with host(home, packages, audit="undone") as request:
+        request(dict(read, op_id=op), rejected=True)
+    print("PASS exact V1/V2 bindings and catalog schemas, missing and archived copies, strict read requests")
+
+    with host(home, packages) as request:
+        assert request(source) == dict(op_id=new_op, status="draft", count=2, target=EXTERNAL)
+        assert request(dict(target, op_id=new_op, confirm="create")) == dict(
+            op_id=new_op, status="created", count=2, target=EXTERNAL)
+    expected = dict(op_id=new_op, target=EXTERNAL, status="copy", count=2,
+                    title=doc["title"], items=doc["items"])
+    def snapshot():
+        return (data.read_bytes(), data.stat().st_mtime_ns)
+
+    initial = snapshot()
+    for pause in ("close-status", "close-pending", "close-copy"):
+        with host(home, packages, audit=pause) as request:
+            assert request(read) == {"paused": True}
+            # Match QProcess::closeWriteChannel on dismissal or focus loss.
+    assert snapshot() == initial
+    print("PASS pipe closure cancels a pending read and prevents later dispatch or copy output")
+    with host(home, packages, audit="valid") as request:
+        assert request(read) == expected
+    for problem in ("extra", "op", "receipt", "version", "count", "items", "title", "empty",
+                    "controls", "long", "changed", "archived", "replaced"):
+        with host(home, packages, audit=problem) as request:
+            request(read, rejected=True)
+    assert snapshot() == initial
+    install(provider, profile=registry.V2)
+    print("PASS read-only grant, status/copy/status, exact private response, invalid data and mid-read changes")
+
+    revised = {"title": "出行计划", "items": [" 新增 ⛵ ", "火车", "住宿"]}
+    with sqlite3.connect(data) as db:
+        db.execute("UPDATE lists SET content=?,status='changed',version=version+1 WHERE op_id=?",
+                   (json.dumps(revised, ensure_ascii=False, separators=(",", ":")), new_op))
+    changed = snapshot()
+    with host(home, packages, audit="valid") as request:
+        assert request(read) == dict(expected, count=3, **revised)
+    with host(home, packages) as request:
+        assert request(source) == dict(op_id=new_op, target=EXTERNAL, status="changed", count=3)
+    assert snapshot() == changed
+    with host(home, packages) as request:
+        second = str(uuid.uuid4())
+        assert request(dict(source, op_id=second))["status"] == "draft"
+        assert request(dict(target, op_id=second, confirm="create"))["status"] == "created"
+        assert request(dict(target, op_id=second, confirm="undo"))["status"] == "undone"
+    with host(home, packages, audit="undone") as request:
+        request(dict(read, op_id=second), rejected=True)
+    print("PASS changed content with original spacing, unchanged stores and independent V2 undo")
 
 
 if __name__ == "__main__":

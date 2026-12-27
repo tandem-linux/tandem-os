@@ -8,6 +8,7 @@
 #include <QMap>
 #include <QProcess>
 #include <QRegularExpression>
+#include <QSet>
 #include <QTimer>
 #include <QUuid>
 #include <QVariantList>
@@ -23,6 +24,8 @@ class InboxSession final : public QObject {
     QTimer timer;
     QString id, waiting, permitted, target;
     QMap<QString,QString> bindings;
+    QSet<QString> readable;
+    QString copyOp, copyApp;
     int expectedCount = 0;
 
     static bool validOperation(const QString &op) {
@@ -49,33 +52,70 @@ class InboxSession final : public QObject {
         static const QRegularExpression appId("^[A-Za-z][A-Za-z0-9]*(?:\\.[A-Za-z][A-Za-z0-9]*){2,}$");
         static const QRegularExpression digest("^[0-9a-f]{64}$");
         QMap<QString,QString> checked;
+        QSet<QString> allowRead;
         QVariantList apps;
         for (const auto &row : rows) {
             const auto app = row.toObject();
             const auto key = app.value("id").toString();
             const auto name = app.value("name").toString();
             const auto pin = app.value("binding").toString();
-            if (app.size() != 3 || key.size() > 80 || !appId.match(key).hasMatch() ||
+            const bool canRead = app.value("read_copy") == QJsonValue(true);
+            if (app.size() != (canRead ? 4 : 3) || key.size() > 80 || !appId.match(key).hasMatch() ||
                 name.trimmed().isEmpty() || name.size() > 48 || checked.contains(key) ||
                 !digest.match(pin).hasMatch()) return failed();
             checked.insert(key, pin);
             // This fingerprint is a public package identity, never a grant.
             // A resumed proposal must match a fresh catalog before a status call.
-            apps.append(QVariantMap{{"id",key},{"name",name},{"binding",pin}});
+            QVariantMap item{{"id",key},{"name",name},{"binding",pin}};
+            if (canRead) {
+                if (key.startsWith("org.tandem.") || key == "org.example.Inbox") return failed();
+                allowRead.insert(key);
+                item.insert("read_copy",true);
+            }
+            apps.append(item);
         }
         bindings = checked;
+        readable = allowRead;
         stop();
         emit discovered(apps);
+    }
+    static bool validLine(const QString &s, int limit) {
+        static const QRegularExpression controls(
+            "[\\x{0000}-\\x{001f}\\x{007f}-\\x{009f}\\x{2028}-\\x{202e}\\x{2066}-\\x{2069}]");
+        return !s.trimmed().isEmpty() && s.toUcs4().size() <= limit &&
+               s == QString::fromUtf8(s.toUtf8()) && !controls.match(s).hasMatch();
+    }
+    void receiveCopy(const QJsonObject &msg) {
+        const auto title = msg.value("title").toString();
+        const auto rows = msg.value("items").toArray();
+        if (msg.size() != 6 || msg.value("status") != "copy" ||
+            msg.value("target") != target || msg.value("op_id") != id ||
+            !validLine(title,72) || rows.isEmpty() || rows.size() > 150 ||
+            rows.size() != msg.value("count").toInt(-1)) return failed();
+        QStringList items;
+        for (const auto &row : rows) {
+            if (!validLine(row.toString(),90)) return failed();
+            items.append(row.toString());
+        }
+        const auto op = id, app = target, pin = bindings.value(target);
+        stop();
+        copyOp = op;
+        copyApp = app;
+        emit copyReady(op,app,pin,title,items);
+    }
+    int replyLimit() const {
+        return waiting == "copy" ? 98304 : waiting == "discover" ? 8192 : 1024;
     }
     void receive() {
         if (!child) return;
         auto *p = child;
         while (child == p && p->canReadLine()) {
-            const int limit = waiting == "discover" ? 8192 : 1024;
+            const int limit = replyLimit();
             const auto line = p->readLine(limit+1);
             if (waiting.isEmpty() || line.size() > limit || !line.endsWith('\n')) return failed();
             const auto msg = QJsonDocument::fromJson(line).object();
             if (waiting == "discover") return catalog(msg);
+            if (waiting == "copy") return receiveCopy(msg);
             const auto state = msg.value("status").toString();
             const int count = msg.value("count").toInt(-1);
             if (msg.size() != (target.isEmpty() ? 3 : 4) || msg.value("op_id") != id ||
@@ -91,12 +131,20 @@ class InboxSession final : public QObject {
             else if (state == "empty" && waiting == "check" && expectedCount == 0 && count == 0)
                 permitted.clear();
             else return failed();
+            const auto op = id, app = target;
             waiting.clear();
             if (permitted.isEmpty()) stop();
             else timer.start(120000);
+            if ((state == "created" || state == "changed") && readable.contains(app)) {
+                copyOp = op;
+                copyApp = app;
+            } else {
+                copyOp.clear();
+                copyApp.clear();
+            }
             emit result(state, count);
         }
-        if (child == p && p->bytesAvailable() > (waiting == "discover" ? 8192 : 1024)) failed();
+        if (child == p && p->bytesAvailable() > replyLimit()) failed();
     }
     void startRequest(const QJsonObject &message) {
         auto *p = child = new QProcess(this);
@@ -143,6 +191,7 @@ public:
     Q_INVOKABLE void stop() {
         timer.stop();
         id.clear(); waiting.clear(); permitted.clear(); target.clear();
+        copyOp.clear(); copyApp.clear();
         if (!child) return;
         auto *p = child;
         child = nullptr;
@@ -164,6 +213,7 @@ public:
     Q_INVOKABLE void discoverApps() {
         stop();
         bindings.clear();
+        readable.clear();
         if (!available()) return failed();
         waiting = "discover";
         startRequest({{"discover",true}});
@@ -184,6 +234,17 @@ public:
         expectedCount = items.size();
         startRequest({{"op_id",id},{"title",title},{"items",QJsonArray::fromStringList(items)}});
     }
+    Q_INVOKABLE void readCopy(const QString &op, const QString &targetId, const QString &binding) {
+        if (!available() || !validOperation(op) || !waiting.isEmpty() ||
+            op != copyOp || targetId != copyApp || !readable.contains(targetId) ||
+            bindings.value(targetId) != binding) return failed();
+        // Close any open archive approval before requesting the read-only session.
+        stop();
+        id = op;
+        target = targetId;
+        waiting = "copy";
+        startRequest({{"op_id",op},{"read_copy",true}});
+    }
     Q_INVOKABLE void confirm(const QString &op, const QString &action) {
         if (!child || op != id || permitted.isEmpty() || permitted != action || !timer.isActive())
             return failed();
@@ -193,5 +254,6 @@ public:
     }
 signals:
     void discovered(QVariantList apps);
+    void copyReady(QString op, QString targetId, QString binding, QString title, QStringList items);
     void result(QString status, int count);
 };

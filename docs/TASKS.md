@@ -100,7 +100,17 @@
 
 [前台宿主](../apps/desktop/tools/inbox_host.py)还支持管理员预装的[第三方清单应用](CHECKLIST-APPS.md)。点「切换应用」会终止旧确认，并在没有清单内容的临时目录中启动受信任的候选程序。安装意味着允许该程序以用户身份运行。请核对应用编号和名称。选择后宿主在临时目录启动独立的 Rust 管理器和 Python 提供方，检查动作契约与登记代次。写入前核对清单快照及待办版本，写入后再次查询。关闭窗口、锁屏、切换工作区或失焦均会结束当前授权。若请求已发出，结束会话不能保证撤回已经落盘的操作。请重新打开面板核对结果。没有自动重放或自动更新。
 
-待办副本包含标题、项目文字、操作编号和回执，存放在 `${XDG_DATA_HOME:-$HOME/.local/share}/tandem-inbox/inbox.sqlite3`。内容为本机明文，归档后仍然保留。请注意标题和手工添加的文字本身也可能包含敏感信息。该功能依赖 Linux、Python 3.11 以上、标准库 SQLite、支持原子发布的本机文件系统和可执行的私有临时目录。在 `--fresh` 演练窗口里不开放。测试版独立应用提供 [命令行查看与手动编辑](../services/aci/sdk/python/INBOX.md)，助手输入不能指定程序路径。
+「本机待办」的副本包含标题、项目文字、操作编号和回执，存放在 `${XDG_DATA_HOME:-$HOME/.local/share}/tandem-inbox/inbox.sqlite3`。内容为本机明文，归档后仍然保留。请注意标题和手工添加的文字本身也可能包含敏感信息。该功能依赖 Linux、Python 3.11 以上、标准库 SQLite、支持原子发布的本机文件系统和可执行的私有临时目录。在 `--fresh` 演练窗口里不开放。测试版独立应用提供[命令行查看与手动编辑](../services/aci/sdk/python/INBOX.md)，助手输入不能指定程序路径。
+
+### 核对第三方应用中的副本
+
+管理员安装支持 `tandem.checklist.v2` 的应用后，可以在桌面核对该应用保存的内容。以[出行备忘](CHECKLIST-APPS.md)为例，打开任务生成的清单，点「本机待办 → 切换应用 → 出行备忘」，核对编号 `net.example.Travel`。首次创建需要点「确认创建副本」。现有 v1 应用保留原有操作，「本机待办」和「Markdown 清单」也不提供这个只读对照入口。
+
+1. 在已创建或已修改的副本状态页点「核对副本」。选中应用、创建副本或「继续上次任务」只会进入相应的复核流程，都不会自动读取副本正文。
+2. 桌面在本机比较两边的标题和逐项文字。原清单一侧只列**当前未完成项**。如果创建后在原清单勾掉「火车票」，副本仍保留这项，就会显示「仅副本 1 项」。重复项分别计数，文字相同但相对顺序改变也会标出。对照不会同步、覆盖或归档任一清单。
+3. 页面显示本次读取的结果。想查看应用中的最新修改，请点「再次核对副本」。点「返回状态」重新查询，未修改的副本才可单独点「撤销副本」。修改过的副本仍能核对，已归档的副本不能读取。
+
+读取期间应用绑定或副本版本发生变化，桌面会停止本次核对。原清单发生变化、面板失焦或切换应用时，桌面会清除对照内容。需要时请重新核对。对照结果不会写入任务回执，也不会发给模型。第三方程序的数据存放和处理方式请以该应用的实际实现为准。
 
 ## 一次任务的边界
 
@@ -119,11 +129,14 @@
 node apps/desktop/tests/task-plan.mjs
 node apps/desktop/tests/task-intent.mjs
 node apps/desktop/tests/task-goal.mjs
+node apps/desktop/tests/checklist-diff.mjs
 python3 -IB services/aci/sdk/python/check_inbox.py apps/desktop
 python3 -IB services/aci/sdk/python/test_markdown_tasks.py
+python3 -IB services/aci/sdk/python/test_reviewable_inbox.py apps/desktop
 python3 -IB apps/desktop/tests/test_checklist_apps.py
 python3 -B services/task-actions/test.py apps/desktop
-for suite in wishlists taskstores checklisttarget; do
+for suite in wishlists taskstores checklisttarget
+do
     QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software qmltestrunner -input "apps/desktop/tests/tst_${suite}.qml"
 done
 TANDEM_TASK_CAPTURES="$HOME/task-captures" ./apps/desktop/tests/window-actions.sh tasks

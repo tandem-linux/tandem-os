@@ -1,9 +1,11 @@
 """Exercise a multi-application plan on a private Wayland desktop with real ACI."""
 import json
+import os
 from pathlib import Path
 import string
 import subprocess
 import sys
+from task_review_copy import check_review_copy
 
 
 def markdown_bytes(title, items):
@@ -221,6 +223,9 @@ def check_handoff(run, tap, find, wait, capture, start, stop, inbox):
     tap("task-review-inbox")
     check_inbox_draft()
     capture("handoff-review")
+    if os.environ.get("TANDEM_TEST_REVIEW_COPY") == "1":
+        check_review_copy(tap, find, wait, capture, inbox, switch, check_inbox_draft, provider)
+        return
     tap("inbox-close")
     assert not rows()
     assert run()["space"] == 0 and run()["active"].startswith("generated:")
