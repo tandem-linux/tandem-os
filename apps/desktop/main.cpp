@@ -31,6 +31,7 @@
 #include "WeatherNetwork.h"
 #include "SystemServices.h"
 #include "LoginPreferences.h"
+#include "WifiPrompt.h"
 #include "WindowActions.h"
 #include "NativeTask.h"
 #include "SessionLayout.h"
@@ -368,6 +369,7 @@ int main(int argc,char **argv){
         && !args.contains("--windowed") && !args.contains("--aci-windows") && getuid()!=0;
     ctx->setContextProperty("sddmSession",sddm);
     if(sddm)ctx->setContextProperty("loginPreferences",new LoginPreferences(&view,system));
+    if(sddm && qgetenv("TANDEM_LOGIN_VIEWER")=="1")new WifiPrompt(&view,system);
     ctx->setContextProperty("taskSession",&taskSession);
     ctx->setContextProperty("calendarSession",&calendarSession);
     ctx->setContextProperty("volumeSession",&volumeSession);

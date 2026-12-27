@@ -130,6 +130,9 @@ public:
                                          "org.freedesktop.DBus","NameOwnerChanged",this,
                                          SLOT(loginOwnerChanged(QString,QString,QString)));
         powerWatch=sleep && shutdown && owners;
+        if (useSway() && qgetenv("TANDEM_SDDM_SESSION")=="1")
+            session.connect("","/org/tandem/Session","org.tandem.Session","PreparingLock",
+                            this,SLOT(discardPendingUi()));
         system.connect("","/org/freedesktop/DBus/Local","org.freedesktop.DBus.Local",
                        "Disconnected",this,SLOT(invalidateSession()));
         for (QString name : {"org.freedesktop.ScreenSaver","org.gnome.ScreenSaver","org.mate.ScreenSaver","org.cinnamon.ScreenSaver","org.xfce.ScreenSaver"})
@@ -177,6 +180,7 @@ public:
         if (!bluetoothAvailable()) return fail(bluetoothStatus());
         setRadio("org.bluez",adapter,"org.bluez.Adapter1","Powered",enabled);
     }
+    void setWifiPrompt(std::function<bool()> prompt) { wifiPrompt=std::move(prompt); }
     Q_INVOKABLE void releaseDevices() {
         ++discovery;
         stopDiscovery();
@@ -205,6 +209,13 @@ public:
         put("deviceBusy",true);
         put("deviceStatus","正在核对设备…");
         if (devicePage()=="wifi" && !target.connection.isEmpty()) disconnectNetwork(generation,target);
+        else if (devicePage()=="wifi" && wifiPrompt && requiresPassword(target)) {
+            checkWindowSession([this,generation,target](bool allowed){
+                if (generation!=discovery) return;
+                if (!allowed) return showDevices("请在已解锁的本机登录会话中操作");
+                connectNetwork(generation,target);
+            });
+        }
         else if (devicePage()=="wifi") connectNetwork(generation,target);
         else if (devicePage()=="bluetooth") pairDevice(generation,target);
         else if (devicePage()=="audio") selectOutput(generation,target);
@@ -329,6 +340,12 @@ signals:
     void lockResult(bool success,QString message);
 
 private slots:
+    // A user-bus notification may only dismiss UI and withdraw permission.
+    // It can neither prove the compositor locked nor authorize a request.
+    void discardPendingUi() {
+        releaseDevices();
+        if (!sleepRequest && !lockPending && !locked()) invalidateSession();
+    }
     void timePropertiesChanged(const QString &iface,const QVariantMap &,const QStringList &) {
         if (iface==timedate) emit timeSettingsChanged();
     }
@@ -803,6 +820,10 @@ private:
             QTimer::singleShot(250,this,[this,gen,t,remaining]{confirmDisconnected(gen,t,remaining-1);});
         });
     }
+    std::function<bool()> wifiPrompt;
+    static bool requiresPassword(const Target &t) {
+        return t.security=="wpa-psk" || t.security=="sae";
+    }
     void connectNetwork(int gen,Target t) {
         all(system,nm,t.path,nm+".AccessPoint",[this,gen,t](Reply r){
             if (gen!=discovery) return;
@@ -824,7 +845,10 @@ private:
                 sec["key-mgmt"]=t.security;
                 if (t.security!="owe") sec["psk-flags"]=uint(2); // NM_SETTING_SECRET_FLAG_NOT_SAVED
             }
-            put("deviceStatus","等待系统确认连接…");
+            if (requiresPassword(t) && wifiPrompt) {
+                if (!wifiPrompt()) return showDevices("系统无线密码窗口不可用，请检查登录版配置");
+                put("deviceStatus","请在系统窗口输入无线密码，按 Esc 可取消");
+            } else put("deviceStatus","等待系统确认连接…");
             call(system,nm,nmPath,nm,"AddAndActivateConnection2",
                 {QVariant::fromValue(profile),QVariant::fromValue(QDBusObjectPath(t.parent)),
                  QVariant::fromValue(QDBusObjectPath(t.path)),QVariantMap{{"persist","volatile"}}},
