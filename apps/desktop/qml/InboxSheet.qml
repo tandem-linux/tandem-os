@@ -199,10 +199,10 @@ Glass {
                 }
             }
             Caption {
-                objectName:"inbox-path";width:parent.width;px:sheet.compact?13:14;strong:true
+                objectName:"inbox-path";width:parent.width;px:13
                 visible:sheet.markdown && ["draft","created","changed","undone"].indexOf(sheet.phase)>=0
                 text:visible?sheet.controller.filePath:"";textFormat:Text.PlainText
-                wrapMode:Text.WrapAnywhere;elide:Text.ElideNone
+                wrapMode:Text.Wrap;elide:Text.ElideNone
             }
             ProgressBar {
                 visible:sheet.pending;width:Math.min(250,parent.width)
