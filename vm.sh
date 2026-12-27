@@ -48,6 +48,37 @@ ctl() {
     fi
 }
 running() { [[ -s $state/qemu.pid ]] && ctl ping >/dev/null 2>&1; }
+vm_devices() {
+    local mode=${TANDEM_VM_AUDIO:-none} socket=/mnt/wslg/PulseServer
+    case ${TANDEM_VM_NETWORK:-none} in
+        none) network=none ;;
+        isolated) network=user,model=virtio-net-pci,restrict=on,ipv6=off ;;
+        *) echo "Unknown VM network mode" >&2; return 2 ;;
+    esac
+    if [[ $mode == auto ]]; then
+        mode=none
+        if [[ -S $socket ]] && grep -qs '^pipewire-audio[[:space:]]' "$(dirname "$out")/packages.tsv"; then
+            mode=wslg
+        fi
+    fi
+    case $mode in
+        none) return 0 ;;
+        wslg)
+            [[ -S $socket ]] || { echo "WSLg audio server unavailable" >&2; return 2; }
+            extra+=(-audiodev "pa,id=tdsound,server=unix:$socket")
+            ;;
+        wav)
+            # Only the isolated test harness may write diagnostic output.
+            [[ $state == /tmp/tandem-qa-services-???????? && -O $state &&
+               $state != *,* && ! -e $state/guest-output.wav && ! -L $state/guest-output.wav ]] ||
+                { echo "Expected an unused private audio test path" >&2; return 2; }
+            extra+=(-audiodev "wav,id=tdsound,path=$state/guest-output.wav")
+            ;;
+        *) echo "Unknown VM audio mode" >&2; return 2 ;;
+    esac
+    # hda-output has no microphone input.
+    extra+=(-device intel-hda -device hda-output,audiodev=tdsound)
+}
 boot() {
     # A busy or slow monitor does not establish that the guest has stopped.
     local marker
@@ -56,7 +87,7 @@ boot() {
             echo "VM not confirmed stopped. Check $state/$marker." >&2; return 2
         fi
     done
-    local base out accel display card
+    local base out accel display card network
     local -a extra=()
     if [[ ${2:-} == resume ]]; then
         if [[ -e $state/upgrades.json || -L $state/upgrades.json ]]; then
@@ -83,6 +114,7 @@ boot() {
         extra=(-chardev "socket,id=tvideo,path=$state/video.sock,server=on,wait=off"
              -device virtserialport,id=tvideoport,chardev=tvideo,name=org.tandem.display.0)
     fi
+    vm_devices
     if [[ ${2:-} != resume ]]; then
         # Record the complete path before daemonizing. A launch interrupted
         # after forking must not leave the marker pointing at a different VM.
@@ -91,7 +123,7 @@ boot() {
         mv -T "$marker" "$state/path"
     fi
     qemu-system-x86_64 -name 'Tandem OS / Debian 13' -machine q35 "${accel[@]}" \
-        -m "${TANDEM_VM_RAM:-4096}" -smp 4 -no-reboot -nic none \
+        -m "${TANDEM_VM_RAM:-4096}" -smp 4 -no-reboot -nic "$network" \
         -drive "file=$out/session.qcow2,if=virtio,format=qcow2,cache=writeback" \
         -vga none -device "$card,xres=1440,yres=900" -display "$display" \
         -device qemu-xhci -device usb-tablet -device virtio-rng-pci \

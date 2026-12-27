@@ -96,6 +96,28 @@ chroot "$mnt" dpkg -i /tmp/payload.deb
 unlink "$mnt/tmp/payload.deb"
 printf 'tandem-vm\n' >"$mnt/etc/hostname"
 printf 'LANG=C.UTF-8\n' >"$mnt/etc/default/locale"
+if [[ ${TANDEM_DESKTOP_SERVICES:-0} == 1 ]]; then
+    for command in wpctl pipewire pipewire-pulse wireplumber pactl paplay nmcli bluetoothctl upower; do
+        test -x "$mnt/usr/bin/$command" || { echo "Install desktop service packages before building: $command missing" >&2; exit 1; }
+    done
+    for service in NetworkManager bluetooth systemd-timesyncd upower wpa_supplicant rtkit-daemon; do
+        test -f "$mnt/usr/lib/systemd/system/$service.service"
+    done
+    # Start BlueZ even on a machine without a physical adapter. Do not pass
+    # through host devices or manufacture a simulated Bluetooth controller.
+    install -d "$mnt/etc/modules-load.d"
+    printf 'bluetooth\n' >"$mnt/etc/modules-load.d/90-tandem-bluetooth.conf"
+    install -d "$mnt/etc/systemd/system/tandem-vm.service.d"
+    cat >"$mnt/etc/systemd/system/tandem-vm.service.d/30-devices.conf" <<'UNITS'
+[Unit]
+Wants=bluetooth.service NetworkManager.service
+After=bluetooth.service NetworkManager.service
+UNITS
+    # Keep the VM offline by default. A restricted test NIC does not imply
+    # Internet access and should not trigger HTTP connectivity probes.
+    install -d "$mnt/etc/NetworkManager/conf.d"
+    printf '[connectivity]\nenabled=false\n' >"$mnt/etc/NetworkManager/conf.d/90-tandem-vm.conf"
+fi
 if [[ -n ${TANDEM_VM_TIMEZONE:-} ]]; then
     zone=$TANDEM_VM_TIMEZONE
     [[ $zone =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ && -f $mnt/usr/share/zoneinfo/$zone ]]

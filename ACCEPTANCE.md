@@ -2,6 +2,29 @@
 
 本次在 Windows 的 Ubuntu WSL2 环境使用 QEMU 10.2.1 和 KVM，客体为 Debian 13.8 amd64、Linux 6.12.117。虚拟机从 QCOW2 自带的 EXTLINUX、内核及 initramfs 启动。默认没有网卡，未把宿主个人目录映射进虚拟机。测试使用 Qt 生成的示例图和独立写入层。
 
+## 2026-12-27 音频、网络和电源服务
+
+[系统服务预览版](DEVELOPMENT.md#系统服务)基盘位于 `H:\tandem-linux\vm-preview\debian13-20261227-213107-Iz2qgh`。桌面版本为 `4.1.0~preview21+vm20261227133116`。Windows 端复核了两个产物的摘要，并比对了 97 个桌面 QML、工具和 SDK 文件。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| tandem.qcow2 | `cd425cc02dc49c1f602ab28fb7aab2250dd9e8c8417361c691ead1b0ae71c475` |
+| tandem-desktop-vm.deb | `83f35b883a9d45cf3e601970e84778f73a9fb095661b74e033ced144fda95e77` |
+
+下表的目录在 `H:\tandem-linux\vm-tests`。每项从同一个基盘独立启动，均保留原先正在使用的桌面。
+
+| 验收目录 | 实测结果 |
+| --- | --- |
+| `services-none-20261227-213846-xkRvY95c` | 无网卡、无默认路由。设置未显示有线网络。控制中心将音量从 61% 调至 38%，静音后取消，能跟随外部调节到 72%。 |
+| `services-isolated-20261227-213846-UVIbPUf5` | NetworkManager 通过 DHCP 为 enp0s1 取得 10.0.2.15/24，设置显示链路已连接。无 IPv4 或 IPv6 默认路由。 |
+| `services-wslg-20261227-213729-3gDSG2jY` | Wayland 渲染器为 virgl、D3D12、NVIDIA GeForce GTX 1660 SUPER。HDA 输出自动连接 WSLg。发送 4 秒数字静音，按 QEMU 进程号查到活动播放流，无录音流。没有在宿主扬声器上试听。 |
+| `lock-20261227-213542-vtsm6wQf` | 亮色手动锁屏和深色 logind 锁屏均回到原会话。密码框、掩码、退格、清空、大写提示和错误重试通过。 |
+| `goal-image-20261227-213525-ZmEce2j7` | 指定 Markdown 应用，复核报销图片和清单后确认写入两项。校验了文件内容，没有写入默认待办库。 |
+
+前两项通过 PipeWire、WirePlumber 和虚拟 HDA 将 997 Hz 测试信号送到临时 WAV。隔离网卡模式下，50% 音量、静音、85% 音量对应的最大 100 毫秒 RMS 分别为 7980.3、0.0、9789.0。保留了 `pcm.tsv`、截图和摘要，测试音未送到宿主扬声器。RealtimeKit 正常响应。控制中心和设置界面见 `02-slider.png`、`05-devices.png`、`06-audio-power.png`。
+
+BlueZ 和 wpa_supplicant 已启动。虚拟机没有无线网卡、蓝牙适配器和电池，UPower 返回未使用电池供电。时区为 `Asia/Shanghai`，网络校时已启用，离线时未同步。实体设备的无线联网、蓝牙配对、电池充放电和联网同步尚待验证。
+
 ## 2026-12-27 锁屏、系统时间与 Windows 查看器
 
 [集成预览版](DEVELOPMENT.md#锁屏与系统时间)使用 `H:\tandem-linux\vm-preview\debian13-20261227-210428-Cvxowu\tandem.qcow2`，桌面版本 `4.1.0~preview21+vm20261227130435`。锁屏基于 [Debian 13 的 swaylock 源码](https://packages.debian.org/source/trixie/swaylock)编译，使用系统 PAM。打包时同时检查绘图源码、构建脚本、程序、许可证和动态库。
