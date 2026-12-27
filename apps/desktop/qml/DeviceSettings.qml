@@ -28,7 +28,7 @@ Column {
     RowLayout{
         visible: !devices.compact
         width:parent.width
-        Caption{Layout.fillWidth:true;text:"附近设备与显示器";px:15;strong:true}
+        Caption{Layout.fillWidth:true;text:"设备与输出";px:15;strong:true}
         WishButton{
             objectName:"device-close";visible:!!devices.page
             text:"收起";implicitHeight:29;onClicked:devices.release()
@@ -38,7 +38,7 @@ Column {
         visible: !devices.compact
         width:parent.width;spacing:7
         Repeater{
-            model:[["wifi","扫描 Wi-Fi"],["bluetooth","扫描蓝牙"],["external","检测外接屏"]]
+            model:[["wifi","扫描 Wi-Fi"],["bluetooth","扫描蓝牙"],["external","检测外接屏"],["audio","音频输出"]]
             WishButton{
                 objectName:"device-scan-"+modelData[0]
                 text:modelData[1];primary:devices.page===modelData[0];enabled:devices.canSearch
@@ -62,7 +62,7 @@ Column {
                 width:parent.width
                 Column {
                     Layout.fillWidth:true;Layout.minimumWidth:0;spacing:2
-                    Caption{width:parent.width;text:device.dataRow.name;px:14}
+                    Caption{width:parent.width;text:device.dataRow.name;px:14;textFormat:Text.PlainText}
                     Caption{width:parent.width;text:device.dataRow.info;px:12;color:desk.muted}
                 }
                 WishButton {

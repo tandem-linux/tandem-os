@@ -31,6 +31,7 @@ Item {
     function askPower(action){dismiss();requestedPower=action}
     function lockScreen(){
         // Revoke on intent, even if the lock service is absent or fails.
+        sessionNotices.revokeActions()
         windowActions.stopHost()
         windowActions.invalidate()
         if(wishStore.networkJob)wishStore.stop()
@@ -45,12 +46,14 @@ Item {
             else desk.toast(message)
         }
         function onLockedChanged(){
+            sessionNotices.setLocked(systemServices.locked)
             if(systemServices.locked){
                 if(wishStore.networkJob)wishStore.stop()
                 desk.dismiss();desk.banner=null;desk.requestedPower=""
             }
             else if(desk.ready)entry.reveal()
         }
+        function onTaskSessionInvalidated(){sessionNotices.revokeActions()}
     }
     property var today:new Date()
     onAppearanceChanged: if(ready)bridge.write("appearance",appearance)
@@ -223,7 +226,8 @@ Item {
     property string message:""
     function toast(text){message=text;messageTimer.restart()}
     function presentBanner(a){
-        if(systemServices.locked||inWelcome||panel==="controls"||panel==="notifications"||panel==="taskCenter"||panel==="rename")return
+        if(systemServices.locked||inWelcome||panel==="controls"||panel==="notifications"||panel==="taskCenter"||panel==="rename"||panel==="inbox")return
+        if(a.remote && (panel || requestedPower || menu.visible || tiles.modalOpen || windowReview.visible))return
         banner=a;bannerTimer.restart()
     }
     function alert(id,title,text){
@@ -240,8 +244,18 @@ Item {
         notices=notices.filter(function(t){return t.id!==id})
         if(banner&&banner.id===id)banner=null
     }
+    function noticeActions(a){return a && a.remote ? center.actionMap[a.id] || null : null}
+    function invokeNotice(a,revision,index){
+        var action=noticeActions(a)
+        if(!action || action.revision!==revision || !ready || !Window.active ||
+           systemServices.locked || inWelcome || requestedPower || menu.visible ||
+           tiles.modalOpen || windowReview.visible || (panel && panel!=="notifications"))return
+        if(sessionNotices.invoke(a.remote,revision,index))readAlert(a.id)
+    }
     function followAlert(a){
         if(!a)return
+        var action=noticeActions(a)
+        if(action && action.hasDefault){invokeNotice(a,action.revision,-1);return}
         readAlert(a.id)
         if(a.remote){if(panel!=="notifications")openPanel("notifications");return}
         showApp(a.id)
@@ -422,7 +436,7 @@ Item {
     function dismiss(){if(panel)forceActiveFocus();panel="";if(menu.visible)menu.hide()}
     function openPanel(which){
         var already=panel===which;dismiss()
-        if(which==="notifications"||which==="controls"||which==="taskCenter"||which==="inbox"||which==="rename"){bannerTimer.stop();banner=null}
+        if((banner&&banner.remote)||which==="notifications"||which==="controls"||which==="taskCenter"||which==="inbox"||which==="rename"){bannerTimer.stop();banner=null}
         if(!already){panel=which;if(which==="search"||which==="launcher")finder.begin();else if(which==="overview")overview.begin()}
     }
     function openWifi() {
@@ -542,7 +556,7 @@ Item {
         if(recovery.visible && recovery.contains(recovery.mapFromItem(desk,x,y)))return
         if(albumCard.visible && albumCard.contains(albumCard.mapFromItem(desk,x,y)))return
         if(inWelcome||requestedPower||panel||menu.visible||tiles.modalOpen||y<barH||y>=dockY)return
-        if(banner&&x>width-355&&y<barH+102)return
+        if(banner && noticeBanner.contains(noticeBanner.mapFromItem(desk,x,y)))return
         var hit=null
         localFrames.forEach(function(f){
             if(f&&!f.minimized&&!f.parked&&f.containsPoint(x,y)&&(!hit||f.order>hit.order))hit=f
@@ -661,14 +675,27 @@ Item {
     }
     Timer {id:bannerTimer;interval:5500;onTriggered:desk.banner=null}
     Glass {
-        z:190;visible:!!desk.banner;width:335;height:74;radius:19;x:desk.width-width-16;y:desk.barH+12
+        id:noticeBanner
+        z:190;visible:!!desk.banner;width:Math.min(335,desk.width-32)
+        height:bannerActions.visible?bannerActions.y+bannerActions.height+12:74
+        radius:19;x:desk.width-width-16;y:desk.barH+12
         tint:desk.dark?"#e9212c3e":"#def2f6fd";texture:desk.overlayMap
         Image {x:15;y:17;width:40;height:40;source:desk.banner?desk.icon(desk.banner.app):""}
-        Column {x:68;y:14;spacing:4
-            Caption {text:desk.banner?desk.banner.title:"";strong:true;width:215}
-            Caption {text:desk.banner?desk.banner.text:"";color:desk.muted;px:13;width:230}
+        Column {x:68;y:14;spacing:4;width:parent.width-x-42
+            Caption {text:desk.banner?desk.banner.title:"";strong:true;width:parent.width}
+            Caption {text:desk.banner?(desk.banner.source?desk.banner.source+" · ":"")+desk.banner.text:"";color:desk.muted;px:13;width:parent.width}
         }
-        MouseArea {anchors.fill:parent;onClicked:desk.followAlert(desk.banner)}
+        MouseArea {
+            objectName:"banner-body";width:parent.width;height:bannerActions.visible?bannerActions.y:parent.height
+            property var pressedNotice:null
+            onPressed:pressedNotice=desk.banner
+            onCanceled:pressedNotice=null
+            onClicked:{if(pressedNotice===desk.banner)desk.followAlert(pressedNotice);pressedNotice=null}
+        }
+        NoticeActions {
+            id:bannerActions;notice:desk.banner;prefix:"banner-action"
+            x:14;y:68;width:parent.width-2*x
+        }
         TileButton {anchors.right:parent.right;anchors.rightMargin:9;y:8;symbol:"close";width:26;height:26;onClicked:desk.banner=null}
         onVisibleChanged:if(visible&&!reduceMotion)arrive.restart()
         NumberAnimation on scale {id:arrive;from:.93;to:1;duration:245;easing.type:Easing.OutCubic;running:false}

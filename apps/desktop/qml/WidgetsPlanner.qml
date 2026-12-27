@@ -1,6 +1,7 @@
 import QtQuick 2.15
 import QtQuick.Controls 2.15
 import "WidgetData.js" as Data
+import "ReminderSchedule.js" as Reminders
 
 Column {
     id: planner
@@ -8,17 +9,33 @@ Column {
     property bool full: true
     property date chosen: widgets.today
     readonly property string key: Data.key(chosen)
+    property bool timed: false
+    property string message: ""
+    visible: !widgets.remindersHidden
+    onKeyChanged: message=""
     // ListView creates its own value wrappers. Preserve the original index so
     // two identical reminders on the same date can still be edited separately.
-    readonly property var entries: widgets.tasks.map(function(t,i) {
-        return {date:t.date, text:t.text, done:t.done, sourceIndex:i}
+    readonly property var entries: widgets.remindersHidden?[]:widgets.tasks.map(function(t,i) {
+        return {date:t.date, text:t.text, done:t.done, sourceIndex:i,
+                time:Reminders.validTime(t.time)?t.time:"", notified:!!t.notified}
     }).filter(function(t){return t.date===planner.key})
     spacing: 12
     function add() {
         var text = field.text.trim()
-        if (!text.length) return
-        widgets.tasks=widgets.tasks.concat([{date:key,text:text,done:false}])
-        widgets.persist()
+        if (!text.length) { field.forceActiveFocus(); return }
+        var next={date:key,text:text,done:false}
+        if (timed) {
+            if (!Reminders.validTime(clock.text)) message="请填写 00:00 至 23:59 之间的时间"
+            else if (key+" "+clock.text<Reminders.minute(new Date())) message="请选择当前或以后的时间"
+            else next.time=clock.text
+            if (!next.time) { clock.forceActiveFocus();clock.selectAll();return }
+        }
+        if (!widgets.saveTasks(widgets.tasks.concat([next]))) {
+            message="未能保存提醒，请稍后重试"
+            return
+        }
+        timed=false
+        message=""
         field.clear()
         field.forceActiveFocus()
         Qt.callLater(function(){ list.positionViewAtEnd() })
@@ -27,9 +44,8 @@ Column {
         var tasks=widgets.tasks.slice(), idx=item.sourceIndex
         if(idx<0||idx>=tasks.length)return
         if(remove) tasks.splice(idx,1)
-        else tasks[idx]={date:item.date,text:item.text,done:!item.done}
-        widgets.tasks=tasks
-        widgets.persist()
+        else tasks[idx]=Object.assign({},tasks[idx],{done:!item.done})
+        message=widgets.saveTasks(tasks)?"":"未能保存提醒，请稍后重试"
     }
     Item {
         width: parent.width; height: 30; visible: planner.full
@@ -55,9 +71,43 @@ Column {
         interactive:true; selected: planner.chosen; today: planner.widgets.today; reminders: planner.widgets.tasks
         onPicked: planner.chosen=day
     }
+    Item {
+        width:parent.width;height:32
+        Text {
+            anchors.verticalCenter:parent.verticalCenter
+            width:(clock.visible?clock.x:toggle.x)-6
+            color: desk.ink; font.pixelSize: 15; font.weight: Font.DemiBold
+            text:(planner.chosen.getMonth()+1)+"月"+planner.chosen.getDate()+"日"+(width>=158?" · 提醒事项":"")
+        }
+        TextField {
+            id:clock;objectName:"widgetReminderTime"
+            anchors.right:toggle.left;anchors.rightMargin:8
+            visible:planner.timed;width:74;height:32
+            inputMask:"99:99;_";inputMethodHints:Qt.ImhDigitsOnly
+            color:desk.ink;font.pixelSize:15;font.weight:Font.Medium
+            horizontalAlignment:TextInput.AlignHCenter
+            Accessible.name:"本地提醒时间，24 小时制"
+            background:Rectangle { radius:10;color:desk.paper;border.color:clock.activeFocus?desk.accent:desk.line }
+            onTextEdited:planner.message=""
+            onAccepted:planner.add()
+        }
+        WidgetsButton {
+            id:toggle;objectName:"widgetReminderToggle";anchors.right:parent.right
+            text:planner.timed?"取消时间":"设置时间";width:80;height:32;size:13
+            onClicked:{
+                planner.message=""
+                planner.timed=!planner.timed
+                if (planner.timed) {
+                    clock.text=Reminders.suggested(planner.key,new Date())
+                    clock.forceActiveFocus()
+                    clock.selectAll()
+                } else field.forceActiveFocus()
+            }
+        }
+    }
     Text {
-        color: desk.ink; font.pixelSize: 15; font.weight: Font.DemiBold
-        text:(planner.chosen.getMonth()+1)+"月"+planner.chosen.getDate()+"日 · 提醒事项"
+        objectName:"widgetReminderMessage";visible:!!text;text:planner.message
+        width:parent.width;wrapMode:Text.Wrap;font.pixelSize:13;color:desk.dark?"#ffb2a4":"#a5362d"
     }
     ListView {
         id: list
@@ -75,15 +125,23 @@ Column {
                 Text { anchors.centerIn: parent; text: "✓"; color: desk.dark?desk.paper:"white"; font.pixelSize:12; visible:row.entry.done }
             }
             Text {
-                x:28; width: parent.width-65; anchors.verticalCenter: parent.verticalCenter
+                x:28; width: parent.width-65-(when.visible?55:0); anchors.verticalCenter: parent.verticalCenter
                 text: row.entry.text; textFormat: Text.PlainText
                 elide: Text.ElideRight; color: row.entry.done?desk.muted:desk.ink; font.pixelSize:14; font.strikeout:row.entry.done
             }
+            Text {
+                id:when;objectName:"widgetReminderAt-"+index
+                x:parent.width-85;width:48;anchors.verticalCenter:parent.verticalCenter
+                visible:!!text;text:row.entry.time;color:row.entry.done||row.entry.notified?desk.muted:desk.accent
+                horizontalAlignment:Text.AlignRight;font.pixelSize:13;font.weight:Font.Medium
+            }
             MouseArea {
+                objectName:"widgetReminderDone-"+index
                 anchors.fill: parent; anchors.rightMargin: 33; cursorShape: Qt.PointingHandCursor
                 onClicked: planner.change(row.entry,false)
             }
             WidgetsButton {
+                objectName:"widgetReminderDelete-"+index
                 x: parent.width-31; y:2; width:30; height:30; radius:15
                 flat:true; text:"×"; size:19; accessibleName:"删除提醒 "+row.entry.text
                 onClicked: planner.change(row.entry,true)
@@ -100,6 +158,6 @@ Column {
             background:Rectangle {radius:11; color:desk.paper; border.color:field.activeFocus?desk.accent:desk.line }
             onAccepted: planner.add()
         }
-        WidgetsButton { primary:true; text:"添加"; width:62; height:38; onClicked:planner.add() }
+        WidgetsButton { objectName:"widgetReminderAdd";primary:true; text:"添加"; width:62; height:38; onClicked:planner.add() }
     }
 }

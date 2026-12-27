@@ -422,11 +422,27 @@ int main(int argc,char **argv) {
                    audio=="switched"?"301":"300");
             return 0;
         }
-        if (args[1]=="get-default-sink") {
-            puts(audio=="dummy"?"auto_null":"alsa_output.pulse");
+        QFile route(root.filePath("headphones"));
+        if (args.mid(1)==QStringList{"-f","json","list","sinks"}) {
+            if (audio=="invalid-list") { puts("unavailable");return 0; }
+            printf(R"([{"index":12,"name":"alsa_output.pulse","description":"Speakers"},
+                       {"index":13,"name":"usb.headphones","description":"Headphones","properties":{"object.serial":"%d"}},
+                       {"index":14,"name":"auto_null","description":"Dummy Output"}])",
+                   audio=="replaced"?906:905);
             return 0;
         }
-        if (args.value(2)!=(args[1].contains("-sink-")?"alsa_output.pulse":"42")) return 1;
+        if (args[1]=="set-default-sink") {
+            if (audio=="ignored") return 0;
+            if (args.value(2)=="usb.headphones") return route.open(QIODevice::WriteOnly)?0:1;
+            if (args.value(2)=="alsa_output.pulse") return route.remove()?0:1;
+            return 1;
+        }
+        const auto endpoint=route.exists()?"usb.headphones":"alsa_output.pulse";
+        if (args[1]=="get-default-sink") {
+            puts(audio=="dummy"?"auto_null":endpoint);
+            return 0;
+        }
+        if (args.value(2)!=(args[1].contains("-sink-")?endpoint:"42")) return 1;
         if (args[1]=="get-sink-volume") {
             if (!level.open(QIODevice::ReadOnly)) return 1;
             printf("Volume: front-left: 12345 / %d%% / -1.00 dB\n",level.readAll().toInt());
@@ -559,6 +575,45 @@ int main(int argc,char **argv) {
     WAIT(api.wiredStatus().isEmpty());
     qInfo()<<"NetworkManager: independent Ethernet and Wi-Fi, unplug, removal: OK";
     auto generation=[&](){return api.deviceRows().first().toMap().value("generation").toInt();};
+    const auto headphones=temp.filePath("headphones");
+    auto outputs=[&]{
+        api.browseDevices("audio");
+        WAIT(!api.deviceBusy() && api.deviceRows().size()==2);
+        VERIFY(api.deviceRows().at(0).toMap().value("action").toString().isEmpty());
+        VERIFY(api.deviceRows().at(1).toMap().value("name")=="Headphones");
+    };
+    outputs();
+    qputenv("TANDEM_TEST_AUDIO","replaced");
+    api.chooseDevice(generation(),1,-1);
+    WAIT(!api.deviceBusy() && api.deviceStatus().contains("变化"));
+    VERIFY(!QFileInfo::exists(headphones));
+    qputenv("TANDEM_TEST_AUDIO","ignored");
+    outputs();
+    api.chooseDevice(generation(),1,-1);
+    WAIT(!api.deviceBusy() && api.deviceStatus().contains("未能确认"));
+    qunsetenv("TANDEM_TEST_AUDIO");
+    outputs();
+    const int oldOutputs=generation();
+    api.setVolume(4);
+    api.chooseDevice(oldOutputs,1,-1);
+    WAIT(!api.deviceBusy() && api.outputName()=="usb.headphones");
+    VERIFY(QFileInfo::exists(headphones) && api.volume()==56 && generation()!=oldOutputs);
+    VERIFY(api.deviceRows().at(1).toMap().value("info")=="当前输出");
+    api.chooseDevice(oldOutputs,0,-1);
+    VERIFY(!api.deviceBusy());
+    api.chooseDevice(generation(),0,-1);
+    WAIT(!api.deviceBusy() && api.outputName()=="alsa_output.pulse");
+    VERIFY(!QFileInfo::exists(headphones));
+    outputs();
+    api.chooseDevice(generation(),1,-1);
+    api.releaseDevices();
+    qputenv("TANDEM_TEST_AUDIO","invalid-list");
+    api.browseDevices("audio");
+    WAIT(!api.deviceBusy());
+    VERIFY(api.deviceRows().isEmpty() && !QFileInfo::exists(headphones));
+    qunsetenv("TANDEM_TEST_AUDIO");
+    api.releaseDevices();
+    qInfo()<<"Default audio output, stale serial, readback, cancelled selection and pending volume: OK";
     auto scan=[&](const QString &kind){
         api.browseDevices(kind);
         WAIT(!api.deviceBusy() && api.deviceRows().size()==1);

@@ -3,6 +3,9 @@
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
+#include <QtCore/QJsonArray>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
 #include <QtCore/QPointer>
 #include <QtCore/QProcess>
 #include <QtCore/QRegularExpression>
@@ -175,13 +178,14 @@ public:
     }
     Q_INVOKABLE void browseDevices(const QString &page) {
         if (deviceBusy()||locked()||lockPending) return;
-        if (page!="wifi"&&page!="bluetooth"&&page!="external") return;
+        if (page!="wifi"&&page!="bluetooth"&&page!="external"&&page!="audio") return;
         releaseDevices();
         put("devicePage",page);
         put("deviceBusy",true);
         put("deviceStatus","正在查找…");
         if (page=="wifi") scanNetworks(discovery);
         else if (page=="bluetooth") scanBluetooth(discovery);
+        else if (page=="audio") scanOutputs(discovery);
         else scanDisplays(discovery);
     }
     Q_INVOKABLE void chooseDevice(int generation,int index,int level) {
@@ -192,15 +196,18 @@ public:
         put("deviceStatus","正在核对设备…");
         if (devicePage()=="wifi") connectNetwork(generation,target);
         else if (devicePage()=="bluetooth") pairDevice(generation,target);
+        else if (devicePage()=="audio") selectOutput(generation,target);
         else setDisplay(generation,target,level);
     }
     Q_INVOKABLE void setVolume(int percent) {
+        if (routing) return;
         if (!volumeAvailable()) return fail(volumeStatus());
         desiredVolume=qBound(0,percent,100);
         volumeDelay.start(80);
     }
     Q_INVOKABLE void refreshAudio() { if (!locked()) readAudio(); }
     Q_INVOKABLE void setMuted(bool mute) {
+        if (routing) return;
         if (!volumeAvailable()) return fail(volumeStatus());
         desiredMute=mute?1:0;
         volumeDelay.start(1);
@@ -565,7 +572,7 @@ private:
         }
     } sink;
     int desiredVolume=-1,desiredMute=-1;
-    bool audioBusy=false;
+    bool audioBusy=false,routing=false;
     void toolCommand(QString executable,QStringList args,Output done,int timeout=2000) {
         auto p=new QProcess(this);
         auto env=QProcessEnvironment::systemEnvironment();
@@ -851,6 +858,92 @@ private:
         },6000);
     }
 
+    // Both PulseAudio and pipewire-pulse expose stable sink names via pactl.
+    // Only enumerate on demand. The six-second volume poll stays inexpensive.
+    using OutputList=std::function<void(bool,QVector<Target>)>;
+    void listOutputs(OutputList done) {
+        const auto tool=program("pactl");
+        if (tool.isEmpty()) return done(false,{});
+        toolCommand(tool,{"-f","json","list","sinks"},[this,done](bool ok,QString text){
+            const auto doc=QJsonDocument::fromJson(text.toUtf8());
+            if (!ok || !doc.isArray()) return done(false,{});
+            QVector<Target> rows;
+            for (const auto &value:doc.array()) {
+                const auto row=value.toObject();
+                const int index=row.value("index").toInt(-1);
+                Sink out;
+                out.name=row.value("name").toString();
+                out.label=row.value("description").toString().simplified();
+                static const QRegularExpression valid("^[A-Za-z_][A-Za-z0-9_.-]{0,254}$");
+                if (index<0 || !valid.match(out.name).hasMatch() || out.dummy()) continue;
+                Target t;
+                t.path=out.name;
+                t.label=displayName(out.label)?out.label.left(100):out.name.left(100);
+                t.address=QString::number(index);
+                t.identity=row.value("properties").toObject().value("object.serial").toVariant().toByteArray();
+                rows.append(t);
+            }
+            defaultSink(false,[done,rows](Sink current) mutable {
+                for (auto &t:rows) {
+                    t.parent=current.name;
+                    if (current.name==t.path) t.detail="当前输出";
+                    else { t.detail="可用";t.action="使用"; }
+                }
+                done(!current.name.isEmpty() || rows.isEmpty(),rows);
+            });
+        });
+    }
+    void scanOutputs(int gen,QString expected={}) {
+        listOutputs([this,gen,expected](bool ok,QVector<Target> rows){
+            if (gen!=discovery) return;
+            targets.clear();
+            if (!ok) return showDevices("无法读取输出列表，请检查音频服务与 pactl");
+            if (rows.isEmpty()) return showDevices("未检测到输出设备");
+            targets=rows;
+            if (!expected.isEmpty()) {
+                for (const auto &t:targets)
+                    if (t.path==expected && t.parent==expected) return showDevices("已切换默认输出");
+                return showDevices("未能确认新的默认输出，请刷新");
+            }
+            showDevices("新播放的声音会使用默认输出。");
+        });
+    }
+    void selectOutput(int gen,Target target,int retries=24) {
+        if (gen!=discovery) return;
+        if (blockPointerPress()) return releaseDevices();
+        if (audioBusy || routing) {
+            if (!retries) return showDevices("音频服务繁忙，请重试");
+            QTimer::singleShot(75,this,[this,gen,target,retries]{selectOutput(gen,target,retries-1);});
+            return;
+        }
+        volumeDelay.stop();
+        desiredVolume=desiredMute=-1;
+        routing=true;
+        listOutputs([this,gen,target](bool ok,QVector<Target> rows){
+            if (gen!=discovery || blockPointerPress()) {
+                routing=false;
+                if (gen==discovery) releaseDevices();
+                return;
+            }
+            const auto current=std::find_if(rows.cbegin(),rows.cend(),[&target](const Target &t){
+                return t.path==target.path && t.address==target.address && t.identity==target.identity &&
+                       t.parent==target.parent && t.label==target.label && !t.action.isEmpty();
+            });
+            targets.clear();
+            if (!ok || current==rows.cend()) {
+                routing=false;
+                readAudio();
+                return showDevices("音频输出已变化，请刷新后重新选择");
+            }
+            toolCommand(program("pactl"),{"set-default-sink",target.path},[this,gen,target](bool success,QString){
+                routing=false;
+                readAudio();
+                if (gen!=discovery) return;
+                if (!success) return showDevices("切换失败，请检查输出设备后刷新");
+                scanOutputs(++discovery,target.path);
+            });
+        });
+    }
     // Resolve the default once and use the concrete node for all reads.
     // A null sink also answers get-volume, even without an output device.
     void defaultSink(bool wp,std::function<void(Sink)> done) {
@@ -896,14 +989,21 @@ private:
             desiredMute=desiredVolume=-1;
             fail("音频输出已变化，请重新调节");
         }
+        const bool outputChanged=sink.name!=output.name || sink.serial!=output.serial;
         sink=output;
         put("outputName",sink.label);
         put("volumeAvailable",!sink.id.isEmpty());
         put("volume",level); put("muted",mute);
+        if (outputChanged && devicePage()=="audio" && !deviceBusy() && !blockPointerPress()) {
+            targets.clear();
+            put("deviceRows",QVariantList{});
+            put("deviceBusy",true);
+            scanOutputs(++discovery);
+        }
         if (!volumeDelay.isActive()) writeVolume();
     }
     void readAudio() {
-        if (audioBusy) return;
+        if (audioBusy || routing) return;
         audioBusy=true;
         defaultSink(true,[this](Sink output){
             if (output.id.isEmpty()) return readPulse();

@@ -1,6 +1,7 @@
 import QtQuick 2.15
 import QtQuick.Controls 2.15
 import "WidgetData.js" as Data
+import "ReminderSchedule.js" as Reminders
 
 Item {
     id: widgets
@@ -18,6 +19,12 @@ Item {
     property var positions: ({})
     property var stacks: []
     property var tasks: []
+    property string checkedMinute: ""
+    onTasksChanged: checkedMinute=""
+    readonly property bool remindersHidden: systemServices.locked || desk.inWelcome || !!desk.requestedPower
+    onRemindersHiddenChanged: {
+        if (remindersHidden && (section==="calendar" || section==="tasks")) dismiss()
+    }
     property string note: ""
     property int zone: 0
     property var world: [1,4,6]
@@ -108,11 +115,21 @@ Item {
     }
     property date now: new Date()
     property date today: new Date()
-    readonly property var outstanding: tasks.filter(function(t){return t.date===Data.key(today) && !t.done})
+    readonly property var outstanding: remindersHidden?[]:tasks.filter(function(t){
+        return t.date===Data.key(today) && !t.done
+    }).map(function(t){
+        return Reminders.validTime(t.time)?Object.assign({},t,{title:t.time+"  "+t.text}):t
+    })
     readonly property string nextReminder: {
+        if(remindersHidden)return ""
         var d=Data.key(today),next=null
-        tasks.forEach(function(t){if(!t.done&&t.date>=d&&(!next||t.date<next.date))next=t})
-        return next ? (next.date===d?"今天":next.date.slice(5))+" · "+next.text : ""
+        tasks.forEach(function(t){
+            if(t.done||t.date<d||t.notified)return
+            if(!next||t.date<next.date||(t.date===next.date && Reminders.validTime(t.time) &&
+                    (!Reminders.validTime(next.time)||t.time<next.time)))next=t
+        })
+        return next ? (next.date===d?"今天":next.date.slice(5))+
+                (Reminders.validTime(next.time)?" "+next.time:"")+" · "+next.text : ""
     }
     readonly property alias weather: weatherData
     readonly property bool hasWeather: !!weatherData.report.time
@@ -151,11 +168,31 @@ Item {
         sheet.open()
         scroller.contentY=0
     }
-    function persist() {
-        if(!ready)return
-        bridge.write("widgets",JSON.stringify({showDesktopCards:showDesktopCards,shown:shown,positions:positions,tasks:tasks,note:note,zone:zone,city:weatherData.city,
+    function persist(updatedTasks) {
+        if(!ready)return false
+        return bridge.write("widgets",JSON.stringify({showDesktopCards:showDesktopCards,shown:shown,positions:positions,tasks:updatedTasks||tasks,note:note,zone:zone,city:weatherData.city,
             stacks:stacks,world:world,folder:widgetBackend.folder,albumQuery:albumQuery,albumScope:albumScope,albumGrantId:albumGrantId,slides:slides,feed:feed,actions:actions,
             focusMinutes:focusMinutes,focusEnd:focusEnd,pausedTime:pausedTime}))
+    }
+    function saveTasks(next) {
+        if(!persist(next))return false
+        tasks=next
+        return true
+    }
+    function checkReminders(at) {
+        if(!ready || !desk.ready || remindersHidden || !tasks.length)return
+        var stamp=Reminders.minute(at)
+        if(checkedMinute===stamp)return
+        var pending=Reminders.collect(tasks,stamp)
+        // Save before posting so a normal logout/restart cannot replay a
+        // notification, even if the user has cleared the notification center.
+        if(pending.due.length && saveTasks(pending.tasks)){
+            pending.due.forEach(function(t){
+                var date=t.date===stamp.slice(0,10)?"":t.date.slice(5)+" "
+                desk.alert("card:calendar","日历提醒 · "+date+t.time,t.text)
+            })
+        }
+        checkedMinute=stamp
     }
     function setFocus(minutes){
         focusMinutes=minutes; focusEnd=pausedTime=0; persist()
@@ -371,6 +408,7 @@ Item {
         onTriggered:{
             widgets.now=new Date()
             if(Data.key(widgets.now)!==Data.key(widgets.today)){widgets.today=widgets.now;widgets.loadAlbum()}
+            widgets.checkReminders(widgets.now)
             if(widgets.focusEnd&&Date.now()>=widgets.focusEnd){
                 widgets.setFocus(widgets.focusMinutes)
                 desk.alert("card:focus","专注完成",widgets.focusMinutes+" 分钟已结束，休息一下吧。")

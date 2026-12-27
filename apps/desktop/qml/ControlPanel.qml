@@ -38,6 +38,7 @@ Item {
         detail=kind
         scroll.contentY=0
         goBack.forceActiveFocus()
+        if (kind==="audio") results.scan(kind)
     }
     function back() {
         results.release()
@@ -261,11 +262,27 @@ Item {
                     }
                 }
                 Caption {
+                    z:1
                     anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter
                     text:slider.available?(index===1&&systemServices.muted?"静音":slider.value+"%"):
                          index===1?slider.status:"—"
                     Accessible.name:slider.status
                     color:desk.dark?"#cfd7e6":"#435368";px:panel.detailSize
+                }
+                TileButton {
+                    id:outputPicker;objectName:"control-audio-details"
+                    visible:index===1 && slider.available
+                    width:74;height:parent.height-4;radius:12
+                    anchors.right:parent.right;anchors.rightMargin:-25;anchors.verticalCenter:parent.verticalCenter
+                    base:activeFocus?desk.hover:"transparent";activeFocusOnTab:true
+                    Accessible.name:"音频输出，"+systemServices.outputName
+                    Mark {
+                        anchors.right:parent.right;anchors.rightMargin:4;anchors.verticalCenter:parent.verticalCenter
+                        name:"right";size:14;opacity:.75
+                    }
+                    onClicked:panel.open("audio",outputPicker)
+                    Keys.onReturnPressed:clicked()
+                    Keys.onSpacePressed:clicked()
                 }
             }
         }
@@ -320,10 +337,12 @@ Item {
         width:panel.width-2*x
         height:Math.max(0,panel.height-y-panel.paddingY)
         readonly property bool wifi:panel.detail==="wifi"
-        readonly property string title:wifi ? "无线网络":"蓝牙"
-        readonly property bool available:wifi ? systemServices.wifiAvailable : systemServices.bluetoothAvailable
-        readonly property bool on:wifi ? systemServices.wifi : systemServices.bluetooth
-        readonly property string status:wifi ? systemServices.wifiStatus : systemServices.bluetoothStatus
+        readonly property bool audio:panel.detail==="audio"
+        readonly property string title:audio?"音频输出":wifi?"无线网络":"蓝牙"
+        readonly property bool available:audio || (wifi ? systemServices.wifiAvailable : systemServices.bluetoothAvailable)
+        readonly property bool on:audio ? systemServices.volumeAvailable : wifi ? systemServices.wifi : systemServices.bluetooth
+        readonly property string status:audio ? (systemServices.outputName || systemServices.volumeStatus) :
+                                         wifi ? systemServices.wifiStatus : systemServices.bluetoothStatus
         readonly property int desired:scroll.y+Math.max(42,results.height)+2*panel.paddingY
         TileButton {
             id:goBack;objectName:"control-back"
@@ -354,19 +373,19 @@ Item {
             Rectangle {
                 x:12;anchors.verticalCenter:parent.verticalCenter;width:34;height:34;radius:17
                 color:details.on?panel.blue:desk.hover
-                Mark {anchors.centerIn:parent;name:panel.detail;size:21;white:details.on}
+                Mark {anchors.centerIn:parent;name:details.audio?"speaker":panel.detail;size:21;white:details.on}
             }
             Caption {
                 anchors.left:parent.left;anchors.leftMargin:56
-                anchors.right:power.left;anchors.rightMargin:8
+                anchors.right:details.audio?parent.right:power.left;anchors.rightMargin:12
                 anchors.verticalCenter:parent.verticalCenter
-                px:panel.textSize-1;strong:true;text:details.status
+                px:panel.textSize-1;strong:true;text:details.status;textFormat:Text.PlainText
             }
             TileButton {
                 id:power;objectName:"control-detail-switch"
                 anchors.right:parent.right;anchors.rightMargin:9;anchors.verticalCenter:parent.verticalCenter
                 width:54;height:38;radius:18
-                visible:details.available;activeFocusOnTab:true
+                visible:!details.audio && details.available;activeFocusOnTab:true
                 Accessible.name:details.title+"开关";Accessible.role:Accessible.CheckBox
                 Accessible.checked:details.on
                 Rectangle {
@@ -385,14 +404,14 @@ Item {
         }
         Caption {
             x:4;y:summary.y+summary.height+13;height:32
-            px:panel.textSize-1;strong:true;text:details.wifi?"附近网络":"附近设备"
+            px:panel.textSize-1;strong:true;text:details.audio?"输出设备":details.wifi?"附近网络":"附近设备"
         }
         WishButton {
             id:scan;objectName:"control-scan"
             anchors.right:parent.right;y:summary.y+summary.height+13
-            visible:details.on&&details.available&&!results.elsewhere
+            visible:(details.audio||details.on)&&details.available&&!results.elsewhere
             enabled:results.canSearch
-            text:results.busy?"请稍候…":results.page?"重新扫描":"扫描"
+            text:results.busy?"请稍候…":details.audio?"刷新":results.page?"重新扫描":"扫描"
             implicitHeight:32
             onClicked:if(visible&&enabled){scroll.contentY=0;results.scan(panel.detail)}
         }
@@ -409,6 +428,7 @@ Item {
                 Caption {
                     visible:!results.page
                     text:results.elsewhere?"设备列表已在设置中打开。收起列表后可在这里扫描。":
+                        details.audio?"点「刷新」查看输出设备。":
                         !details.available?"请检查设备或系统服务。":
                         !details.on?"开启"+details.title+"后即可查找。":
                         details.wifi?"点「扫描」查看附近可用的无线网络。":"点「扫描」查找可配对的设备。"
