@@ -169,6 +169,11 @@ Item {
     }
     readonly property bool assistantInstalled: windowActions.localAvailable===true || taskRunner.available || renameAvailable
     readonly property bool assistantEnabled: assistantInstalled && !windowActions.hosting && !desk.inWelcome && !systemServices.locked && !desk.requestedPower && !tiles.modalOpen
+    readonly property bool canPreparePair: panel==="assistant" && ready && assistantEnabled && Window.active &&
+        windowActions.localAvailable && windowActions.canHost && !windowActions.localBusy &&
+        canActivatePreview && !pairedPreviews && !entry.visible && !menu.visible && !banner && !stage &&
+        !pinZone && !snapPreview && !slide.running && !windowReview.visible && !recovery.visible &&
+        !recovery.deciding && !taskRunner.busy && !wishStore.busy && !fileOps.busy && !systemServices.deviceBusy
     readonly property bool taskCenterEnabled: taskRunner.available && !inWelcome && !systemServices.locked && !requestedPower && !tiles.modalOpen && !windowActions.hosting && !windowActions.localBusy
     onTaskCenterEnabledChanged:if(!taskCenterEnabled && panel==="taskCenter")dismiss()
     readonly property var taskView: {
@@ -467,6 +472,10 @@ Item {
     }
     function showApp(id,arg,state){
         dismiss()
+        return presentFrame(id,arg,state)
+    }
+    // A reviewed pair can be opened underneath the assistant in one event.
+    function presentFrame(id,arg,state){
         if(id==="launcher"||id==="search"){openPanel(id);return}
         if(!labels[id]&&!generated(id)&&!card(id))return
         var f=lookup(id)
@@ -818,7 +827,7 @@ Item {
     Shortcut {sequence:"Alt+Left";onActivated:desk.tile(desk.active,"left")}
     Shortcut {sequence:"Alt+Right";onActivated:desk.tile(desk.active,"right")}
     Shortcut {sequence:"Ctrl+W";onActivated:{
-        if(desk.panel==="taskCenter" || desk.panel==="inbox" || desk.panel==="rename")desk.dismiss()
+        if(desk.panel==="taskCenter" || desk.panel==="inbox" || desk.panel==="rename" || localAgent.preparingPair)desk.dismiss()
         else if(!desk.active||!desk.active.content||!desk.active.content.closeTab||!desk.active.content.closeTab())desk.close(desk.active)
     }}
     Shortcut {sequence:"Ctrl+Q";autoRepeat:false;onActivated:desk.requestExit()}

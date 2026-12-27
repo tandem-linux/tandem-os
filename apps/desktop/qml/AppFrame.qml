@@ -75,10 +75,10 @@ Item {
         if(reduceMotion||desk.stage){t=0;return}
         landing=desk.dock.targetFor(appId);flight.stop();flight.to=1;flight.duration=590*(1-t);flight.start()
     }
-    function restore(){
+    function restore(instant){
         // A fresh session preloads Files before the Wayland output is sized.
         if(centerOnRestore){centerOnRestore=false;center()}
-        if(reduceMotion||desk.stage){t=0;return}
+        if(instant||reduceMotion||desk.stage){t=0;return}
         landing=desk.dock.targetFor(appId)
         if(!flight.running)t=1
         flight.stop();flight.to=0;flight.duration=590*t;flight.start()

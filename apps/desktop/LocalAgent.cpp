@@ -58,20 +58,32 @@ void WindowActions::initLocal(){
 }
 
 void WindowActions::askLocal(const QString &prompt){
-    if(!canHost() || !view || !view->isVisible() || !view->isActive() || !localAvailable()
-       || prompt.trimmed().isEmpty() || prompt.size()>160 || prompt.contains('\n') || prompt.contains('\r'))return;
+    if(prompt.trimmed().isEmpty() || prompt.size()>160 || prompt.contains('\n') || prompt.contains('\r'))return;
+    startRequest(prompt,{});
+}
+
+// This button has already shown a specific fixed plan. Do not synthesize
+// a second natural-language request for the classifier to interpret.
+void WindowActions::askPreparedPair(bool photos){
+    startRequest({},photos?"split-album":"split");
+}
+
+void WindowActions::startRequest(const QString &prompt,const QString &prepared){
+    if(!canHost() || !view || !view->isVisible() || !view->isActive() || !localAvailable())return;
     const auto root=view->rootObject();
     if(!root || !root->property("trackingRequest").toBool() || root->property("requestWindows").toString().isEmpty())
         return emit localNotice("请先返回要操作的窗口");
-    const auto error=planningLease.acquire();
-    if(!error.isEmpty())return emit localNotice(error);
+    if(prepared.isEmpty()){
+        const auto error=planningLease.acquire();
+        if(!error.isEmpty())return emit localNotice(error);
+    }
     submittedWindows=root->property("requestWindowEpoch").toULongLong();
     submittedSelection=root->property("requestPhotoEpoch").toULongLong();
     submittedPhotoIds=photoVersions(root);
     const auto ticket=++generation;
     asking=true;
     proposed=false;
-    intent.clear();
+    intent=prepared;
     QProcessEnvironment env;
     env.insert("LANG","C.UTF-8");
     env.insert("PATH","/usr/bin:/bin");
@@ -79,10 +91,15 @@ void WindowActions::askLocal(const QString &prompt){
     localHost.setProcessEnvironment(env);
     localHost.setStandardErrorFile(QProcess::nullDevice());
     localHost.setWorkingDirectory("/");
-    localHost.start(setting("TANDEM_AGENT_PYTHON"),{"-IB",tools()+"tandem_host.py","ask",
-        "--runtime",setting("TANDEM_AGENT_MODEL_DIR"),"--node",setting("TANDEM_AGENT_NODE")});
-    const auto line=prompt.toUtf8()+'\n';
-    if(localHost.write(line)!=line.size())return endHost("无法发送请求");
+    QStringList args={"-IB",tools()+"tandem_host.py","ask"};
+    if(prepared.isEmpty())
+        args<<"--runtime"<<setting("TANDEM_AGENT_MODEL_DIR")<<"--node"<<setting("TANDEM_AGENT_NODE");
+    else args<<"--prepared"<<prepared;
+    localHost.start(setting("TANDEM_AGENT_PYTHON"),args);
+    if(prepared.isEmpty()){
+        const auto line=prompt.toUtf8()+'\n';
+        if(localHost.write(line)!=line.size())return endHost("无法发送请求");
+    }
     emit hostChanged();
     QTimer::singleShot(35000,this,[this,ticket]{
         if(asking && generation==ticket)endHost("本机分析超时");
@@ -115,7 +132,8 @@ void WindowActions::localMessage(const QJsonObject &msg){
     }
     if(!live){
         const auto task=msg["task"].toString();
-        if(stage!="planned" || !QStringList{"split","album","split-album","status"}.contains(task)){
+        if(stage!="planned" || (!intent.isEmpty() && task!=intent) ||
+           !QStringList{"split","album","split-album","status"}.contains(task)){
             emit localNotice("暂不支持这条指令，未申请连接。可以试试上面的例句。");
             return endHost("未请求授权");
         }

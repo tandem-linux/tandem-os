@@ -87,7 +87,7 @@ Item {
     Caption {
         id:notice
         x:2;y:choices.y+choices.height+8;width:parent.width-4
-        text:"选择方案只进入核对页面，写入前仍需你确认。"
+        text:review.plan && review.plan.notice ? review.plan.notice : "选择方案只进入核对页面，写入前仍需你确认。"
         px:13;color:desk.muted;wrapMode:Text.Wrap;elide:Text.ElideNone
     }
 }

@@ -4,6 +4,7 @@ import QtQuick.Window 2.15
 import "TaskIntent.js" as Intent
 import "TaskPlan.js" as Plan
 import "TaskGoal.js" as Goal
+import "PairLaunch.js" as Pair
 import "ChecklistTarget.js" as Target
 
 Glass {
@@ -61,6 +62,16 @@ Glass {
     function offerGoal(){
         if(!visible || busy || desk.panel!=="assistant" || field.text.length>160)return false
         if(appLookup)return true
+        var pair=Pair.preview(field.text,desk,Date.now())
+        if(pair){
+            if(!modelReady){
+                feedback="准备分屏需要先安装本机模型。"
+                return true
+            }
+            feedback=pair.error || ""
+            if(!pair.error)proposal=pair
+            return true
+        }
         if(Goal.needsApps(field.text)){
             if(!desk.inboxEnabled || !desk.inbox.canSwitch || !Window.active){
                 feedback="当前无法查找清单应用。请稍后再试。"
@@ -139,15 +150,26 @@ Glass {
                   grant:indexReady?fileIndex.grantId:"",revision:indexReady?fileIndex.revision:""}
         return true
     }
-    readonly property bool planCurrent: !proposal || (desk.taskCenterEnabled && !busy && Window.active &&
+    readonly property bool preparingPair: !!proposal && proposal.kind==="prepare-pair"
+    Timer {
+        interval:30000;running:sheet.preparingPair
+        onTriggered:if(sheet.preparingPair)sheet.staleGoal()
+    }
+    Connections {
+        target:systemServices
+        function onTaskSessionInvalidated(){if(sheet.preparingPair)sheet.staleGoal()}
+    }
+    readonly property bool planCurrent: !proposal || (proposal.kind==="prepare-pair" ?
+        Pair.current(proposal,desk) : desk.taskCenterEnabled && !busy && Window.active &&
         desk.active===proposal.focus && desk.spaceIndex===proposal.space &&
         (proposal.kind==="inbox-current" ? sameList() :
          proposal.kind==="selection" && manualSelection ? origin.taskScopeCurrent() :
          indexReady && proposal.grant===fileIndex.grantId && proposal.revision===fileIndex.revision &&
          (proposal.kind==="search" || (bound && origin.taskScopeCurrent()))))
     function staleGoal(){
+        feedback=preparingPair ? "窗口或选图已变化，或预览已过期。请重新分析。" :
+            "选区、清单或可用服务已变化，请重新打开助手。"
         proposal=null
-        feedback="选区、清单或可用服务已变化，请重新打开助手。"
     }
     onPlanCurrentChanged:{
         if(!planCurrent && visible && proposal){
@@ -161,6 +183,19 @@ Glass {
     function chooseGoal(id){
         if(!proposal || !visible || busy || desk.panel!=="assistant")return
         if(proposal.invalid || !planCurrent || field.text!==proposal.text)return staleGoal()
+        if(preparingPair){
+            if(id!=="open-pair")return
+            var accepted=proposal
+            proposal=null
+            var ready=Pair.confirm(accepted,desk,fileOps,Date.now())
+            field.forceActiveFocus()
+            if(!ready || !visible || !desk.canPreparePair){
+                feedback="窗口或选图已变化，未申请分屏。请重新分析。"
+                return
+            }
+            windowActions.askPreparedPair(accepted.action.photos)
+            return
+        }
         var candidate=proposal.plan.choices.find(function(c){return c.id===id})
         var current=propose(proposal.apps)
         var choice=current && current.choices.find(function(c){return c.id===id})
@@ -390,7 +425,7 @@ Glass {
             id:windowSuggestions
             x:22;y:126;spacing:8;visible:sheet.modelReady && !sheet.proposal
             Repeater {
-                model:[["查看窗口","看看当前窗口"],["左右分屏","把文件和手记并排显示"],
+                model:[["查看窗口","看看当前窗口"],["左右分屏",desk.lookup("notes")?"把文件和手记并排显示":"打开文件和手记，左右分屏"],
                        ["临时相册","把选中的照片做成相册"],["分屏和相册","把文件和手记左右分屏，用选中的照片做一个临时相册"]]
                 TileButton {
                     height:31;radius:11;px:13;text:modelData[0];fg:sheet.blue
@@ -460,6 +495,8 @@ Glass {
             elide:Text.ElideNone;wrapMode:Text.Wrap
             text:sheet.feedback || (reminder.available && /提醒我|上次提醒/.test(field.text)?
                 "先核对日期、时间和内容，确认后才会写入本机日历。":
+                sheet.modelReady && Pair.request(field.text,!!desk.lookup("notes"))?
+                "先核对要打开的窗口。分屏和相册还需单独授权与确认。":
                 Goal.needsApps(field.text)?
                 "先核对可用应用，写入前还会逐项预览。也可以说“把差旅报销截图保存为 Markdown 清单”。":
                 /本机待办/.test(field.text)?
@@ -474,7 +511,7 @@ Glass {
                 "图片任务由本机解析，读取前需授权，保存前可预览。")+
                 (sheet.modelReady?"窗口指令只把这句话交给离线模型。":""):
                 !windowActions.canHost ? windowActions.hostStatus :
-                "模型只读这句话。分屏请先打开文件和手记，相册需先选中 1 至 4 张照片。")
+                "可以说“打开文件和手记，左右分屏”。相册需先选中 1 至 4 张照片。")
         }
     }
     Item {
