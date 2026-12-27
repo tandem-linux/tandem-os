@@ -7,6 +7,10 @@ state=$work/run
 if (( EUID != 0 )); then state=$HOME/.local/state/tandem-vm; fi
 state=${TANDEM_VM_STATE_DIR:-$state}
 [[ $state == /* && ! -L $state && $state != / ]] || exit 2
+if [[ ${1:-} == wake ]]; then
+    [[ $# == 1 && -n ${TANDEM_VM_STATE_DIR:-} && -S $state/qmp.sock && ! -L $state/qmp.sock ]] ||
+        { echo "Wake requires an explicit session with a live VM monitor." >&2; exit 2; }
+fi
 umask 077
 mkdir -p "$state"
 # A directory lock survives replacement of the active session marker. Never
@@ -51,7 +55,6 @@ ctl() {
         python3 vm.py "$state" "$@"
     fi
 }
-running() { [[ -s $state/qemu.pid ]] && ctl ping >/dev/null 2>&1; }
 vm_devices() {
     local mode=${TANDEM_VM_AUDIO:-none} socket=/mnt/wslg/PulseServer
     case ${TANDEM_VM_NETWORK:-none} in
@@ -88,7 +91,7 @@ vm_devices() {
 boot() {
     # A busy or slow monitor does not establish that the guest has stopped.
     local marker
-    for marker in qemu.pid qmp.sock qga.sock video.sock; do
+    for marker in qemu.pid qmp.sock qga.sock video.sock pause.sock pause.json; do
         if [[ -e $state/$marker || -L $state/$marker ]]; then
             echo "VM not confirmed stopped. Check $state/$marker." >&2; return 2
         fi
@@ -124,6 +127,10 @@ boot() {
         extra=(-chardev "socket,id=tvideo,path=$state/video.sock,server=on,wait=off"
              -device "virtserialport,id=tvideoport,chardev=tvideo,name=$port")
     fi
+    if [[ ${TANDEM_VM_LOGIN:-auto} == sddm ]]; then
+        extra+=(-chardev "socket,id=tpause,path=$state/pause.sock,server=on,wait=off"
+                -device virtserialport,chardev=tpause,name=org.tandem.pause.0)
+    fi
     vm_devices
     if [[ ${2:-} != resume ]]; then
         # Record the complete path before daemonizing. A launch interrupted
@@ -145,9 +152,16 @@ boot() {
     echo "VM files: $out"
 }
 stop() {
-    if running; then ctl stop; fi
+    # Use one monitor connection for status, wake (if needed) and shutdown.
+    # A missing reply cannot establish that the VM has stopped.
+    local marker
+    for marker in qemu.pid qmp.sock qga.sock video.sock pause.sock pause.json; do
+        if [[ -L $state/$marker ]]; then echo "Unexpected VM marker link: $marker" >&2; return 1; fi
+    done
+    if [[ -s $state/qemu.pid && -S $state/qmp.sock ]]; then ctl stop || return 1; fi
     for _ in {1..45}; do
-        if [[ ! -e $state/qemu.pid && ! -e $state/qmp.sock && ! -e $state/qga.sock && ! -e $state/video.sock ]]; then return 0; fi
+        if [[ ! -e $state/qemu.pid && ! -e $state/qmp.sock && ! -e $state/qga.sock &&
+              ! -e $state/video.sock && ! -e $state/pause.sock && ! -e $state/pause.json ]]; then return 0; fi
         sleep 1
     done
     echo "Guest is still shutting down. See $(cat "$state/path")/serial.log" >&2
@@ -180,6 +194,6 @@ case ${1:-help} in
         boot none
         trap stop EXIT
         source tests/pinyin.sh ;;
-    check|capture|exec|info|logs|key|click|upgrade|verify-desktop) ctl "$@" ;;
-    *) echo "Usage: bash vm.sh {gui|start|resume|resume-headless|check|capture|exec command [args...]|logs|info|key qcode ...|click x y|upgrade package.deb|stage-upgrade ABSOLUTE.deb SHA256|history|rollback [number]|select-upgrade NUMBER before|after|verify-desktop|stop|smoke|task-test|pinyin-test}" >&2; exit 2 ;;
+    check|capture|exec|info|logs|key|click|upgrade|verify-desktop|wake) ctl "$@" ;;
+    *) echo "Usage: bash vm.sh {gui|start|resume|resume-headless|check|capture|exec command [args...]|logs|info|key qcode ...|click x y|upgrade package.deb|stage-upgrade ABSOLUTE.deb SHA256|history|rollback [number]|select-upgrade NUMBER before|after|verify-desktop|wake|stop|smoke|task-test|pinyin-test}" >&2; exit 2 ;;
 esac

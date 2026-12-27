@@ -16,6 +16,7 @@
 | `.\login.ps1 info` | 检查 QEMU 与 KVM |
 | `.\login.ps1 check` | 检查当前活动的 SDDM 会话或已登录的用户桌面 |
 | `.\login.ps1 logs` | 读取登录版这次启动的 SDDM 和桌面用户日志 |
+| `.\login.ps1 wake` | 恢复本版本已暂停的会话，即使查看器已经关闭。不会启动已关机的虚拟机 |
 | `.\login.ps1 password` | 和窗口内的 F1 一样，打开当前镜像的初始密码提示。需要主动点击才显示 |
 | `.\login.ps1 stop` | 请求正常关机。下次用 open 启动，仍需登录 |
 
@@ -121,6 +122,37 @@ disk=/mnt/h/tandem-linux/vm-login/debian13-20261228-010116-KkrEFL/tandem.qcow2
 digest=07456c41ee6985164f6dfd676b3bfc6655e877aa0add0fab8f9dc0a1fb69081f
 sudo env TANDEM_QA_DESKTOP=followup bash tests/lab-lock.sh "$disk" "$digest"
 sudo env TANDEM_QA_DESKTOP=followup bash tests/lab-lock.sh "$disk" "$digest" gpu
+```
+
+### 暂停与恢复
+
+带 `vm-pause.sha256` 的 SDDM 镜像支持在本地查看器内暂停。先登录，在桌面菜单或欢迎页（Ctrl+Alt+W）选择「暂停虚拟机」。确认后，桌面先等锁屏程序就绪，再由 logind 发起系统睡眠事务。客体在本次锁屏、设备和会话核验通过后才请求宿主暂停虚拟 CPU。SDDM 登录页不提供暂停。没有查看器时无法从客体发起暂停。
+
+按 **F2** 或点「恢复」，等锁屏显示后输入密码。关闭查看器会保留暂停状态。以下命令按需单独执行，去掉 `gpu` 则操作软件渲染版。
+
+```powershell
+$version = 'debian13-20261228-012215-bBPHmj'
+.\login.ps1 gpu build $version open
+.\login.ps1 gpu build $version info
+.\login.ps1 gpu build $version view
+.\login.ps1 gpu build $version wake
+.\login.ps1 gpu build $version stop
+```
+
+`info` 可查看 `paused` 或 `running`。暂停时客体不运行，`check` 和 `logs` 需等恢复后再用。若普通恢复操作失败，先用 `info` 检查会话，避免手动删除 `pause.json`。只有同一宿主启动周期、同一 QEMU 进程和同一写入层对应的回执才能恢复。直接从外部监控器暂停的实例不在管理范围内。`stop` 会先恢复已确认的暂停，再请求正常关机。
+
+虚拟机暂停保留内存、进程和桌面状态。它不保存断电快照，不会释放全部资源，也不会让客体进入硬件睡眠。关机前先保存工作。开发镜像中的管理端口和初始密码文件只适用于本地测试。
+
+使用与 GPU 登录验收相同的 Pillow 和 OCR 环境，每条命令独立创建并清理临时写入层。
+
+```bash
+disk=/mnt/h/tandem-linux/vm-login/debian13-20261228-012215-bBPHmj/tandem.qcow2
+digest=e026b08e4d022aefe613b0cc1b27db5fc6ee3c50653049b36dc0e105c6e1ceff
+sudo env TANDEM_QA_DESKTOP=pause bash tests/lab-lock.sh "$disk" "$digest"
+sudo env TANDEM_QA_DESKTOP=pause bash tests/lab-lock.sh "$disk" "$digest" gpu
+sudo env TANDEM_QA_DESKTOP=pause TANDEM_QA_PAUSE_MODE=reattach bash tests/lab-lock.sh "$disk" "$digest" gpu
+sudo env TANDEM_QA_DESKTOP=pause TANDEM_QA_PAUSE_MODE=command bash tests/lab-lock.sh "$disk" "$digest"
+sudo env TANDEM_QA_DESKTOP=pause TANDEM_QA_PAUSE_MODE=detached bash tests/lab-lock.sh "$disk" "$digest"
 ```
 
 ### 测量客体局部刷新

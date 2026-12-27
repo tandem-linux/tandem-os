@@ -1,0 +1,1 @@
+SUBSYSTEM=="virtio-ports", KERNEL=="vport*", ATTR{name}=="org.tandem.pause.0", OWNER:="root", GROUP:="root", MODE:="0600"

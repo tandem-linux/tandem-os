@@ -86,7 +86,8 @@ if [[ ${TANDEM_QA_REVIEW:-0} == 1 ]]; then
 fi
 if [[ -n ${TANDEM_QA_DESKTOP:-} ]]; then
     [[ $TANDEM_VM_LOGIN == sddm && ${TANDEM_QA_USB:-0} == 0 && -z ${TANDEM_QA_SHARE:-} &&
-       ${TANDEM_QA_REVIEW:-0} == 0 && $TANDEM_QA_DESKTOP =~ ^(notices|audio|calendar|reminder|refresh|followup)$ &&
+       ${TANDEM_QA_REVIEW:-0} == 0 && $TANDEM_QA_DESKTOP =~ ^(notices|audio|calendar|reminder|refresh|followup|pause)$ &&
+       ( $TANDEM_QA_DESKTOP != pause || -s ${image%/*}/vm-pause.sha256 ) &&
        ( $TANDEM_QA_DESKTOP != refresh || $TANDEM_VM_GPU == 1 ) &&
        -f tests/guest-$TANDEM_QA_DESKTOP.py ]] ||
         { echo 'Select a single desktop test on a login image.' >&2; exit 2; }
@@ -119,7 +120,8 @@ finish() {
             exit 1
         fi
     fi
-    [[ ! -e $state/qemu.pid && ! -e $state/qmp.sock && ! -e $state/qga.sock && ! -e $state/video.sock ]] || exit 1
+    [[ ! -e $state/qemu.pid && ! -e $state/qmp.sock && ! -e $state/qga.sock && ! -e $state/video.sock &&
+       ! -e $state/pause.sock && ! -e $state/pause.json ]] || exit 1
     for file in "$run/session.qcow2" "$run/serial.log" "$state/frame.ppm" "$state/viewer.lock" "$state/guest-output.wav" "$state/path"; do
         if [[ -f $file && ! -L $file ]]; then unlink "$file"; fi
     done
@@ -178,6 +180,15 @@ if gpu:
     qmp.f.close()
     qmp.s.close()
     del qmp
+elif os.environ.get("TANDEM_QA_DESKTOP")=="pause":
+    qmp.f.close()
+    qmp.s.close()
+    class ShortMonitor:
+        def call(self,command,**kwargs):
+            channel=Channel("qmp",4)
+            with channel.s, channel.f:
+                return channel.call(command,**kwargs)
+    qmp=ShortMonitor()
 
 def guest(program, *args, optional=False):
     rc,stdout,_=vm["execute"](["/bin/bash","-euc",program,"--",*args],user=False)
@@ -558,6 +569,32 @@ def login_again(previous):
     return fresh
 
 suite="review" if os.environ.get("TANDEM_QA_REVIEW")=="1" else os.environ.get("TANDEM_QA_DESKTOP")
+if suite=="pause":
+    def reattach():
+        global viewer
+        viewer.close()
+        viewer=Viewer()
+        return viewer
+    try:
+        resume=runpy.run_path("tests/guest-pause.py")["exercise"]
+        resume(vm,frame,save,click,chord,guest,viewer if gpu else None,reattach)
+        require(original==session() and locker(),"expected native locker on the original session after resume")
+        wait_frame("pause-04-resumed",lambda p:empty(p) and not alert(p),16)
+        type_keys(fixture)
+        wait_frame("pause-masked",lambda p:dots(p,len(fixture)),keep=False)
+        chord("ret")
+        deadline=time.monotonic()+16
+        while locker():
+            require(time.monotonic()<deadline,"pause test did not return to the desktop")
+            time.sleep(.2)
+        time.sleep(1.4)
+        require(original==session(),"session changed during VM pause")
+        wait_frame("pause-05-unlocked",restored,12)
+        print("PASS native lock after wake, masked input and return to the same desktop",flush=True)
+    finally:
+        if gpu:
+            viewer.close()
+    sys.exit(0)
 if suite:
     # A dedicated feature run shares only the fresh login fixture.
     require(suite in ("review","audio","calendar","notices","reminder","refresh","followup"),"Unknown feature test")

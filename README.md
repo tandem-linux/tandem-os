@@ -2,6 +2,8 @@
 
 [离线试装桌面包与回退](UPDATES.md) · [升级验收记录](ACCEPTANCE.md)
 
+**先锁屏再暂停**　运行 `.\login.ps1 gpu build debian13-20261228-012215-bBPHmj` 打开[带暂停功能的独立构建](DEVELOPMENT.md#暂停与恢复)。登录后按 **Ctrl+Alt+W**，点「暂停虚拟机」并确认。按 **F2** 或点「恢复」后输入登录密码。暂停仍占用内存，需要退出时请保存工作并正常关机。
+
 **GPU 开机登录版**　在此目录的 PowerShell 7 运行 `.\login.ps1 gpu`，打开[独立的 SDDM 登录窗口](DEVELOPMENT.md#独立登录版)。账号 `tandem`，按 **F1** 查看当前镜像的初始密码，直接输入后按回车。**Ctrl+Alt+L** 锁屏，**Ctrl+Q** 注销回到登录页。关闭窗口后用 `.\login.ps1 gpu view` 重新连接，关机用 `.\login.ps1 gpu stop`。使用 `.\login.ps1 gpu check` 核实显卡。去掉 `gpu` 则操作原有软件渲染登录版，两版使用独立磁盘。
 
 **保留旧版，试用新镜像**　在构建机上运行 `.\login.ps1 gpu build debian13-20261228-010116-KkrEFL`。这个窗口拥有[独立的磁盘与会话](DEVELOPMENT.md#指定登录镜像版本)，再次运行会恢复该版本。

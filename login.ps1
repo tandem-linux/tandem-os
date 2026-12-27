@@ -1,6 +1,6 @@
 # PowerShell 7. CPU and VirGL use separate sessions of the login edition.
 $ErrorActionPreference = 'Stop'
-$usage = 'Usage: .\login.ps1 [gpu] [build debian13-YYYYMMDD-HHMMSS-XXXXXX] [open|view|start|info|check|logs|stop|password]'
+$usage = 'Usage: .\login.ps1 [gpu] [build debian13-YYYYMMDD-HHMMSS-XXXXXX] [open|view|start|info|check|logs|wake|stop|password]'
 $edition = 'login'
 $modeArgs = @()
 if ($args.Count -and $args[0] -eq 'gpu') {
@@ -18,7 +18,7 @@ if ($args.Count -and $args[0] -eq 'build') {
 }
 if ($args.Count -gt 1) { throw $usage }
 $action = if ($args.Count) { $args[0].ToLowerInvariant() } else { 'open' }
-if ($action -notin @('open','view','start','info','check','logs','stop','password')) {
+if ($action -notin @('open','view','start','info','check','logs','wake','stop','password')) {
     throw $usage
 }
 $window = $action -in @('open','view','password')

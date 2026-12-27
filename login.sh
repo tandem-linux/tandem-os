@@ -20,8 +20,8 @@ if [[ ${1:-} == build ]]; then
 fi
 [[ $EUID == 0 && $# == 1 ]] || exit 2
 case $1 in
-    open|view|start|info|check|logs|stop) ;;
-    *) echo 'Usage: bash login.sh [gpu] [build ID] {open|view|start|info|check|logs|stop}' >&2; exit 2 ;;
+    open|view|start|info|check|logs|wake|stop) ;;
+    *) echo 'Usage: bash login.sh [gpu] [build ID] {open|view|start|info|check|logs|wake|stop}' >&2; exit 2 ;;
 esac
 uid=${TANDEM_DEV_UID:-1000}
 [[ $uid =~ ^[1-9][0-9]*$ ]]
@@ -40,7 +40,7 @@ if [[ -n $build ]]; then
     (( $(printf %s "$state/video.sock" | wc -c) < 108 )) || die 'Login VM socket path is too long.'
 fi
 [[ ! -L $state && ! -L $state/qmp.sock && ! -L $state/qga.sock && ! -L $state/path &&
-   ! -L $state/video.sock && ! -L $state/viewer.lock ]] ||
+   ! -L $state/video.sock && ! -L $state/pause.sock && ! -L $state/pause.json && ! -L $state/viewer.lock ]] ||
     die 'Unexpected login VM state links.'
 if [[ -e $state ]]; then
     [[ -d $state && $(stat -c %u:%a "$state") == "$uid:700" &&
@@ -54,9 +54,9 @@ read_session() {
        ( -z $build || ${folder%/*} == "$TANDEM_VM_DIR/$build" ) ]] ||
         die 'Login session belongs to a different build. Refusing to replace it.'
 }
-if [[ -n $build && -S $state/qmp.sock ]]; then read_session; fi
+if [[ -S $state/qmp.sock && ( -n $build || $1 == wake || $1 == stop ) ]]; then read_session; fi
 case $1 in
-    info|check|logs|stop|view)
+    info|check|logs|wake|stop|view)
         [[ -S $state/qmp.sock ]] || die 'No login VM monitor. Use open to launch it.'
         action=$1
         if [[ $action == view ]]; then action=info; fi

@@ -1,6 +1,7 @@
 """Private QEMU monitor and guest-agent client. Never opens a TCP listener."""
 import base64
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,10 @@ import uuid
 
 state, action, *args = sys.argv[1:]
 state = Path(state)
+# Also resolves correctly under python -IB and runpy from a different cwd.
+_pause_spec = importlib.util.spec_from_file_location("vm_pause", Path(__file__).resolve().with_name("vm_pause.py"))
+vm_pause = importlib.util.module_from_spec(_pause_spec)
+_pause_spec.loader.exec_module(vm_pause)
 
 
 class Channel:
@@ -33,18 +38,53 @@ class Channel:
             raise ConnectionError("VM channel closed")
         return json.loads(data)
 
-    def call(self, name, /, **kwargs):
+    def call(self, name, /, *, _deadline=None, **kwargs):
         req = {"execute": name, "id": uuid.uuid4().hex}
         if kwargs:
             req["arguments"] = kwargs
+        if _deadline is not None and time.monotonic() >= _deadline:
+            raise TimeoutError("VM monitor deadline expired")
         self.s.sendall(json.dumps(req).encode() + b"\n")
         while True:
-            result = self.read()
+            if _deadline is None:
+                result = self.read()
+            else:
+                # Unrelated QMP events cannot extend the wake deadline.
+                left = _deadline - time.monotonic()
+                if left <= 0:
+                    raise TimeoutError("Timed out waiting for the VM monitor")
+                previous = self.s.gettimeout()
+                try:
+                    self.s.settimeout(min(previous, left) if previous else left)
+                    result = self.read()
+                finally:
+                    self.s.settimeout(previous)
             if result.get("id") != req["id"]:
                 continue
             if "error" in result:
                 raise RuntimeError(result["error"])
             return result["return"]
+
+
+def wake(qmp, timeout=10):
+    """Continue a managed VM pause or wake a guest suspended through ACPI."""
+    if vm_pause.managed(state):
+        return vm_pause.resume(qmp, state, timeout)
+    deadline = time.monotonic() + timeout
+    requested = False
+    while time.monotonic() < deadline:
+        info = qmp.call("query-status", _deadline=deadline)
+        status = info.get("status") if isinstance(info, dict) else None
+        if status == "running":
+            return requested
+        if status != "suspended":
+            raise RuntimeError(f"VM state is {status or 'unknown'}. Cannot wake this VM.")
+        if not requested:
+            qmp.call("system_wakeup", _deadline=deadline)
+            requested = True
+        else:
+            time.sleep(min(.1, max(0, deadline-time.monotonic())))
+    raise TimeoutError("Timed out waiting for the VM to return to running")
 
 
 USER_ENV = r"""
@@ -413,6 +453,120 @@ def install_candidate(source, expected):
     desktop_version(guest_path, expected)
 
 
+class PauseBridge:
+    """While a viewer is attached the guest can ask to pause only this VM.
+
+    Separate from both monitor and framebuffer. A standalone viewer can
+    reattach to a paused VM without waiting for its frozen guest agent.
+    """
+    def __init__(self):
+        import threading
+        self.gate = threading.Lock()
+        self.closed = threading.Event()
+        self.paused = False
+        self.refresh = False
+        self.worker = None
+        self.path = state / "pause.sock"
+
+    def start(self):
+        import threading
+        if not is_login_edition():
+            return
+        if (not self.path.is_socket() or self.path.is_symlink() or
+                self.path.stat().st_uid != os.geteuid()):
+            if vm_pause.managed(state):
+                raise RuntimeError("Paused guest missing its dedicated port")
+            return
+        # A viewer can receive F2 as soon as it advertises the pause.
+        # Reconnect the serial port before opening that input path.
+        port = socket.socket(socket.AF_UNIX)
+        try:
+            port.settimeout(2)
+            port.connect(str(self.path))
+            self.worker = threading.Thread(target=self._listen,args=(port,),daemon=True)
+            with self.gate:
+                if vm_pause.managed(state):
+                    port.sendall(vm_pause.READY)
+                self.check()
+            self.worker.start()
+        except BaseException:
+            port.close()
+            raise
+
+    def close(self):
+        self.closed.set()
+        if self.worker:
+            self.worker.join(timeout=1)
+
+    def announce(self, status):
+        if os.environ.get("TANDEM_VIEWER_STATE") == "1":
+            print("TANDEM_VM_"+status, file=sys.stderr, flush=True)
+
+    def check(self):
+        # Call under the gate. A separate login.ps1 wake can remove the
+        # receipt while the viewer is idle.
+        if self.worker is None:
+            return False
+        paused = vm_pause.managed(state)
+        if self.paused != paused:
+            self.paused = paused
+            self.refresh = True
+            self.announce("PAUSED" if paused else "RUNNING")
+        return paused
+
+    def consume(self, events):
+        # Drop a whole batch across the boundary. In particular do not type
+        # into the password field after a wake or send control data to QMP.
+        was_paused = self.paused
+        paused = self.check()
+        requested = {"type":"tandem-wake"} in events
+        if requested and paused:
+            try:
+                qmp = Channel("qmp", 3)
+                with qmp.s, qmp.f:
+                    vm_pause.resume(qmp, state)
+                self.check()
+            except (OSError, ValueError, RuntimeError):
+                self.announce("WAKE_FAILED")
+        return requested or paused or was_paused
+
+    def _listen(self, port):
+        import select
+        request = b"TANDEM_PAUSE_1\n"
+        pending = bytearray()
+        try:
+            with port:
+                while not self.closed.is_set():
+                    with self.gate:
+                        self.check()
+                    if not select.select([port], [], [], .25)[0]:
+                        continue
+                    chunk = port.recv(128)
+                    if not chunk:
+                        return
+                    pending.extend(chunk)
+                    if not request.startswith(pending):
+                        return
+                    if pending != request:
+                        continue
+                    pending.clear()
+                    deadline = time.monotonic() + 4
+                    with self.gate:
+                        if self.check() or self.closed.is_set():
+                            return
+                        qmp = Channel("qmp", 3)
+                        with qmp.s, qmp.f:
+                            try:
+                                vm_pause.pause(qmp, state, deadline=deadline)
+                                # Buffered by QEMU until the signed-in guest
+                                # resumes. No host command comes from the VM.
+                                port.sendall(vm_pause.READY)
+                            finally:
+                                self.check()
+        except (OSError, ValueError, RuntimeError) as exc:
+            print("VM pause channel unavailable:",type(exc).__name__,file=sys.stderr,flush=True)
+
+
 def stream_gpu():
     """One attached viewer. The guest sends JPEG damage rectangles over virtio."""
     import fcntl
@@ -442,6 +596,10 @@ def stream_gpu():
             if len(pending) > 65536:
                 raise ValueError("Input batch too large")
 
+    closed = threading.Event()
+    power = PauseBridge()
+    power.start()
+
     def input_worker():
         try:
             for events in read_batches():
@@ -449,15 +607,23 @@ def stream_gpu():
                     break
                 if not events:
                     continue
-                qmp = Channel("qmp", 3)
-                try:
-                    qmp.call("input-send-event", events=events)
-                finally:
-                    qmp.f.close()
-                    qmp.s.close()
+                with power.gate:
+                    if power.consume(events):
+                        continue
+                    qmp = Channel("qmp", 3)
+                    with qmp.s, qmp.f:
+                        qmp.call("input-send-event", events=events)
         finally:
             closed.set()
 
+    waiting = power.paused
+    if waiting:
+        threading.Thread(target=input_worker, daemon=True).start()
+        while power.paused and not closed.wait(.1):
+            pass
+        if closed.is_set():
+            power.close()
+            return
     if login:
         # The Windows viewer may attach as early as firmware boot.
         deadline = time.monotonic() + int(os.environ.get("TANDEM_BOOT_TIMEOUT", "100"))
@@ -470,7 +636,6 @@ def stream_gpu():
                     raise TimeoutError("Guest agent unavailable before login")
                 time.sleep(.4)
     stop()
-    closed = threading.Event()
     with socket.socket(socket.AF_UNIX) as video:
         video.connect(str(state / "video.sock"))
         if login:
@@ -482,7 +647,8 @@ def stream_gpu():
                 '/bin/sh -c \'exec /usr/local/bin/tandem-display > "$1"\' -- "$2"', "--", unit, port])
         if rc:
             raise RuntimeError(err.decode(errors="replace"))
-        threading.Thread(target=input_worker, daemon=True).start()
+        if not waiting:
+            threading.Thread(target=input_worker, daemon=True).start()
         first = time.monotonic() + (60 if login else 12)
         try:
             while not closed.is_set():
@@ -497,11 +663,22 @@ def stream_gpu():
                 sys.stdout.buffer.write(block)
                 sys.stdout.buffer.flush()
         finally:
-            stop()
+            power.close()
+            if not power.paused:
+                stop()
 
 
 def display():
     """Each frame uses a short QMP connection so vm.ps1 stop still works."""
+    power = PauseBridge()
+    power.start()
+    try:
+        display_frames(power)
+    finally:
+        power.close()
+
+
+def display_frames(power):
     import struct
     import tempfile
     import zlib
@@ -512,17 +689,27 @@ def display():
             events = json.loads(line)
             if not isinstance(events, list) or len(events) > 256:
                 raise ValueError("Invalid input batch")
-            qmp = Channel("qmp")
-            try:
-                if events:
-                    qmp.call("input-send-event", events=events)
-                qmp.call("screendump", filename=str(path), format="ppm")
-            finally:
-                qmp.f.close()
-                qmp.s.close()
+            with power.gate:
+                if power.consume(events):
+                    sys.stdout.buffer.write(struct.pack("<I", 0))
+                    sys.stdout.buffer.flush()
+                    continue
+                if power.refresh:
+                    previous = None
+                    power.refresh = False
+                qmp = Channel("qmp")
+                with qmp.s, qmp.f:
+                    if events:
+                        qmp.call("input-send-event", events=events)
+                    qmp.call("screendump", filename=str(path), format="ppm")
             frame = path.read_bytes()
             data = zlib.compress(frame, 1) if frame != previous else b""
             previous = frame
+            # Pause can arrive during compression. Never publish a pre-pause
+            # frame as the first refreshed image.
+            with power.gate:
+                if power.paused or power.refresh:
+                    data = b""
             sys.stdout.buffer.write(struct.pack("<I", len(data)) + data)
             sys.stdout.buffer.flush()
 
@@ -661,22 +848,40 @@ def main():
         check()
     if action == "login-renderer" and is_login_edition():
         report(execute(["/bin/bash", "-c", GPU_HEALTH], user=False))
+    if action in ("wake", "stop") and args:
+        sys.exit(f"Unexpected arguments for {action}")
     qmp = Channel("qmp")
     if action == "ping":
         qmp.call("query-status")
     elif action == "info":
         print(json.dumps({key: qmp.call("query-" + key) for key in ["status", "kvm"]}))
-    elif action == "stop":
+    elif action in ("wake", "stop"):
+        try:
+            resumed = wake(qmp)
+        except (OSError, RuntimeError, ValueError) as exc:
+            sys.exit(f"VM {action} failed: {exc}")
+        if action == "wake":
+            print("VM resumed." if resumed else "VM is already running. No wake request sent.")
+            return
+        # QMP reports running before the guest agent necessarily responds.
+        # Give that agent a chance to return before using the ACPI fallback.
+        if resumed:
+            until = time.monotonic() + 6
+            while time.monotonic() < until:
+                try:
+                    agent = Channel("qga", 1)
+                    with agent.s, agent.f:
+                        agent.call("guest-ping", _deadline=until)
+                    break
+                except (OSError, RuntimeError):
+                    time.sleep(.2)
         try:
             rc, _, _ = execute(["/usr/bin/systemd-run", "--on-active=1s", "--no-block",
                                 "/usr/bin/systemctl", "poweroff"], user=False)
-            if rc:
-                qmp.call("system_powerdown")
         except (OSError, RuntimeError):
-            try:
-                qmp.call("system_powerdown")
-            except ConnectionError:
-                pass  # Poweroff can close both sockets before the last response.
+            rc = 1
+        if rc:
+            qmp.call("system_powerdown")
     elif action == "capture":
         out = Path((state / "path").read_text().strip()) / f"desktop-{time.time_ns()}.png"
         qmp.call("screendump", filename=str(out), format="png")

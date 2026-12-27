@@ -52,7 +52,7 @@ def atomic(path, text):
 
 
 def stopped(state):
-    for name in ("qemu.pid", "qmp.sock", "qga.sock", "video.sock"):
+    for name in ("qemu.pid", "qmp.sock", "qga.sock", "video.sock", "pause.sock", "pause.json"):
         require(not os.path.lexists(state/name),
                 f"VM not confirmed stopped. Save work and power off first. Found {state/name}")
 

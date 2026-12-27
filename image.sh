@@ -265,6 +265,16 @@ if [[ $login_mode == sddm ]]; then
     install -Dm755 "$here/guest/greeter.sh" "$mnt/usr/local/libexec/tandem-vm-greeter"
     install -m755 "$here/guest/login-session.sh" "$mnt/usr/local/libexec/tandem-vm-login"
     install -m755 "$here/guest/session.sh" "$mnt/usr/local/libexec/tandem-vm-session"
+    # Retain logind and its inhibitors on the login image only. With no
+    # pause channel, the override must still prevent native guest suspend.
+    test -f "$mnt/usr/lib/systemd/system/systemd-suspend.service"
+    install -m755 "$here/guest/vm-pause.py" "$mnt/usr/local/libexec/tandem-vm-pause"
+    install -Dm644 "$here/guest/72-tandem-pause.rules" "$mnt/etc/udev/rules.d/72-tandem-pause.rules"
+    install -Dm644 "$here/guest/systemd-suspend.service.d/50-tandem-vm-pause.conf" \
+        "$mnt/etc/systemd/system/systemd-suspend.service.d/50-tandem-vm-pause.conf"
+    (cd "$mnt" && sha256sum usr/local/libexec/tandem-vm-pause etc/udev/rules.d/72-tandem-pause.rules \
+        etc/systemd/system/systemd-suspend.service.d/50-tandem-vm-pause.conf \
+        usr/lib/systemd/system/systemd-suspend.service) >"$out/vm-pause.sha256"
     if [[ ${TANDEM_GL_TOOLS:-0} == 1 ]]; then
         install -m644 "$here/guest/tandem-login-display.service" "$mnt/etc/systemd/system/"
         install -m755 "$here/guest/login-display.py" "$mnt/usr/local/libexec/tandem-login-display"
@@ -280,6 +290,8 @@ if [[ $login_mode == sddm ]]; then
     theme=/usr/share/sddm/themes/tandem
     install -d "$mnt$theme" "$mnt/usr/local/share/"{wayland-sessions,xsessions}
     install -m644 "$src/platform/session/sddm"/{Main.qml,metadata.desktop,theme.conf,wallpaper-light.jpg,wallpaper-dark.jpg} "$mnt$theme/"
+    # This guest can pause only after the authenticated desktop has locked.
+    printf '\nPowerMode=session-only\n' >>"$mnt$theme/theme.conf"
     sed 's|=/opt/tandem/session/start.sh$|=/usr/local/libexec/tandem-vm-login|' \
         "$src/platform/session/tandem.desktop" >"$mnt/usr/local/share/wayland-sessions/tandem.desktop"
     grep -qx 'Exec=/usr/local/libexec/tandem-vm-login' "$mnt/usr/local/share/wayland-sessions/tandem.desktop"

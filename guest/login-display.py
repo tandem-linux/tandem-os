@@ -58,7 +58,15 @@ def read_exact(stream, size):
     return data
 
 
+def wake_generation():
+    try:
+        return Path("/run/tandem-vm/awake").stat().st_mtime_ns
+    except FileNotFoundError:
+        return None
+
+
 def forward(port, poller, user, runtime, path):
+    generation = wake_generation()
     env = dict(XDG_RUNTIME_DIR=str(runtime), WAYLAND_DISPLAY=path.name,
                HOME=user.pw_dir, PATH="/usr/bin:/bin", LANG="C.UTF-8")
     with subprocess.Popen(["/usr/local/bin/tandem-display"], env=env, user=user.pw_uid,
@@ -68,7 +76,11 @@ def forward(port, poller, user, runtime, path):
         poller.register(child.stdout, select.POLLIN)
         try:
             while True:
-                for fd, _ in poller.poll(1000):
+                # Finish any in-flight JPEG before resetting the stream.
+                # A new copier guarantees a complete locked frame on wake.
+                if generation != wake_generation():
+                    return True
+                for fd, _ in poller.poll(350):
                     if fd == port.fileno():
                         return False
                     head = read_exact(child.stdout, HEADER.size)

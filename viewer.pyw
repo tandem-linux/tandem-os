@@ -12,7 +12,7 @@ import zlib
 from pathlib import Path
 
 from PIL import Image, ImageTk
-from graphics.transport import LatestFrame, compose, next_batch
+from graphics.transport import LatestFrame, _accumulate, compose, next_batch, read_patch
 from graphics.paint import next_draw_ms, present
 from graphics.vm_help import split_edition
 
@@ -29,6 +29,7 @@ displays = {
 }
 viewport = (0, 0, 0, 0)
 current = rendered = None
+pause = None
 held = set()
 mouse_buttons = ("left", "middle", "right")
 gpu_buttons = set()
@@ -55,6 +56,7 @@ class CpuDisplay:
         self.ready = threading.Condition()
         self.events = queue.SimpleQueue()
         self.frame = None
+        self.generation = 0
         self.visible = self.closed = False
         self.last = -1
         self.active = 0
@@ -124,8 +126,16 @@ class CpuDisplay:
             frame, self.frame = self.frame, None
             return frame
 
+    def paused(self):
+        with self.ready:
+            self.generation += 1
+            self.frame = None
+            self.buttons.clear()
+
     def run(self, child):
         while (batch := self.request()) is not None:
+            if pause:
+                batch = pause.filter(batch)
             child.stdin.write(json.dumps(batch).encode()+b"\n")
             child.stdin.flush()
             header = child.stdout.read(4)
@@ -134,6 +144,7 @@ class CpuDisplay:
             size, = struct.unpack("<I", header)
             if not size:
                 continue  # Unchanged. Do not replace a pending full frame.
+            generation = self.generation
             packet = child.stdout.read(size)
             if len(packet) != size:
                 raise EOFError()
@@ -141,11 +152,185 @@ class CpuDisplay:
                 frame = image.copy()
             with self.ready:
                 # CPU packets are full snapshots, never incremental patches.
+                if self.generation != generation:
+                    continue  # PAUSED arrived during the preceding decode.
                 self.frame = frame
                 self.active = time.monotonic() + .35
 
 
+class LoginFrames(LatestFrame):
+    """After pause, only a new full JPEG can establish the login canvas."""
+
+    waiting = False
+
+    def paused(self):
+        with self.lock:
+            self.waiting = True
+            self.scene = None
+            self.damage.clear()
+
+    def receive(self, pipe):
+        size, box, patch, count = read_patch(pipe)
+        with self.lock:
+            # A clear packet or a group of merged patches can cover a whole
+            # monitor too. Neither is the broker's new lock-screen image.
+            if self.waiting and (not count or patch.size != size):
+                return
+            self.waiting = False
+            self.scene = compose(self.scene, size, box, patch)
+            self.damage = _accumulate(self.damage, box, size)
+
+
+class PauseView:
+    """Login editions only. The stderr reader never calls into Tk."""
+
+    def __init__(self, display, inputs):
+        self.display, self.inputs = display, inputs
+        self.lock = threading.Lock()
+        self.mode = "live"
+        self.generation = self.seen = 0
+        self.swallowed = set()
+        self.painted = self.hit = None
+
+    def watch(self, pipe):
+        utf16_tail = False
+        try:
+            for line in pipe:
+                # wsl.exe sometimes prints a UTF-16LE warning before the
+                # Linux tool's ASCII output. readline splits its final LF
+                # code unit, leaving the high byte on the next line.
+                if utf16_tail:
+                    line = line.removeprefix(b"\0")
+                utf16_tail = line.endswith(b"\r\0\n") and b"\0" in line[:-3]
+                if not line.endswith(b"\n"):
+                    continue
+                status = line[:-1].removesuffix(b"\r")
+                if status not in (b"TANDEM_VM_PAUSED", b"TANDEM_VM_RUNNING", b"TANDEM_VM_WAKE_FAILED"):
+                    continue
+                with self.lock:
+                    if self.mode == "ended":
+                        return
+                    if status == b"TANDEM_VM_PAUSED" and self.mode in ("live", "connecting"):
+                        self.mode = "paused"
+                        self.generation += 1
+                        self.display.paused()
+                        pending = self.inputs.events if isinstance(self.inputs, CpuDisplay) else self.inputs
+                        try:
+                            while True:
+                                pending.get_nowait()
+                        except queue.Empty:
+                            pass
+                    elif status == b"TANDEM_VM_RUNNING" and self.mode != "live":
+                        self.mode = "connecting"
+                    elif status == b"TANDEM_VM_WAKE_FAILED" and self.mode in ("paused", "waking"):
+                        self.mode = "failed"
+        except (OSError, ValueError):
+            pass  # The display stream owns disconnect handling.
+
+    def wake(self):
+        with self.lock:
+            if self.mode in ("paused", "failed"):
+                self.mode = "waking"
+                self.inputs.put({"type": "tandem-wake"})
+
+    def filter(self, batch):
+        # Also guard a batch dequeued just before PAUSED reached the reader.
+        with self.lock:
+            if self.mode == "waking" and {"type": "tandem-wake"} in batch:
+                return [{"type": "tandem-wake"}]
+            if self.mode != "live":
+                return []
+            return [event for event in batch if event.get("type") != "tandem-wake"]
+
+    def sync_keys(self):
+        # Called only on the Tk thread, including when the window was minimized
+        # during an entire pause/resume cycle.
+        if self.seen != self.generation:
+            self.seen = self.generation
+            self.swallowed.update(held)
+            held.clear()
+            gpu_buttons.clear()
+
+    def consume(self, code, down):
+        self.sync_keys()
+        if self.mode == "live" and code not in self.swallowed:
+            return False
+        if down:
+            if code == "f2" and code not in self.swallowed:
+                self.wake()
+            self.swallowed.add(code)
+        else:
+            self.swallowed.discard(code)
+        return True
+
+    def take(self):
+        with self.lock:
+            self.sync_keys()
+            # Keep the latest complete snapshot in the receiver. stdout
+            # may deliver the first image before stderr announces RUNNING.
+            if self.display.closed:
+                frame = False
+            elif self.mode in ("live", "connecting"):
+                frame = self.display.take()
+            else:
+                frame = None
+            if frame is False:
+                self.mode = "ended"
+            elif frame is not None:
+                self.mode = "live"
+            return self.mode, frame
+
+    def over_button(self, e):
+        if self.mode not in ("paused", "failed") or not self.hit or e is None:
+            return False
+        x, y = self.hit
+        return abs(e.x-x) <= 75 and abs(e.y-y) <= 22
+
+    def paint(self, mode):
+        if mode == "live" and self.painted is None:
+            return
+        w, h = screen.winfo_width(), screen.winfo_height()
+        layout = (mode, w, h)
+        if self.painted == layout:
+            return
+        self.painted = None if mode == "live" else layout
+        self.hit = None
+        screen.delete("pause-ui")
+        screen.configure(cursor="")
+        if mode == "live":
+            screen.itemconfigure(image_id, state="normal")
+            return
+        screen.itemconfigure(image_id, image="", state="hidden")
+        screen.itemconfigure(message, text="正在连接 Tandem OS…" if mode == "connecting" else "")
+        if mode in ("connecting", "ended"):
+            return
+        x, y = w//2, h//2
+        tags = ("pause-ui",)
+        screen.create_rectangle(0, 0, w, h, fill="#142238", outline="", tags=tags)
+        screen.create_oval(x-32, y-120, x+32, y-56, fill="#233e60", outline="", tags=tags)
+        for offset in (-7, 7):
+            screen.create_line(x+offset, y-98, x+offset, y-78, width=7, capstyle="round",
+                               fill="#b7dbff", tags=tags)
+
+        def label(dy, text, size, color, weight="normal"):
+            screen.create_text(x, y+dy, text=text, fill=color, tags=tags,
+                               font=("Microsoft YaHei UI", -size, weight))
+
+        label(-17, "虚拟机已暂停", 25, "#f5f9ff", "bold")
+        if mode == "waking":
+            label(28, "正在恢复虚拟机…", 15, "#b7ccdf")
+            return
+        label(24, "恢复失败，请重试。" if mode == "failed" else "按 F2 或点击下方按钮继续",
+              15, "#ffd6b2" if mode == "failed" else "#b7ccdf")
+        self.hit = (x, y+85)
+        screen.create_line(x-53, y+85, x+53, y+85, width=44, capstyle="round",
+                           fill="#b2d8ff", tags=tags)
+        label(85, "恢复", 16, "#102542", "bold")
+
+
 def key(code, down):
+    if pause and pause.consume(code, down):
+        return
     if edition in ("--demo", "--login", "--login-gpu") and code == "f1":
         if down and code not in held:
             held.add(code)
@@ -177,12 +362,19 @@ def position(e):
 
 
 def pointer(e):
+    if pause and pause.mode != "live":
+        screen.configure(cursor="hand2" if pause.over_button(e) else "")
+        return
     point = position(e)
     if point:
         events.put(point)
 
 
 def button(e, name, down):
+    if pause and pause.mode != "live":
+        if down and name == "left" and pause.over_button(e):
+            pause.wake()
+        return
     if not accelerated:
         events.button(position(e), name, down)
         return
@@ -199,6 +391,10 @@ def inputs(child):
     try:
         while True:
             batch = next_batch(events, True)
+            if pause:
+                batch = pause.filter(batch)
+                if not batch:
+                    continue
             child.stdin.write(json.dumps(batch).encode()+b"\n")
             child.stdin.flush()
     except (ValueError, OSError):
@@ -223,15 +419,25 @@ def stream():
         elif edition == "--login-gpu":
             # This is a new WSL process. The GPU stream holds viewer.lock.
             command = "export TANDEM_VM_LOGIN=sddm TANDEM_VM_GPU=1; " + command
+        if pause:
+            command = "export TANDEM_VIEWER_STATE=1; " + command
         # Let bash expand the state path exactly once. WSL's default shell
         # would consume $s before the login viewer assigns it.
         with subprocess.Popen(["wsl.exe","-d","Ubuntu","--cd",folder,"--exec","bash","-c",
                 command],
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE if pause else subprocess.DEVNULL,
                 creationflags=subprocess.CREATE_NO_WINDOW) as child:
-            if accelerated:
-                return receive(child)
-            latest.run(child)
+            if pause:
+                threading.Thread(target=pause.watch, args=(child.stderr,), daemon=True).start()
+            try:
+                if accelerated:
+                    return receive(child)
+                latest.run(child)
+            finally:
+                # Allow the child to exit before Popen closes the stderr
+                # pipe, whose buffered reader may still be awaiting a line.
+                if pause:
+                    child.stdin.close()
     except Exception:
         latest.finish()
 
@@ -243,7 +449,17 @@ def draw():
     if not accelerated and not latest.visible:
         root.after(80, draw)
         return
-    frame = latest.take()
+    if pause:
+        mode, frame = pause.take()
+        pause.paint(mode)
+        if mode != "live":
+            current = rendered = None
+            viewport = (0, 0, 0, 0)
+            if mode != "ended":
+                root.after(24, draw)
+                return
+    else:
+        frame = latest.take()
     if frame is False:
         screen.itemconfig(message, text="登录版连接已结束或查看器已打开。可以关闭此窗口。" if edition in ("--login", "--login-gpu")
                          else "虚拟机连接已结束。可以关闭此窗口。")
@@ -280,6 +496,8 @@ def draw():
 
 
 def release(e=None):
+    if pause:
+        pause.sync_keys()
     for k in list(held):
         key(k, False)
     if accelerated:
@@ -315,13 +533,16 @@ if __name__ == "__main__":
     image_id = screen.create_image(0, 0, anchor="nw")
     message = screen.create_text(32, 30, text="正在连接 Tandem OS…", fill="white", anchor="nw")
     if accelerated:
-        events, latest = queue.SimpleQueue(), LatestFrame()
+        events = queue.SimpleQueue()
+        latest = LoginFrames() if edition == "--login-gpu" else LatestFrame()
     else:
         events = latest = CpuDisplay()
         root.bind("<Map>", lambda e: latest.show(True) if e.widget is root else None)
         root.bind("<Unmap>", lambda e: latest.show(False) if e.widget is root else None)
         latest.show(root.winfo_ismapped())
 
+    if edition in ("--login", "--login-gpu"):
+        pause = PauseView(latest, events)
     for n, name in enumerate(mouse_buttons, 1):
         screen.bind(f"<ButtonPress-{n}>",lambda e,k=name:button(e,k,True))
         screen.bind(f"<ButtonRelease-{n}>",lambda e,k=name:button(e,k,False))

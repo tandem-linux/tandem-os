@@ -15,6 +15,14 @@
 
 在 [GPU 登录版验收](../DEVELOPMENT.md#构建与复验) 中，同一连接会经历两次登录和一次注销。测试检查三次清屏、采集进程身份、实际打开的渲染设备、查看器关闭后的清理和重新连接后的桌面。可通过 `.\login.ps1 gpu logs` 查看本版的显示服务日志。
 
+## 暂停时的画面与输入
+
+登录版开启 `TANDEM_VIEWER_STATE=1` 时，查看器只处理标准错误上的独立状态行 `TANDEM_VM_PAUSED`、`TANDEM_VM_RUNNING` 和 `TANDEM_VM_WAKE_FAILED`。暂停时遮盖画面、清空待发输入。按 F2 或点恢复后只向本机控制进程送一个 `tandem-wake` 事件。恢复后等待完整帧，旧的局部更新不能解除遮盖。暂停失败可在原窗口重试恢复。
+
+桌面请求由专用串口 `org.tandem.pause.0` 传递。它只允许固定的 `TANDEM_PAUSE_1` 请求和 `TANDEM_READY_1` 回复，客体没有 QMP 访问权。显示连接和暂停端口共用同一把查看器锁。暂停期间断开串口会丢失未交付的回复，因此重新连接时重新排队。无窗口执行 `wake` 时，控制进程临时持有查看器锁，确认端口和监视器属于同一进程，再恢复并等待客体读取。GPU 版收到客体恢复标记后清屏并重新采集。软件渲染版丢弃旧帧缓存。
+
+在 Windows 用 `python -B graphics/test_pause_ui.py` 检查隐藏窗口的遮盖与输入处理。在 Linux 用 `python3 -IB tests/test-guest-pause.py`、`python3 -IB tests/test-pause.py` 和 `python3 -IB tests/test-wake.py` 检查模拟端口、监视器和恢复命令。另见[登录版完整复验](../DEVELOPMENT.md#暂停与恢复)。
+
 ## 局部刷新与复验
 
 GPU 查看器把绘制耗时算入 7 毫秒的轮询间隔，至少留 1 毫秒给界面事件。输入队列先处理已有按键和点击。仅有鼠标移动时，额外等一次 3 毫秒合并连续坐标。运行 `python -B graphics/test_pacing.py PATH_TO_1440x900.png`，可在隐藏 Tk 窗口同步比较旧版和新版的绘制间隔。它只测试 Windows 端的调度和图像更新，不反映完整的输入延迟。
