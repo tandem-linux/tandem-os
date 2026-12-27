@@ -64,6 +64,31 @@ sudo env TANDEM_QA_WAIT_LOGOUT=1 bash tests/lab-lock.sh "$disk" "$digest" gpu
 
 验收只在新写入层内生成临时测试密码。测试会确认登录前没有用户桌面，再验证登录页明暗切换、大小写提示、用户登录、输入法、音频和索引服务、锁屏、注销、再次登录和桌面设置持久性。不会读构建时的初始密码。
 
+### 按次联网
+
+普通 `open` 冷启动或恢复时不创建网卡。需要联网时，先保存文件并正常关闭**同一个构建、同一种图形模式**的虚拟机。然后显式使用 `open-online`，一次启动有效。命令要求完整构建号，不接受默认镜像。
+
+~~~powershell
+$version = 'debian13-20261228-041725-1UkGLN'
+.\login.ps1 gpu build $version open-online
+.\login.ps1 gpu build $version info
+.\login.ps1 gpu build $version view
+.\login.ps1 gpu build $version stop
+.\login.ps1 gpu build $version open
+~~~
+
+- `info` 中 `network` 为 `user-ipv4` 时使用 QEMU 用户态 IPv4 网络，允许应用访问局域网和互联网，不配置端口转发。连接能力取决于 WSL 的路由、DNS 和网络策略。系统服务、浏览器和卡片可能在后台发出请求。只放入演示所需数据。
+- `none` 表示启动时无网卡。`unknown` 表示未能核实启动参数。`isolated` 用于其他版本的受限网络实验。该字段不表示某个网站是否可达。
+- 关闭查看器或暂停虚拟机后，原有启动模式仍然有效。要断开网络请用 `stop` 关机。联网运行时用 `view` 重连。普通 `open` 不会把已经联网的会话切回离线，也不会自动附着到联网窗口。下次关机后用 `open` 恢复原写入层时回到无网卡模式。
+- 此功能模拟有线网卡。宿主无线网络由宿主管理，虚拟机不会取得实体 Wi-Fi 设备。
+
+在 WSL 的工程目录中，`python3 -IB tests/test-login-network.py` 可离线检查命令分派和拒绝条件。下方的真实启动复验在单独的 Linux 网络命名空间中执行，只有回环设备和一次性网页。不会向外部网络发送测试请求。
+
+~~~bash
+sudo bash tests/lab-network.sh /mnt/h/tandem-linux/vm-login/debian13-20261228-041725-1UkGLN/tandem.qcow2 \
+  2f1b3e647df80e79e0a70179ee4351410c0018b58dd5176ea23181f1c685f3e0
+~~~
+
 ### 浏览器与新闻卡片
 
 需要完整的登录镜像。在上面的 `sudo env` 命令中再传入 `TANDEM_BROWSER=1 TANDEM_WIFI_AGENT=1 TANDEM_TRAVEL_DEMO=1` 可制作下方验收所用的组合。附加组件须包含第三方示例清单提供方。浏览器选项单独安装 Debian 的 `firefox-esr` 和 `firefox-esr-l10n-zh-cn`，镜像在 `browser.sha256` 中记录程序和策略摘要。Firefox 的[企业策略](https://mozilla.github.io/policy-templates/)在来宾内关闭遥测及自动开出的欢迎和更新页，避免离线首启时额外打开加载失败的页面。策略文件若已存在，打包会停止。

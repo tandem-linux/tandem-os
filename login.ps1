@@ -1,8 +1,9 @@
 # PowerShell 7. CPU and VirGL use separate sessions of the login edition.
 $ErrorActionPreference = 'Stop'
-$usage = 'Usage: .\login.ps1 [gpu] [build debian13-YYYYMMDD-HHMMSS-XXXXXX] [open|view|start|info|check|logs|wake|stop|password]'
+$usage = 'Usage: .\login.ps1 [gpu] [build debian13-YYYYMMDD-HHMMSS-XXXXXX] [open|view|start|info|check|logs|wake|stop|password] or .\login.ps1 [gpu] build ID open-online'
 $edition = 'login'
 $modeArgs = @()
+$explicitBuild = $false
 if ($args.Count -and $args[0] -eq 'gpu') {
     $edition = 'login-gpu'
     $modeArgs = @('gpu')
@@ -12,16 +13,18 @@ if ($args.Count -and $args[0] -eq 'build') {
     if ($args.Count -lt 2 -or $args[1] -cnotmatch '\Adebian13-[0-9]{8}-[0-9]{6}-[A-Za-z0-9]{6}\z') {
         throw $usage
     }
+    $explicitBuild = $true
     $edition += '-' + $args[1]
     $modeArgs += @('build', $args[1])
     $args = @($args | Select-Object -Skip 2)
 }
 if ($args.Count -gt 1) { throw $usage }
 $action = if ($args.Count) { $args[0].ToLowerInvariant() } else { 'open' }
-if ($action -notin @('open','view','start','info','check','logs','wake','stop','password')) {
+if ($action -eq 'open-online' -and -not $explicitBuild) { throw $usage }
+if ($action -notin @('open','open-online','view','start','info','check','logs','wake','stop','password')) {
     throw $usage
 }
-$window = $action -in @('open','view','password')
+$window = $action -in @('open','open-online','view','password')
 if ($window) {
     $python = (Get-Command python.exe -CommandType Application | Select-Object -First 1).Source
     $pythonw = Join-Path (Split-Path -Parent $python) 'pythonw.exe'

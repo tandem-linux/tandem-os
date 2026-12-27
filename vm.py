@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import socket
 import stat
+import struct
 import sys
 import time
 import uuid
@@ -720,6 +721,24 @@ def cpu_sample(pid):
     return fields[19], int(fields[11]) + int(fields[12]), time.monotonic()
 
 
+def network_mode(monitor):
+    """Classify the live QMP peer's launch arguments without exposing them."""
+    try:
+        pid, uid, _ = struct.unpack("3i", monitor.s.getsockopt(
+            socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))
+        if pid > 0 and uid == os.geteuid():
+            argv = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+            if argv.count(b"-nic") == 1 and b"-netdev" not in argv and b"-net" not in argv:
+                return {
+                    b"none": "none",
+                    b"user,model=virtio-net-pci,restrict=on,ipv6=off": "isolated",
+                    b"user,model=virtio-net-pci,ipv6=off": "user-ipv4",
+                }.get(argv[argv.index(b"-nic") + 1], "unknown")
+    except (OSError, IndexError, struct.error):
+        pass
+    return "unknown"
+
+
 def display_device(pid):
     # Report only the virtual card requested by the launcher. Hardware rendering
     # inside the guest must be verified independently by the renderer probe.
@@ -738,7 +757,6 @@ def swap_counters():
 
 def sessions(load=False):
     """Query only known local QMP sockets. A saved overlay is not proof of a live guest."""
-    import struct
     base = Path.home()/".local/state"
     names = {"cpu": "", "gl-lab": "-gl", "dev-cpu": "-dev", "gpu": "-gpu",
              "inbox": "-inbox", "rename": "-rename", "preview": "-preview", "demo": "-demo",
@@ -854,7 +872,14 @@ def main():
     if action == "ping":
         qmp.call("query-status")
     elif action == "info":
-        print(json.dumps({key: qmp.call("query-" + key) for key in ["status", "kvm"]}))
+        info = {key: qmp.call("query-" + key) for key in ["status", "kvm"]}
+        info["network"] = network_mode(qmp)
+        print(json.dumps(info))
+        if args and (info["network"] not in ("none", "user-ipv4")
+                     or args != ["--require-" + info["network"]]):
+            sys.exit("VM network mode differs or cannot be verified. Use info or view, or stop it before reopening.")
+        if not args and info["network"] == "user-ipv4":
+            print("本次运行允许访问局域网和互联网。关闭查看器不会断网。", file=sys.stderr)
     elif action in ("wake", "stop"):
         try:
             resumed = wake(qmp)

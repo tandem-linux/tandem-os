@@ -11,6 +11,21 @@ if [[ ${1:-} == wake ]]; then
     [[ $# == 1 && -n ${TANDEM_VM_STATE_DIR:-} && -S $state/qmp.sock && ! -L $state/qmp.sock ]] ||
         { echo "Wake requires an explicit session with a live VM monitor." >&2; exit 2; }
 fi
+# Only the explicit SDDM launch command can opt this boot into user networking.
+# Keep the laboratory's isolated NIC separate and reject network environment overrides.
+login_online=0
+if [[ ( ${1:-} == start || ${1:-} == resume-headless ) && $# != 1 ]]; then
+    edition=login
+    if [[ ${TANDEM_VM_GPU:-} == 1 ]]; then edition=login-gpu; fi
+    [[ $# == 4 && $2 == --login-online && $EUID != 0 && ${TANDEM_VM_LOGIN:-} == sddm &&
+       ${TANDEM_VM_GPU:-} =~ ^[01]$ && ${TANDEM_VM_NETWORK:-} == none &&
+       $3 =~ ^debian13-[0-9]{8}-[0-9]{6}-[A-Za-z0-9]{6}$ &&
+       $state == "$HOME/.local/state/tandem-vm-$edition-$3" ]] ||
+        { echo 'Expected an explicit SDDM build and session.' >&2; exit 2; }
+    login_online=1
+    login_image=/mnt/h/tandem-linux/vm-login/$3
+    login_layer=$4
+fi
 umask 077
 mkdir -p "$state"
 # A directory lock survives replacement of the active session marker. Never
@@ -58,7 +73,10 @@ ctl() {
 vm_devices() {
     local mode=${TANDEM_VM_AUDIO:-none} socket=/mnt/wslg/PulseServer
     case ${TANDEM_VM_NETWORK:-none} in
-        none) network=none ;;
+        none)
+            network=none
+            if (( login_online )); then network=user,model=virtio-net-pci,ipv6=off; fi
+            ;;
         isolated) network=user,model=virtio-net-pci,restrict=on,ipv6=off ;;
         *) echo "Unknown VM network mode" >&2; return 2 ;;
     esac
@@ -104,8 +122,19 @@ boot() {
         fi
         out=$(cat "$state/path")
         [[ -f $out/session.qcow2 ]] || exit 2
+        if (( login_online )); then
+            [[ ! -L $state/path && $out == "$login_layer" && ${out%/*} == "$login_image" &&
+               ${out##*/} =~ ^run-[0-9]{8}-[0-9]{6}-[A-Za-z0-9]{6}$ &&
+               $(realpath -e "$out/session.qcow2") == "$out/session.qcow2" ]] ||
+                { echo 'Online login session changed before launch.' >&2; return 2; }
+        fi
     else
         base=$(realpath -e "${TANDEM_IMAGE:-$work/current/tandem.qcow2}")
+        if (( login_online )); then
+            [[ -z $login_layer && ! -e $state/path && ! -L $state/path &&
+               $base == "$login_image/tandem.qcow2" ]] ||
+                { echo 'Online login image changed before launch.' >&2; return 2; }
+        fi
         out=$(mktemp -d "$(dirname "$base")/run-$(date +%Y%m%d-%H%M%S)-XXXXXX")
         qemu-img create -q -f qcow2 -F qcow2 -b "$base" "$out/session.qcow2"
     fi

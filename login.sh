@@ -20,8 +20,9 @@ if [[ ${1:-} == build ]]; then
 fi
 [[ $EUID == 0 && $# == 1 ]] || exit 2
 case $1 in
+    open-online) [[ -n $build ]] || { echo 'open-online requires an explicit build ID.' >&2; exit 2; } ;;
     open|view|start|info|check|logs|wake|stop) ;;
-    *) echo 'Usage: bash login.sh [gpu] [build ID] {open|view|start|info|check|logs|wake|stop}' >&2; exit 2 ;;
+    *) echo 'Usage: bash login.sh [gpu] [build ID] {open|view|start|info|check|logs|wake|stop} or bash login.sh [gpu] build ID open-online' >&2; exit 2 ;;
 esac
 uid=${TANDEM_DEV_UID:-1000}
 [[ $uid =~ ^[1-9][0-9]*$ ]]
@@ -68,15 +69,15 @@ exec 8>>"/run/tandem-vm-$edition-$uid.lock"
 flock -n 8 || die 'Another login VM launch is in progress.'
 launch() { bash launch.sh "$uid" "$@" 8<&-; }
 if [[ -S $state/qmp.sock ]]; then
-    [[ $1 == open ]] || die 'The login VM is already running.'
-    launch info
+    [[ $1 == open ]] || die 'VM already running. Use view, or stop it before changing network mode.'
+    launch info --require-none
     exit
 fi
 mountpoint -q /mnt/h || die 'Mount the H drive before starting the login VM.'
 [[ $(realpath -e "$TANDEM_VM_DIR") == "$TANDEM_VM_DIR" ]] || die 'Invalid login VM disk directory.'
 folder=
 if [[ -e $state/path || -L $state/path ]]; then
-    [[ $1 == open ]] || die 'A login session already exists. Use open to resume it.'
+    [[ $1 == open || $1 == open-online ]] || die 'A login session already exists. Use open to resume it.'
     read_session
     [[ -f $folder/session.qcow2 && $(realpath -e "$folder/session.qcow2") == "$folder/session.qcow2" ]] ||
         die 'Invalid login session disk. Refusing to replace it.'
@@ -140,10 +141,18 @@ elif [[ -z $folder ]]; then
     fi
 fi
 if [[ -n $folder ]]; then
-    launch resume-headless
+    action=resume-headless
 else
     export TANDEM_IMAGE
-    launch start
+    action=start
 fi
-# The monitor can serve frames and input before PAM starts a user session.
-launch info
+# Never export an online mode or save it with the overlay. launch.sh passes
+# the explicit target through to vm.sh after dropping privileges.
+if [[ $1 == open-online ]]; then
+    echo '本次启动允许虚拟机访问局域网和互联网。未设置端口转发。关闭查看器不会断网，请用 stop 关机。' >&2
+    launch "$action" --login-online "$build" "$folder"
+    launch info --require-user-ipv4 || die '未能核验联网模式。虚拟机可能仍在运行，请用同一构建 ID 执行 stop。'
+else
+    launch "$action"
+    launch info --require-none
+fi
