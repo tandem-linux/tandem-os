@@ -167,7 +167,36 @@ dpkg-query -W tandem-desktop-vm
     check()
 
 
+def display():
+    """Each frame uses a short QMP connection so vm.ps1 stop still works."""
+    import struct
+    import tempfile
+    import zlib
+    with tempfile.TemporaryDirectory(dir="/dev/shm") as tmp:
+        path = Path(tmp) / "frame.ppm"
+        previous = None
+        for line in sys.stdin.buffer:
+            events = json.loads(line)
+            if not isinstance(events, list) or len(events) > 256:
+                raise ValueError("Invalid input batch")
+            qmp = Channel("qmp")
+            try:
+                if events:
+                    qmp.call("input-send-event", events=events)
+                qmp.call("screendump", filename=str(path), format="ppm")
+            finally:
+                qmp.f.close()
+                qmp.s.close()
+            frame = path.read_bytes()
+            data = zlib.compress(frame, 1) if frame != previous else b""
+            previous = frame
+            sys.stdout.buffer.write(struct.pack("<I", len(data)) + data)
+            sys.stdout.buffer.flush()
+
+
 def main():
+    if action == "display":
+        return display()
     if action == "upgrade" and len(args) == 1:
         upgrade(args[0])
     if action == "exec" and args:

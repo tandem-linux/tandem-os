@@ -1,0 +1,126 @@
+"""Local Windows display for the WSL-hosted VM. No listening ports."""
+import io
+import json
+import queue
+import struct
+import subprocess
+import threading
+import tkinter as tk
+import zlib
+from pathlib import Path
+
+from PIL import Image, ImageTk
+
+root = tk.Tk()
+root.title("Tandem OS  ·  Debian 13  |  QEMU")
+width = min(1440, root.winfo_screenwidth()-90, int((root.winfo_screenheight()-130)*1.6))
+root.geometry(f"{width}x{int(width/1.6)}")
+root.minsize(600, 375)
+screen = tk.Canvas(root, bg="#1e2633", highlightthickness=0)
+screen.pack(fill="both", expand=True)
+image_id = screen.create_image(0, 0, anchor="nw")
+message = screen.create_text(32, 30, text="正在连接 Tandem OS…", fill="white", anchor="nw")
+events, frames = queue.SimpleQueue(), queue.Queue(maxsize=1)
+viewport = (0, 0, 0, 0)
+current = rendered = None
+held = set()
+aliases = dict(Return="ret", Escape="esc", BackSpace="backspace", Control_L="ctrl",
+               Control_R="ctrl_r", Alt_L="alt", Alt_R="alt_r", Shift_L="shift",
+               Shift_R="shift_r", Prior="pgup", Next="pgdn", equal="equal",
+               bracketleft="bracket_left", bracketright="bracket_right",
+               Caps_Lock="caps_lock", apostrophe="apostrophe", period="dot")
+allowed = set("abcdefghijklmnopqrstuvwxyz0123456789") | set(aliases.values()) | set(
+    "space tab up down left right insert delete home end minus comma slash semicolon backslash".split()
+) | {"f"+str(i) for i in range(1,13)}
+
+
+def key(code, down):
+    if code not in allowed or down == (code in held):
+        return
+    (held.add if down else held.discard)(code)
+    events.put(dict(type="key", data=dict(down=down, key=dict(type="qcode", data=code))))
+
+
+def pointer(e):
+    x, y, w, h = viewport
+    if w <= 1 or h <= 1:
+        return
+    for axis, value in (("x",(e.x-x)/(w-1)), ("y",(e.y-y)/(h-1))):
+        events.put(dict(type="abs",data=dict(axis=axis,value=round(max(0,min(1,value))*32767))))
+
+
+def button(e, name, down):
+    pointer(e)
+    events.put(dict(type="btn",data=dict(button=name,down=down)))
+
+
+def stream():
+    try:
+        folder = str(Path(__file__).resolve().parent)
+        with subprocess.Popen(["wsl.exe","-d","Ubuntu","--cd",folder,"--","bash","-c",
+                'exec python3 -B vm.py "$HOME/.local/state/tandem-vm" display'],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                creationflags=subprocess.CREATE_NO_WINDOW) as child:
+            while True:
+                batch = []
+                while not events.empty() and len(batch)<200:
+                    event = events.get()
+                    if event["type"]=="abs" and len(batch)>=2 and batch[-2]["type"]=="abs" and batch[-2]["data"]["axis"]==event["data"]["axis"]:
+                        batch[-2] = event
+                        batch[-2],batch[-1] = batch[-1],batch[-2]
+                    else:
+                        batch.append(event)
+                child.stdin.write(json.dumps(batch).encode()+b"\n")
+                child.stdin.flush()
+                header = child.stdout.read(4)
+                if len(header)!=4:
+                    raise EOFError()
+                size, = struct.unpack("<I",header)
+                if size:
+                    data = zlib.decompress(child.stdout.read(size))
+                    with Image.open(io.BytesIO(data)) as frame:
+                        frames.put(frame.copy())
+                else:
+                    frames.put(None)
+    except Exception:
+        frames.put(False)
+
+
+def draw():
+    global current, rendered, viewport
+    try:
+        frame = frames.get_nowait()
+    except queue.Empty:
+        frame = None
+    if frame is False:
+        screen.itemconfig(message, text="虚拟机连接已结束。可以关闭此窗口。")
+        return
+    if frame is not None:
+        current = frame
+        screen.itemconfig(message, text="")
+    if current is not None:
+        w,h = screen.winfo_width(), screen.winfo_height()
+        scale = min(w/current.width,h/current.height)
+        fw,fh = max(1,int(current.width*scale)),max(1,int(current.height*scale))
+        rect = ((w-fw)//2,(h-fh)//2,fw,fh)
+        if frame is not None or rect != viewport:
+            viewport = rect
+            pic = current if current.size==(fw,fh) else current.resize((fw,fh), Image.Resampling.BILINEAR)
+            rendered = ImageTk.PhotoImage(pic)
+            screen.coords(image_id,*rect[:2])
+            screen.itemconfig(image_id,image=rendered)
+    root.after(43,draw)
+
+
+for n, name in enumerate(["left","middle","right"],1):
+    screen.bind(f"<ButtonPress-{n}>",lambda e,k=name:button(e,k,True))
+    screen.bind(f"<ButtonRelease-{n}>",lambda e,k=name:button(e,k,False))
+screen.bind("<Motion>",pointer)
+screen.bind("<MouseWheel>", lambda e:[button(e,"wheel-up" if e.delta>0 else "wheel-down",d) for d in (True,False)])
+for kind, down in [("Press",True),("Release",False)]:
+    root.bind("<Key"+kind+">",lambda e,d=down:key(aliases.get(e.keysym,e.keysym.lower()),d))
+root.bind("<FocusOut>",lambda e:[key(k,False) for k in list(held)])
+screen.focus_set()
+threading.Thread(target=stream,daemon=True).start()
+root.after(50,draw)
+root.mainloop()
