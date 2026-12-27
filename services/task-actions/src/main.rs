@@ -49,6 +49,9 @@ async fn run(mut session: Session) -> Result<()> {
                         | Op::UndoReminder
                         | Op::ReminderStatus
                         | Op::CreateFollowup
+                        | Op::PreviewVolume
+                        | Op::ApplyVolume
+                        | Op::UndoVolume
                 ) {
                     Status::Unknown
                 } else {
@@ -67,6 +70,7 @@ fn start() -> Result<()> {
     let mode = match args.next() {
         None => Mode::Tasks,
         Some(arg) if arg == "--calendar" && args.next().is_none() => Mode::Calendar,
+        Some(arg) if arg == "--audio" && args.next().is_none() => Mode::Audio,
         Some(arg) if arg == "--followup" && args.next().is_none() => Mode::Followup,
         _ => anyhow::bail!("unexpected arguments"),
     };

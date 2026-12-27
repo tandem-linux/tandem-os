@@ -14,6 +14,8 @@ CREATE, CHECK, UNDO = "notes.create_draft", "notes.get_status", "notes.undo"
 LIST_CREATE, LIST_CHECK, LIST_UNDO = "lists.create", "lists.get_status", "lists.undo"
 PREVIEW, ADD = "calendar.preview_reminder", "calendar.create_reminder"
 VERIFY, REMOVE = "calendar.get_status", "calendar.undo_reminder"
+VOLUME_PREVIEW, VOLUME_APPLY = "audio.preview_volume", "audio.apply_volume"
+VOLUME_CHECK, VOLUME_UNDO = "audio.get_status", "audio.undo_volume"
 FOLLOW_TASK = "88888888-1234-4aaa-8aaa-000000000001"
 FOLLOW_REV = "88888888-1234-4aaa-baaa-000000000002"
 FOLLOW_NEW = "88888888-1234-4aaa-9aaa-000000000003"
@@ -76,7 +78,8 @@ class Desktop:
         logs = sorted(self.runtime.glob("td-*/aci/logs/*.jsonl"))
         events = [json.loads(line) for log in logs for line in log.read_text().splitlines()]
         providers = {"tasks": {"Index": 1, "Review": 1, "Notes": 3, "Lists": 3},
-                     "calendar": {"Calendar": 4}, "followup": {"Lists": 2}}[mode]
+                     "calendar": {"Calendar": 4}, "followup": {"Lists": 2},
+                     "audio": {"Audio": 4}}[mode]
         expected = {"org.tandem." + app: count for app, count in providers.items()}
         policy, = self.runtime.glob("td-*/aci/config.toml")
         assert sorted(json.loads(s[3:]) for s in policy.read_text().splitlines()
@@ -87,7 +90,7 @@ class Desktop:
         invocations = [e for e in events if e["event"] == "capability.invoke"]
         assert [e["app"].split(".")[-1].lower() + "." + e["action"] for e in invocations] == self.calls
         assert all(e["ok"] and e["client"] == "tasks" and e["transport"] == "uds" for e in invocations)
-        reads = (SEARCH, CHECK, LIST_CHECK, PREVIEW, VERIFY)
+        reads = (SEARCH, CHECK, LIST_CHECK, PREVIEW, VERIFY, VOLUME_PREVIEW, VOLUME_CHECK)
         assert all(e["effect"] == ("read" if action in reads else "write")
                    for e, action in zip(invocations, self.calls))
 
@@ -380,13 +383,112 @@ def calendar_interruptions():
     print("PASS reminder refusal, takeover, inconsistent confirmations and interrupted writes without replay")
 
 
+def volume_preview(d):
+    assert d.run("preview_volume", "ok", (VOLUME_PREVIEW, "ok", 1)) == 1
+
+
+def volume_apply(d):
+    assert d.run("apply_volume", "created", (VOLUME_APPLY, "created", 1),
+                 (VOLUME_CHECK, "created", 1)) == 1
+
+
+def volume_terminal(d, *, applied=False):
+    # Check the former next operation first. A wrong command also consumes it.
+    writes = ("undo_volume", "apply_volume") if applied else ("apply_volume", "undo_volume")
+    for op in (*writes, "preview_volume"):
+        assert d.run(op, "stale") == 0
+    assert d.run("preview_volume", "stale", task="new") == 0
+
+
+def audio_tasks():
+    for mode in ("tasks", "calendar", "followup"):
+        with session(mode=mode) as d:
+            for op in ("preview_volume", "apply_volume", "undo_volume"):
+                assert d.run(op, "stale") == 0
+    with session(mode="audio") as d:
+        for op in ("search", "status", "list_status", "preview_reminder", "reminder_status",
+                   "preview_followup", "apply_volume", "undo_volume"):
+            assert d.run(op, "stale") == 0
+        volume_preview(d)
+        volume_apply(d)
+        assert d.run("undo_volume", "undone", (VOLUME_UNDO, "undone"), (VOLUME_CHECK, "undone")) == 0
+        volume_terminal(d)
+    # Restarting with the same IDs restores neither a preview nor an undo.
+    with session(mode="audio") as d:
+        assert d.run("apply_volume", "stale") == 0
+        assert d.run("undo_volume", "stale") == 0
+    for command in (dict(op="preview_volume", volume=15), dict(op="volume_status")):
+        with session(False, mode="audio") as d:
+            d.send(**command, task="t1", revision="r1")
+            assert d.proc.wait(timeout=5) != 0 and not d.proc.stdout.read()
+    for applied, op, change in (
+            (False, "apply_volume", {"task": "other"}), (False, "apply_volume", {"revision": "r2"}),
+            (False, "undo_volume", {}), (False, "preview_volume", {}), (False, "cancel", {}),
+            (True, "undo_volume", {"revision": "r2"}), (True, "undo_volume", {"task": "other"}),
+            (True, "apply_volume", {}), (True, "reminder_status", {})):
+        with session(mode="audio") as d:
+            volume_preview(d)
+            if applied:
+                volume_apply(d)
+            assert d.run(op, "stale", **change) == 0
+            volume_terminal(d, applied=applied)
+    print("PASS private audio policy, ordered verification, task binding and no recovery or replay")
+
+
+def audio_interruptions():
+    for state, count in (("changed", 1), ("stale", 0), ("denied", 0), ("unknown", 0)):
+        with session(mode="audio") as d:
+            assert d.run("preview_volume", state, (VOLUME_PREVIEW, state, count)) == count
+            volume_terminal(d)
+        for undo in (False, True):
+            op = "undo_volume" if undo else "apply_volume"
+            action = VOLUME_UNDO if undo else VOLUME_APPLY
+            expected = (action, "undone") if undo else (action, "created", 1)
+            for answers in (((action, state, count),), (expected, (VOLUME_CHECK, state, count))):
+                with session(mode="audio") as d:
+                    volume_preview(d)
+                    if undo:
+                        volume_apply(d)
+                    assert d.run(op, state, *answers) == count
+                    volume_terminal(d, applied=undo)
+    for undo in (False, True):
+        op = "undo_volume" if undo else "apply_volume"
+        action = VOLUME_UNDO if undo else VOLUME_APPLY
+        expected = (action, "undone") if undo else (action, "created", 1)
+        contrary = (VOLUME_CHECK, "created", 1) if undo else (VOLUME_CHECK, "undone")
+        with session(mode="audio") as d:
+            volume_preview(d)
+            if undo:
+                volume_apply(d)
+            assert d.run(op, "unknown", expected, contrary) == 0
+            volume_terminal(d, applied=True)
+        for pending, completed in ((action, ()), (VOLUME_CHECK, (expected,))):
+            with session(False, mode="audio") as d:
+                volume_preview(d)
+                if undo:
+                    volume_apply(d)
+                d.disconnect(op, pending, *completed)
+    with session(mode="audio") as d:
+        volume_preview(d)
+        assert d.run("apply_volume", "unknown", (VOLUME_APPLY, "created")) == 0
+        volume_terminal(d)
+    with session(False, mode="audio") as d:
+        volume_preview(d)
+        ids = d.dispatch("apply_volume", (), "t1", "r1")
+        assert d.read() == {"type": "call", "seq": 2, "action": VOLUME_APPLY, **ids}
+        d.send(seq=1, status="created", count=1)
+        assert d.read() == {"type": "result", "op": "apply_volume", "status": "unknown", "count": 0, **ids}
+    print("PASS audio takeover, refusal, uncertain confirmations and disconnected callbacks")
+
+
 def follow(d, op, expected, *actions, task=FOLLOW_TASK, revision=FOLLOW_REV):
     assert d.run(op, expected, *actions, task=task, revision=revision) == 0
 
 
 def followup_tasks():
     with tempfile.TemporaryDirectory(prefix="td-test-") as runtime:
-        for modes in (("--followup", "--calendar"), ("--calendar", "--followup")):
+        for modes in (("--followup", "--calendar"), ("--calendar", "--followup"),
+                      ("--audio", "--calendar"), ("--followup", "--audio")):
             rejected = subprocess.run([BINDIR / "tandem-tasks", *modes], input=b"", capture_output=True,
                                       env={"XDG_RUNTIME_DIR": runtime}, timeout=5)
             assert rejected.returncode != 0 and not rejected.stdout
@@ -492,5 +594,7 @@ if __name__ == "__main__":
     list_interruptions()
     calendar_tasks()
     calendar_interruptions()
+    audio_tasks()
+    audio_interruptions()
     followup_tasks()
     followup_interruptions()

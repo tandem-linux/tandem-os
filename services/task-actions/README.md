@@ -1,6 +1,6 @@
 # 搜索、复核、手记和清单
 
-Qt 桌面按需启动 `tandem-tasks`。本页介绍无参数模式。日历提醒使用 [`--calendar` 模式](CALENDAR.md)，从第三方副本另存跟进清单使用 [`--followup` 模式](FOLLOWUP.md)。启动后不能切换模式。
+Qt 桌面按需启动 `tandem-tasks`。本页介绍无参数模式。日历提醒使用 [`--calendar` 模式](CALENDAR.md)，音量调整使用 [`--audio` 模式](AUDIO.md)，从第三方副本另存跟进清单使用 [`--followup` 模式](FOLLOWUP.md)。启动后不能切换模式。
 
 无参数模式用 Rust ACI SDK 在单独的 `aci-manager --uds-only` 中注册四个提供方，发现八个动作并锁定注册代次。每次调用都经管理器调度到提供方，提供方再通过继承的管道向 Qt 请求实际操作。四个提供方与调用方在同一个 Rust 进程内。用户授权、搜索与选区、手记和清单的实际数据、对象版本及持久回执都由 Qt 持有。
 

@@ -32,6 +32,7 @@ Q_DECLARE_METATYPE(TandemDevices)
 // DBus calls and external tools are asynchronous on the GUI thread.
 class SystemServices : public QObject {
     Q_OBJECT
+    friend class VolumeSession;
 public:
 #define TD_BOOL(key) Q_PROPERTY(bool key READ key NOTIFY changed) bool key() const { return state.value(#key).toBool(); }
 #define TD_INT(key) Q_PROPERTY(int key READ key NOTIFY changed) int key() const { return state.value(#key,-1).toInt(); }
@@ -49,6 +50,7 @@ public:
     Q_PROPERTY(QVariantList deviceRows READ deviceRows NOTIFY changed)
     QVariantList deviceRows() const {return state.value("deviceRows").toList();}
     TD_BOOL(volumeAvailable)
+    TD_BOOL(volumeReviewAvailable)
     TD_INT(volume)
     TD_BOOL(muted)
     TD_TEXT(volumeStatus)
@@ -211,6 +213,7 @@ public:
     Q_INVOKABLE void setVolume(int percent) {
         if (routing) return;
         if (!volumeAvailable()) return fail(volumeStatus());
+        emit manualAudioChange();
         desiredVolume=qBound(0,percent,100);
         volumeDelay.start(80);
     }
@@ -218,6 +221,7 @@ public:
     Q_INVOKABLE void setMuted(bool mute) {
         if (routing) return;
         if (!volumeAvailable()) return fail(volumeStatus());
+        emit manualAudioChange();
         desiredMute=mute?1:0;
         volumeDelay.start(1);
     }
@@ -319,6 +323,7 @@ signals:
     void timeSettingsChanged();
     void lockedChanged();
     void windowSessionChanged();
+    void manualAudioChange();
     void taskSessionInvalidated();
     void feedback(QString message);
     void lockResult(bool success,QString message);
@@ -592,6 +597,10 @@ private:
         bool same(const Sink &other) const {
             return !id.isEmpty() && !other.dummy() && tool==other.tool && pipewire==other.pipewire &&
                    id==other.id && name==other.name && serial==other.serial;
+        }
+        bool reviewable() const {
+            return pipewire && !id.isEmpty() && !dummy() &&
+                   QRegularExpression("^[1-9][0-9]*$").match(serial).hasMatch();
         }
     } sink;
     int desiredVolume=-1,desiredMute=-1;
@@ -1033,6 +1042,7 @@ private:
             QTimer::singleShot(75,this,[this,gen,target,retries]{selectOutput(gen,target,retries-1);});
             return;
         }
+        emit manualAudioChange();
         volumeDelay.stop();
         desiredVolume=desiredMute=-1;
         routing=true;
@@ -1110,6 +1120,7 @@ private:
         sink=output;
         put("outputName",sink.label);
         put("volumeAvailable",!sink.id.isEmpty());
+        put("volumeReviewAvailable",sink.reviewable() && level>=0 && level<=100);
         put("volume",level); put("muted",mute);
         if (outputChanged && devicePage()=="audio" && !deviceBusy() && !blockPointerPress()) {
             targets.clear();
@@ -1119,18 +1130,24 @@ private:
         }
         if (!volumeDelay.isActive()) writeVolume();
     }
+    void readNodeVolume(const Sink &output,std::function<void(int,bool)> done) {
+        toolCommand(output.tool,{"get-volume",output.id},[done](bool success,QString text){
+            const auto m=QRegularExpression(R"(^Volume:\s*(\d+(?:\.\d+)?)\s*(\[MUTED\])?$)").match(text);
+            bool valid=false;
+            const double level=m.captured(1).toDouble(&valid);
+            if (!success || !valid || level>100) return done(-1,false);
+            done(qRound(level*100),!m.captured(2).isEmpty());
+        });
+    }
     void readAudio() {
         if (audioBusy || routing) return;
         audioBusy=true;
         defaultSink(true,[this](Sink output){
             if (output.id.isEmpty()) return readPulse();
             if (output.dummy()) return audioState(output,-1,false);
-            toolCommand(output.tool,{"get-volume",output.id},[this,output](bool success,QString text){
-                const auto m=QRegularExpression(R"(^Volume:\s*(\d+(?:\.\d+)?)\s*(\[MUTED\])?$)").match(text);
-                bool valid=false;
-                double level=m.captured(1).toDouble(&valid);
-                if (!success || !valid || level>100) return readPulse();
-                audioState(output,qRound(level*100),!m.captured(2).isEmpty());
+            readNodeVolume(output,[this,output](int level,bool mute){
+                if (level<0) return readPulse();
+                audioState(output,level,mute);
             });
         });
     }
@@ -1149,6 +1166,18 @@ private:
             });
         });
     }
+    // Both the slider and the assistant share one writer. Completion belongs
+    // to the device service even if the originating view has been closed.
+    void setNodeLevel(const Sink &output,bool mute,const QString &arg,std::function<void(bool)> done) {
+        audioBusy=true;
+        const QString verb=output.pipewire?(mute?"set-mute":"set-volume"):(mute?"set-sink-mute":"set-sink-volume");
+        toolCommand(output.tool,{verb,output.id,arg},[this,done](bool success,QString){
+            audioBusy=false;
+            // audioState will flush any newer slider request after readback.
+            readAudio();
+            done(success);
+        });
+    }
     void writeVolume() {
         if (audioBusy) return;
         if (desiredMute<0 && desiredVolume<0) return;
@@ -1164,11 +1193,8 @@ private:
             const bool mute=desiredMute>=0;
             QString arg=mute?QString::number(desiredMute):QString::number(desiredVolume)+"%";
             if (mute) desiredMute=-1; else desiredVolume=-1;
-            const QString verb=output.pipewire?(mute?"set-mute":"set-volume"):(mute?"set-sink-mute":"set-sink-volume");
-            toolCommand(output.tool,{verb,output.id,arg},[this](bool success,QString){
-                audioBusy=false;
+            setNodeLevel(output,mute,arg,[this](bool success){
                 if (!success) fail("音量设置失败，请检查输出设备与权限");
-                readAudio();
             });
         });
     }

@@ -65,12 +65,13 @@ class TaskSession final : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool available READ available CONSTANT)
 public:
-    enum class Scope { Calendar, Followup };
+    enum class Scope { Tasks, Calendar, Followup, Audio };
 private:
     IndexClient *const index;
     TaskImages *const images;
     SystemServices *const session;
     const bool followup;
+    const bool audio;
     const bool enabled;
     QProcess *process=nullptr;
     const QString program=QCoreApplication::applicationDirPath()+"/tandem-tasks";
@@ -109,6 +110,9 @@ private:
                 if(pending<=last)return fail();
                 last=pending;
                 const QString name=msg["action"].toString();
+                if(audio && (!session->windowSessionActive() ||
+                   (name!="audio."+operation && !(name=="audio.get_status" && operation!="preview_volume"))))
+                    return fail();
                 if(followup){
                     if(!session->windowSessionActive())return fail();
                     if(name=="lists.create"){
@@ -117,7 +121,8 @@ private:
                     }else if(name!="lists.get_status")return fail();
                 }
                 if(session && (name=="calendar.create_reminder" || name=="calendar.undo_reminder" ||
-                               (followup && name=="lists.create"))){
+                               (followup && name=="lists.create") ||
+                               (audio && (name=="audio.apply_volume" || name=="audio.undo_volume")))){
                     // Recheck login1 after confirmation. Revoking the panel
                     // detaches the child, even if a second request follows.
                     QPointer<TaskSession> self(this);
@@ -142,19 +147,20 @@ private:
         }
         if(process && process->bytesAvailable()>4096)fail();
     }
-    TaskSession(IndexClient *idx,TaskImages *loader,SystemServices *system,bool listsOnly,bool allow)
-        :index(idx),images(loader),session(system),followup(listsOnly),enabled(allow) {
+    TaskSession(IndexClient *idx,TaskImages *loader,SystemServices *system,Scope scope,bool allow)
+        :index(idx),images(loader),session(system),followup(scope==Scope::Followup),
+         audio(scope==Scope::Audio),enabled(allow) {
         deadline.setSingleShot(true);
         connect(&deadline,&QTimer::timeout,this,&TaskSession::fail);
-        if(followup)connect(session,&SystemServices::windowSessionChanged,this,[this]{
+        if(followup || audio)connect(session,&SystemServices::windowSessionChanged,this,[this]{
             if(process && !session->windowSessionActive())fail();
         });
     }
 public:
     TaskSession(IndexClient &idx,TaskImages &loader)
-        :TaskSession(&idx,&loader,nullptr,false,true){}
+        :TaskSession(&idx,&loader,nullptr,Scope::Tasks,true){}
     TaskSession(Scope scope,SystemServices &system,bool allow)
-        :TaskSession(nullptr,nullptr,&system,scope==Scope::Followup,allow){}
+        :TaskSession(nullptr,nullptr,&system,scope,allow && scope!=Scope::Tasks){}
     ~TaskSession() override{
         stop();
         // On desktop exit the event loop can no longer deliver the deferred
@@ -225,7 +231,8 @@ public:
         const bool reminder=op=="preview_reminder" || op=="create_reminder" ||
                             op=="reminder_status" || op=="undo_reminder";
         const bool followupOp=op=="preview_followup" || op=="create_followup";
-        if(followup!=followupOp || bool(session && !followup)!=reminder ||
+        const bool audioOp=op=="preview_volume" || op=="apply_volume" || op=="undo_volume";
+        if(audio!=audioOp || followup!=followupOp || bool(session && !followup && !audio)!=reminder ||
            (session && !session->windowSessionActive()))return fail();
         if(followup && (issued || (op=="create_followup" && !previewed)))return fail();
         if(!available() || !operation.isEmpty() || id.isEmpty() || rev.isEmpty() ||
@@ -247,7 +254,7 @@ public:
             if(!operation.isEmpty())fail();else stop();
         });
         connect(process,&QProcess::readyReadStandardOutput,this,&TaskSession::readFrames);
-        process->start(program,session ? QStringList{followup?"--followup":"--calendar"} : QStringList());
+        process->start(program,session ? QStringList{audio?"--audio":followup?"--followup":"--calendar"} : QStringList());
     }
     Q_INVOKABLE void answer(QString status,int count) {
         if(!pending || checking)return fail();

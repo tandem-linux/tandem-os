@@ -43,6 +43,7 @@
 #include "FileSupport.h"
 #include "IndexClient.h"
 #include "TaskSession.h"
+#include "VolumeSession.h"
 #include "InboxSession.h"
 #include "RenameSession.h"
 #include "FileOps.h"
@@ -347,6 +348,7 @@ int main(int argc,char **argv){
         && !args.contains("--agent-workspace") && (!inspect || isolated)
         && QGuiApplication::platformName().startsWith("wayland");
     TaskSession calendarSession(TaskSession::Scope::Calendar,system,localTaskAccess);
+    VolumeSession volumeSession(system,localTaskAccess);
     TaskSession followupSession(TaskSession::Scope::Followup,system,localTaskAccess);
     InboxSession inboxSession(!args.contains("--fresh") && !args.contains("--aci-windows")
                               && (!inspect || isolated));
@@ -368,6 +370,7 @@ int main(int argc,char **argv){
     if(sddm)ctx->setContextProperty("loginPreferences",new LoginPreferences(&view,system));
     ctx->setContextProperty("taskSession",&taskSession);
     ctx->setContextProperty("calendarSession",&calendarSession);
+    ctx->setContextProperty("volumeSession",&volumeSession);
     ctx->setContextProperty("followupSession",&followupSession);
     ctx->setContextProperty("inboxSession",&inboxSession);
     ctx->setContextProperty("renameSession",&renameSession);
@@ -421,6 +424,7 @@ int main(int argc,char **argv){
 #include "moc_wish.cpp"
 #include "moc_task.cpp"
 #include "moc_session.cpp"
+#include "moc_volume.cpp"
 #include "moc_inbox.cpp"
 #include "moc_rename.cpp"
 #include "moc_weather.cpp"

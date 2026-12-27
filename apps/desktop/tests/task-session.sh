@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 index=../../services/indexd
-for h in SystemServices TaskSession IndexClient "$index/FileIndex"; do
+for h in SystemServices TaskSession VolumeSession IndexClient "$index/FileIndex"; do
     "${QT_MOC:-moc}" "$h.h" -o "$tmp/moc_${h##*/}.cpp"
 done
 read -ra libs <<<"$(pkg-config --cflags --libs Qt5Quick Qt5Core Qt5DBus Qt5Network sqlite3)"

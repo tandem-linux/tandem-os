@@ -14,6 +14,7 @@ Glass {
     y: desk.barH + Math.round(desk.clamp(desk.height*.072, 16, 72))
     width: Math.min(556, desk.width-32)
     height: busy ? 214 : reminder.showing ? reminder.y+reminder.height+20 :
+            audio.showing ? audio.y+audio.height+20 :
             proposal ? options.y + options.height + 18 : hint.y + hint.height + 20
     radius: 26
     blur: 28
@@ -32,7 +33,7 @@ Glass {
     property string feedback: ""
     readonly property bool modelReady: windowActions.localAvailable===true
     readonly property bool imageReady: desk.tasks.available
-    readonly property bool canSubmit: reminder.available || desk.renameEnabled || desk.taskCenterEnabled || (modelReady && windowActions.canHost)
+    readonly property bool canSubmit: audio.available || reminder.available || desk.renameEnabled || desk.taskCenterEnabled || (modelReady && windowActions.canHost)
     property var origin: null
     property double epoch: -1
     property double renameEpoch: -1
@@ -281,7 +282,8 @@ Glass {
     }
     function submit(){
         if(visible && desk.panel==="assistant" && !busy && canSubmit && field.text.trim()){
-            if(proposal || appLookup || reminder.showing || reminder.offer(field.text) || offerGoal())return
+            if(proposal || appLookup || reminder.showing || audio.showing ||
+               reminder.offer(field.text) || audio.offer(field.text) || offerGoal())return
             var intent=parseRequest()
             if(intent.kind==="reject"){feedback=intent.error;return}
             if(intent.kind==="inbox-current" || intent.kind==="resume-task"){continueTask(intent);return}
@@ -307,6 +309,7 @@ Glass {
     onVisibleChanged: {
         cancelLookup()
         reminder.reset()
+        audio.reset()
         proposal=null
         if(visible){
             listOrigin=currentList()
@@ -347,17 +350,19 @@ Glass {
         x:24; y:20; height:26; spacing:10
         Mark {name:"brand";size:24;anchors.verticalCenter:parent.verticalCenter}
         Caption {text:"本机助手";strong:true;px:17;height:parent.height}
-        Caption {visible:sheet.width>=378;text:reminder.showing?"本机日历":sheet.pid>0 ? "申请连接" : sheet.modelReady?"Qwen3  ·  离线":"离线任务";px:13;color:desk.muted;height:parent.height}
+        Caption {visible:sheet.width>=378;text:audio.showing?"默认音频输出":reminder.showing?"本机日历":sheet.pid>0 ? "申请连接" :
+            sheet.preparingPair || sheet.task?"窗口布局":sheet.modelReady?"Qwen3  ·  离线":"离线任务";px:13;color:desk.muted;height:parent.height}
     }
     // The fallback editor uses the same selection guard as direct dispatch.
     TaskButton {
         objectName:"local-assistant-tasks"
-        visible:desk.tasks.available && !sheet.busy && !sheet.proposal && !reminder.showing && sheet.width>=380
+        visible:desk.tasks.available && !sheet.busy && !sheet.proposal && !reminder.showing && !audio.showing && sheet.width>=380
         enabled:desk.taskCenterEnabled
         x:sheet.width-width-60;y:16;height:32;subtle:true;foreground:sheet.blue
         text:!field.text.trim() && sheet.bound?"整理选图":"任务中心"
         onClicked:{
-            if(!visible || sheet.proposal || sheet.appLookup || reminder.offer(field.text) || sheet.offerGoal())return
+            if(!visible || sheet.proposal || sheet.appLookup || reminder.offer(field.text) ||
+               audio.offer(field.text) || sheet.offerGoal())return
             if(!field.text.trim()){
                 if(sheet.origin && sheet.epoch>=0 && sheet.bound)sheet.forSelection("note",false)
                 else desk.openTasks()
@@ -377,6 +382,12 @@ Glass {
         symbol:"close";symbolSize:16;Accessible.name:"取消"
         onClicked:desk.dismiss()
     }
+    VolumeReview {
+        id:audio
+        x:22;y:62;width:parent.width-44
+        onHint:sheet.feedback=message
+        onBack:field.forceActiveFocus()
+    }
     ReminderReview {
         id:reminder
         x:22;y:62;width:parent.width-44
@@ -385,7 +396,7 @@ Glass {
     }
     Item {
         anchors.fill:parent
-        visible:!sheet.busy && !reminder.showing
+        visible:!sheet.busy && !reminder.showing && !audio.showing
         enabled:visible
         Rectangle {
             x:22;y:60;width:parent.width-44;height:54;radius:16
@@ -456,6 +467,7 @@ Glass {
                         "把差旅报销截图交给清单应用","apps"]]:[])
                     .concat(reminder.available?[["定时提醒","明天早上九点提醒我交报销单","reminder"]]:[])
                     .concat(reminder.hasRecent?[["上次提醒","查看上次提醒","last-reminder"]]:[])
+                    .concat(audio.available && systemServices.volumeReviewAvailable?[["调节音量","把音量调到 30%","volume"]]:[])
                 TileButton {
                     objectName:"local-task-"+modelData[2]
                     height:31;radius:11;px:sheet.width<380?12:13;text:modelData[0];fg:sheet.blue
@@ -493,7 +505,9 @@ Glass {
             objectName:"local-assistant-hint"
             x:24;y:renameSuggestions.y+(renameSuggestions.visible?renameSuggestions.height+13:6);px:13;height:Math.max(24,implicitHeight);color:desk.muted;width:parent.width-48
             elide:Text.ElideNone;wrapMode:Text.Wrap
-            text:sheet.feedback || (reminder.available && /提醒我|上次提醒/.test(field.text)?
+            text:sheet.feedback || (audio.available && /^(把|将)?(系统|默认输出|输出)?音量/.test(field.text)?
+                "先核对默认输出和音量，确认后再调整。静音状态保持不变。":
+                reminder.available && /提醒我|上次提醒/.test(field.text)?
                 "先核对日期、时间和内容，确认后才会写入本机日历。":
                 sheet.modelReady && Pair.request(field.text,!!desk.lookup("notes"))?
                 "先核对要打开的窗口。分屏和相册还需单独授权与确认。":

@@ -698,6 +698,7 @@ int main(int argc,char **argv) {
     WAIT(!api.mediaAvailable() && api.mediaTitle().isEmpty() && api.mediaPlayer().isEmpty());
     qInfo()<<"MPRIS metadata, playback, skip, no remote artwork, player exit: OK";
     WAIT(api.volumeAvailable() && api.volume()==53);
+    VERIFY(api.volumeReviewAvailable());
     VERIFY(api.outputName()=="Test speakers" && !api.muted());
     api.setVolume(10);api.setVolume(67);api.setMuted(true);
     WAIT(api.volume()==67 && api.muted());
@@ -722,6 +723,7 @@ int main(int argc,char **argv) {
     qputenv("TANDEM_TEST_TOOLS","pactl");
     write("level","38");api.refresh();WAIT(api.volume()==38);
     VERIFY(api.outputName()=="alsa_output.pulse");
+    VERIFY(!api.volumeReviewAvailable());
     api.setVolume(56);api.setMuted(true);WAIT(api.volume()==56 && api.muted());
     api.setMuted(false);WAIT(!api.muted());
     qputenv("TANDEM_TEST_AUDIO","dummy");

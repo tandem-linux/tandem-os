@@ -11,6 +11,7 @@ pub const REVIEW: &str = "org.tandem.Review";
 pub const NOTES: &str = "org.tandem.Notes";
 pub const LISTS: &str = "org.tandem.Lists";
 const CALENDAR: &str = "org.tandem.Calendar";
+const AUDIO: &str = "org.tandem.Audio";
 
 /// Select both the manager policy and its resident providers before starting
 /// the session. A pipe command can never change the selected catalog.
@@ -18,6 +19,7 @@ const CALENDAR: &str = "org.tandem.Calendar";
 pub enum Mode {
     Tasks,
     Calendar,
+    Audio,
     Followup,
 }
 
@@ -26,6 +28,7 @@ impl Mode {
         match self {
             Self::Tasks => &[INDEX, REVIEW, NOTES, LISTS],
             Self::Calendar => &[CALENDAR],
+            Self::Audio => &[AUDIO],
             Self::Followup => &[LISTS],
         }
     }
@@ -52,10 +55,14 @@ pub enum Step {
     CreateReminder,
     ReminderStatus,
     UndoReminder,
+    PreviewVolume,
+    ApplyVolume,
+    VolumeStatus,
+    UndoVolume,
 }
 
 impl Step {
-    const ALL: [Self; 12] = [
+    const ALL: [Self; 16] = [
         Self::Search,
         Self::Review,
         Self::Create,
@@ -68,6 +75,10 @@ impl Step {
         Self::CreateReminder,
         Self::ReminderStatus,
         Self::UndoReminder,
+        Self::PreviewVolume,
+        Self::ApplyVolume,
+        Self::VolumeStatus,
+        Self::UndoVolume,
     ];
 
     pub fn contract(self) -> (&'static str, &'static str, Effect) {
@@ -84,6 +95,10 @@ impl Step {
             Self::CreateReminder => (CALENDAR, "create_reminder", Effect::Write),
             Self::ReminderStatus => (CALENDAR, "get_status", Effect::Read),
             Self::UndoReminder => (CALENDAR, "undo_reminder", Effect::Write),
+            Self::PreviewVolume => (AUDIO, "preview_volume", Effect::Read),
+            Self::ApplyVolume => (AUDIO, "apply_volume", Effect::Write),
+            Self::VolumeStatus => (AUDIO, "get_status", Effect::Read),
+            Self::UndoVolume => (AUDIO, "undo_volume", Effect::Write),
         }
     }
 
@@ -93,6 +108,10 @@ impl Step {
             Self::CreateReminder => "用户确认后，按已核对的任务编号和版本创建一条本机提醒。",
             Self::ReminderStatus => "只核对指定任务的提醒状态，不读取其他日历项。",
             Self::UndoReminder => "用户确认后，撤销指定任务创建且未被接管的提醒。",
+            Self::PreviewVolume => "在桌面核对本次音量调整草稿，保留当前音量。",
+            Self::ApplyVolume => "用户确认后在桌面应用一次已核对的音量调整。",
+            Self::VolumeStatus => "由桌面核实本次调整或撤销的结果。",
+            Self::UndoVolume => "用户确认后撤销本次调整，设备或音量已变化时停止。",
             _ => "",
         }
     }
@@ -109,7 +128,11 @@ impl Step {
 
 pub fn manifest(mode: Mode, app: &str) -> Result<Manifest> {
     ensure!(mode.apps().contains(&app));
-    let maximum = if app == CALENDAR { 1 } else { u32::MAX };
+    let maximum = if matches!(app, CALENDAR | AUDIO) {
+        1
+    } else {
+        u32::MAX
+    };
     let actions = Step::ALL
         .into_iter()
         .filter(|step| mode.includes(*step))
@@ -217,6 +240,34 @@ mod tests {
             }
             assert!(
                 m.check_value(&a.output, &json!({"status":"created","count":2}))
+                    .is_err()
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn audio_exposes_no_settings_or_approval() -> Result<()> {
+        assert_eq!(Mode::Audio.apps(), [AUDIO]);
+        for mode in [Mode::Tasks, Mode::Calendar, Mode::Followup] {
+            assert!(manifest(mode, AUDIO).is_err());
+            for app in mode.apps() {
+                assert!(manifest(Mode::Audio, app).is_err());
+            }
+        }
+        let m = manifest(Mode::Audio, AUDIO)?;
+        assert_eq!(m.actions.len(), 4);
+        for a in &m.actions {
+            assert!(!a.description.is_empty());
+            let ids = json!({"task":"t","revision":"r"});
+            m.check_value(&a.input, &ids)?;
+            for key in ["device", "volume", "muted", "approved"] {
+                let mut extra = ids.clone();
+                extra[key] = json!("x");
+                assert!(m.check_value(&a.input, &extra).is_err());
+            }
+            assert!(
+                m.check_value(&a.output, &json!({"status":"ok","count":2}))
                     .is_err()
             );
         }

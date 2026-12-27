@@ -61,6 +61,7 @@ fi
 "$moc" LoginPreferences.h -o "$tmp/moc_login.cpp"
 "$moc" NativeTask.h -o "$tmp/moc_task.cpp"
 "$moc" TaskSession.h -o "$tmp/moc_session.cpp"
+"$moc" VolumeSession.h -o "$tmp/moc_volume.cpp"
 "$moc" InboxSession.h -o "$tmp/moc_inbox.cpp"
 "$moc" RenameSession.h -o "$tmp/moc_rename.cpp"
 "$moc" FileManagerService.h -o "$tmp/moc_filemanager.cpp"

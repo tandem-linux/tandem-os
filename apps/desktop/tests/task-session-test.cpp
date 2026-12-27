@@ -1,4 +1,4 @@
-#include "TaskSession.h"
+#include "VolumeSession.h"
 #include <QDBusConnectionInterface>
 #include <QThread>
 #include <iostream>
@@ -24,15 +24,21 @@ static int child(QString mode) {
             packet["revision"]=cmd["revision"];
             std::cout<<QJsonDocument(packet).toJson(QJsonDocument::Compact).constData()<<std::endl;
         };
+        int count=0;
         auto call=[&](QString action){
             send({{"type","call"},{"action",action},{"seq",++seq}});
             if(!std::getline(std::cin,line))std::exit(0);
             const auto reply=QJsonDocument::fromJson(QByteArray::fromStdString(line)).object();
-            CHECK(reply["seq"]==seq && reply["count"]==0);
+            count=reply["count"].toInt(-1);
+            CHECK(reply["seq"]==seq && (mode=="--audio" || count==0));
             return reply["status"].toString();
         };
         QString status;
-        if(mode.isEmpty() && op=="status")status=call("notes.get_status");
+        if(mode=="--audio"){
+            CHECK(cmd.size()==3 && !QUuid(id).isNull() && !QUuid(cmd["revision"].toString()).isNull());
+            status=call("audio."+op);
+            if(status=="created" || status=="undone")status=call("audio.get_status");
+        }else if(mode.isEmpty() && op=="status")status=call("notes.get_status");
         else if(mode=="--calendar" && op=="reminder_status")status=call("calendar.get_status");
         else if(mode=="--followup" && op=="preview_followup"){
             if(id=="stray")call("notes.get_status");
@@ -47,9 +53,39 @@ static int child(QString mode) {
             if(id=="twice")call("lists.create");
             status=call("lists.get_status");
         }else return 2;
-        send({{"type","result"},{"op",op},{"status",status},{"count",0}});
+        send({{"type","result"},{"op",op},{"status",status},{"count",count}});
     }
     return 0;
+}
+
+// TANDEM_SYSTEM_TEST routes wpctl exclusively to this binary. Keep the
+// simulated sink on one numeric ID even when its serial is replaced.
+static int node(const QStringList &args){
+    QFile level(QDir::homePath()+"/level");
+    const auto mode=qgetenv("TANDEM_FAKE_SINK");
+    if(args==QStringList({"inspect","@DEFAULT_AUDIO_SINK@"})){
+        printf("id 17, type PipeWire:Interface:Node/3\n"
+               "  * media.class = \"Audio/Sink\"\n  * node.name = \"test.sink\"\n"
+               "  * node.description = \"Test speaker\"\n  * object.serial = \"%d\"\n",
+               mode=="reused"?202:101);
+        return 0;
+    }
+    if(args==QStringList({"get-volume","17"})){
+        CHECK(level.open(QIODevice::ReadOnly));
+        printf("Volume: %.2f%s\n",level.readAll().toInt()/100.0,mode=="unmute"?"":" [MUTED]");
+        return 0;
+    }
+    if(args.size()==3 && args[0]=="set-volume" && args[1]=="17" && args[2].endsWith('%')){
+        if(mode=="slow" && args[2]=="30%"){
+            QFile started(QDir::homePath()+"/writing");
+            CHECK(started.open(QIODevice::WriteOnly));
+            QThread::msleep(380);
+        }
+        CHECK(level.open(QIODevice::WriteOnly));
+        level.write(mode=="clamped"?"29":args[2].chopped(1).toLatin1());
+        return 0;
+    }
+    return 1;
 }
 
 int main(int argc,char **argv) {
@@ -58,6 +94,7 @@ int main(int argc,char **argv) {
           qgetenv("DBUS_SYSTEM_BUS_ADDRESS")==qgetenv("DBUS_SESSION_BUS_ADDRESS") &&
           qgetenv("HOME")==qgetenv("TANDEM_TEST_ROOT")+"/home");
     QCoreApplication app(argc,argv);
+    if(argc>1)return node(app.arguments().mid(1));
     auto bus=QDBusConnection::sessionBus();
     WAIT(bus.interface()->isServiceRegistered("org.freedesktop.login1").value());
     auto login=[&](QString fn){
@@ -143,4 +180,63 @@ int main(int argc,char **argv) {
     }
     CHECK(actions==QStringList({"lists.get_status","lists.get_status","lists.create","lists.get_status"}));
     std::cout<<"PASS isolated task, calendar and followup actions, login1 recheck and cancellation\n";
+    qputenv("TANDEM_TEST_TOOLS","wpctl");
+    VolumeSession audio(system,true);
+    auto phase=[&]{return audio.state().value("phase").toString();};
+    auto volume=[]{
+        QFile f(QDir::homePath()+"/level");
+        CHECK(f.open(QIODevice::ReadOnly));
+        return f.readAll().toInt();
+    };
+    {
+        QFile f(QDir::homePath()+"/level");
+        CHECK(f.open(QIODevice::WriteOnly));f.write("43");
+    }
+    auto offer=[&]{
+        audio.stop();qunsetenv("TANDEM_FAKE_SINK");
+        audio.preview(30);WAIT(phase()=="preview");
+        CHECK(volume()==43 && audio.state().value("muted").toBool());
+    };
+    audio.preview(-1);audio.preview(101);audio.apply();audio.undo();
+    CHECK(phase().isEmpty() && volume()==43);
+    for(const auto &change:{"unmute","reused"}){
+        offer();qputenv("TANDEM_FAKE_SINK",change);
+        audio.apply();WAIT(phase()=="changed");CHECK(volume()==43);
+    }
+    offer();login("SetSilentGreeter");audio.apply();WAIT(phase()=="changed" || phase().isEmpty());
+    CHECK(volume()==43);login("SetState");WAIT(system.windowSessionActive());
+    offer();audio.apply();audio.apply();WAIT(phase()=="applied");CHECK(volume()==30);
+    audio.undo();WAIT(phase()=="undone");CHECK(volume()==43);
+    auto external=[](int value){
+        QFile f(QDir::homePath()+"/level");
+        CHECK(f.open(QIODevice::WriteOnly));f.write(QByteArray::number(value));
+    };
+    auto delayedCheck=[&](bool undo){
+        login("HoldChecks");
+        if(undo)audio.undo();else audio.apply();
+        QTimer::singleShot(160,&hold,&QEventLoop::quit);
+        hold.exec();
+        external(51);
+        CHECK(login("ReleaseChecks")>0);
+        WAIT(phase()=="changed");CHECK(volume()==51);
+        external(43);
+    };
+    offer();delayedCheck(false);
+    offer();audio.apply();WAIT(phase()=="applied");delayedCheck(true);
+    offer();audio.apply();WAIT(phase()=="applied");
+    auto *expiry=audio.findChild<QTimer*>(QString(),Qt::FindDirectChildrenOnly);
+    CHECK(expiry && expiry->isActive() && expiry->interval()==90000);
+    expiry->start(1);
+    WAIT(phase()=="expired");audio.undo();CHECK(volume()==30);
+    external(43);
+    offer();qputenv("TANDEM_FAKE_SINK","slow");audio.apply();
+    WAIT(QFileInfo::exists(QDir::homePath()+"/writing"));
+    audio.stop();
+    system.setVolume(70);
+    WAIT(system.volume()==70 && volume()==70);
+    external(43);
+    std::cout<<"PASS manual changes during login recheck, recovery expiry and slow writer handoff\n";
+    offer();qputenv("TANDEM_FAKE_SINK","clamped");audio.apply();WAIT(phase()=="unknown");
+    audio.undo();CHECK(volume()==29 && phase()=="unknown");
+    std::cout<<"PASS isolated volume changes, recycled node, changed mute, inactive login and adjusted readback\n";
 }

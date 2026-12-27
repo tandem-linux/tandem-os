@@ -25,6 +25,9 @@ pub enum Op {
     CreateReminder,
     ReminderStatus,
     UndoReminder,
+    PreviewVolume,
+    ApplyVolume,
+    UndoVolume,
     PreviewFollowup,
     CreateFollowup,
     Cancel,
@@ -101,7 +104,7 @@ enum Phase {
     #[default]
     Idle,
     Reviewed(u32),
-    ReminderPreview,
+    Previewed(Step),
     FollowupPreview,
     // The next permitted operation for a possible write is observation.
     Check,
@@ -178,12 +181,17 @@ impl Task {
         }
     }
 
-    async fn reminder_status(&mut self, bus: &mut Bridge, cmd: &Command) -> Result<Outcome> {
+    async fn setting_status(
+        &mut self,
+        bus: &mut Bridge,
+        cmd: &Command,
+        read: Step,
+    ) -> Result<Outcome> {
         self.bind(cmd);
         self.phase = Phase::Check;
-        let row = bus.call(Step::ReminderStatus, cmd).await?;
+        let row = bus.call(read, cmd).await?;
         match (row.status, row.count) {
-            (Status::Created, 1) => self.phase = Phase::Created(Step::ReminderStatus),
+            (Status::Created, 1) => self.phase = Phase::Created(read),
             (Status::Changed, 1)
             | (Status::Missing | Status::Undone | Status::Denied | Status::Stale, 0) => {}
             _ => return Ok(Status::Unknown.into()),
@@ -191,32 +199,69 @@ impl Task {
         Ok(row)
     }
 
-    /// The calendar has no index, selection, or note/list compensation path.
-    /// A preview binds the reference. Only Qt can grant the actual write.
-    async fn calendar(&mut self, bus: &mut Bridge, cmd: &Command) -> Result<Outcome> {
-        let (step, expected) = match cmd.op {
-            Op::ReminderStatus => return self.reminder_status(bus, cmd).await,
-            Op::PreviewReminder => {
-                if self.matches(cmd) && matches!(self.phase, Phase::Check | Phase::Created(_)) {
+    /// Qt owns the preview and the actual approval. Only calendar permits
+    /// recovery by reading a durable receipt. Audio is one plan per pipe.
+    async fn setting(&mut self, bus: &mut Bridge, cmd: &Command, mode: Mode) -> Result<Outcome> {
+        let audio = mode == Mode::Audio;
+        let (preview, apply, read, undo) = if audio {
+            (
+                Step::PreviewVolume,
+                Step::ApplyVolume,
+                Step::VolumeStatus,
+                Step::UndoVolume,
+            )
+        } else {
+            (
+                Step::PreviewReminder,
+                Step::CreateReminder,
+                Step::ReminderStatus,
+                Step::UndoReminder,
+            )
+        };
+        let (step, expected) = match (mode, cmd.op) {
+            (Mode::Calendar, Op::ReminderStatus) => {
+                return self.setting_status(bus, cmd, read).await;
+            }
+            (Mode::Calendar, Op::PreviewReminder) | (Mode::Audio, Op::PreviewVolume) => {
+                if audio {
+                    if self.phase != Phase::Idle {
+                        self.phase = Phase::Check;
+                        return Ok(Status::Stale.into());
+                    }
+                } else if self.matches(cmd)
+                    && matches!(self.phase, Phase::Check | Phase::Created(_))
+                {
                     return Ok(Status::Stale.into());
                 }
                 self.bind(cmd);
-                let reply = bus.call(Step::PreviewReminder, cmd).await?;
+                if audio {
+                    self.phase = Phase::Check;
+                }
+                let reply = bus.call(preview, cmd).await?;
                 match (reply.status, reply.count) {
-                    (Status::Ok, 1) => self.phase = Phase::ReminderPreview,
+                    (Status::Ok, 1) => self.phase = Phase::Previewed(preview),
+                    (Status::Changed, 1) if audio => {}
                     (Status::Denied | Status::Stale | Status::Cancelled | Status::Failed, 0) => {}
                     _ => return Ok(Status::Unknown.into()),
                 }
                 return Ok(reply);
             }
-            _ if !self.matches(cmd) => return Ok(Status::Stale.into()),
-            Op::CreateReminder if self.phase == Phase::ReminderPreview => {
-                (Step::CreateReminder, (Status::Created, 1))
+            (Mode::Calendar, Op::CreateReminder) | (Mode::Audio, Op::ApplyVolume)
+                if self.matches(cmd) && self.phase == Phase::Previewed(preview) =>
+            {
+                (apply, (Status::Created, 1))
             }
-            Op::UndoReminder if self.phase == Phase::Created(Step::ReminderStatus) => {
-                (Step::UndoReminder, (Status::Undone, 0))
+            (Mode::Calendar, Op::UndoReminder) | (Mode::Audio, Op::UndoVolume)
+                if self.matches(cmd) && self.phase == Phase::Created(read) =>
+            {
+                (undo, (Status::Undone, 0))
             }
-            _ => return Ok(Status::Stale.into()),
+            _ => {
+                if audio && self.phase != Phase::Idle {
+                    self.phase = Phase::Check;
+                }
+                return Ok(Status::Stale.into());
+            }
         };
 
         self.phase = Phase::Check;
@@ -229,8 +274,14 @@ impl Task {
         }
         // Never replay an uncertain write. Verify it on the same command and
         // discard undo eligibility if the two answers contradict one another.
-        let observed = self.reminder_status(bus, cmd).await?;
+        if audio && reported != expected {
+            return Ok(Status::Unknown.into());
+        }
+        let observed = self.setting_status(bus, cmd, read).await?;
         let actual = (observed.status, observed.count);
+        if audio && matches!(actual, (Status::Denied | Status::Stale, 0)) {
+            return Ok(observed);
+        }
         if (reported == expected || reported == (Status::Unknown, 0))
             && (actual == expected || actual == (Status::Changed, 1))
         {
@@ -297,7 +348,7 @@ impl Task {
         mode: Mode,
     ) -> Result<Outcome> {
         match mode {
-            Mode::Calendar => return self.calendar(bus, cmd).await,
+            Mode::Calendar | Mode::Audio => return self.setting(bus, cmd, mode).await,
             Mode::Followup => return self.followup(bus, cmd).await,
             Mode::Tasks => {}
         }
