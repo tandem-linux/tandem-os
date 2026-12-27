@@ -16,6 +16,10 @@ LAYOUT = "request_layout"
 UNDO = "request_undo"
 
 
+class ProviderUnavailable(AssertionError):
+    pass
+
+
 def wait(check, message, seconds=7):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
@@ -151,7 +155,10 @@ def run(theme, root, stack):
                 if "content" in result:
                     error = json.loads(result["content"][0]["text"])
                 reason = (error.get("suberr") or {}).get("reason") if isinstance(error.get("suberr"), dict) else ""
-                raise AssertionError(f"MCP request {rid} failed ({error.get('code')}, {reason})")
+                message = f"MCP request {rid} failed ({error.get('code')}, {reason})"
+                if error.get("code") == "ProviderFailed" and reason == "Unavailable":
+                    raise ProviderUnavailable(message)
+                raise AssertionError(message)
             return result.get("structuredContent", result)
         raise AssertionError("MCP response deadline exceeded")
 
@@ -264,6 +271,14 @@ def run(theme, root, stack):
     assert geometry() == edited
     print("PASS focus round trip invalidated preview and stale undo preserved manual edit", flush=True)
 
+    def restored_context():
+        # SetState returns before the desktop's debounced login1 reads complete.
+        # Retry only this read after reactivation, never a write or a denial.
+        try:
+            return context()
+        except ProviderUnavailable:
+            return None
+
     for state in ("locked", "unknown", "inactive", "remote", "tty"):
         args = split(context())
         rid = preview(LAYOUT, args)
@@ -272,7 +287,8 @@ def run(theme, root, stack):
         reply(call("get_context", {}), reject=True)
         assert not item("wa-accept") and geometry() == edited
         session("active")
-        assert context()["revision"] != args["revision"]
+        restored = wait(restored_context, f"Session unavailable after leaving {state}", 4)
+        assert restored["revision"] != args["revision"]
         reply(call(LAYOUT, args), reject=True)
     print("PASS locked, unknown, inactive, remote and non-graphical sessions revoke access and approval", flush=True)
     # Cancellation cannot be turned into implicit user consent.

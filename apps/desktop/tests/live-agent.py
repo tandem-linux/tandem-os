@@ -323,16 +323,41 @@ def session_class_guard():
     print("PASS three additional completed user classes each required fresh read-only approval", flush=True)
 
 
+def wait_for_grant_buttons(pairing=False):
+    # Settings paints asynchronously. After a disconnect the directory can
+    # also disappear before Qt processes child exit and refreshes login1.
+    # Sample above the text on the blue pairing button, or the unhovered
+    # photo button beside the panel. Disabled buttons are half opaque.
+    x = 540 if pairing else 704
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        raw = sp.check_output(["grim", "-g", f"{x},379 128x1", "-t", "ppm", "-"], timeout=4)
+        header, size, depth, row = raw.split(b"\n", 3)
+        assert (header, size, depth, len(row)) == (b"P6", b"128 1", b"255", 384)
+        enabled = row[2]-row[0] >= 36 if pairing else abs(row[0]-row[-3]) >= 14
+        if row[:240] == row[:3]*80 and enabled:
+            return
+        time.sleep(.08)
+    raise AssertionError("No active pairing prompt" if pairing else "Settings did not enable Agent access")
+
+
+def click_grant(x):
+    if sys.argv[1:] == ["live"] and not session_class_test:
+        wait_for_grant_buttons()
+    click(x, 390)
+
+
 def pairing_guard():
     # A waiting client can start before Settings is opened. Its kernel PID
     # matches stderr. The MCP protocol has no route to the local allow pipe.
     with sp.Popen([*command, "--wait"], stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE, bufsize=0) as client:
         assert select.select([client.stderr], [], [], 4)[0]
         assert client.stderr.readline().startswith(f"tandem-agent PID {client.pid} ".encode())
-        click(506, 390)
+        click_grant(506)
         initialize(client)
         client.stdin.write(f"allow {client.pid}\n".encode())
         assert not select.select([client.stdout], [], [], 1.65)[0]
+        wait_for_grant_buttons(pairing=True)
         capture("pair-deny")
         click(490, 390)
         client.wait(timeout=4)
@@ -340,7 +365,7 @@ def pairing_guard():
     closed()
     # Disconnecting/locking before permission must also close the grant.
     for event in ("exit", "lock"):
-        click(506, 390)
+        click_grant(506)
         time.sleep(1)
         with sp.Popen(command, stdin=sp.PIPE, stdout=sp.PIPE, bufsize=0) as client:
             initialize(client)
@@ -355,7 +380,7 @@ def pairing_guard():
         closed()
     # A client may leave its connection open in a child process. Its file
     # descriptor must not keep a grant alive after the original peer exits.
-    click(506,390)
+    click_grant(506)
     time.sleep(1)
     with contextlib.ExitStack() as cleanup:
         parent, child = socket.socketpair()
@@ -371,6 +396,7 @@ def pairing_guard():
             _, fds, _, _ = socket.recv_fds(parent,1,1)
             link = cleanup.enter_context(socket.socket(fileno=fds[0]))
             time.sleep(1)
+            wait_for_grant_buttons(pairing=True)
             click(612,390)
             link.settimeout(4)
             link.sendall(b'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}\n')
@@ -385,7 +411,7 @@ def pairing_guard():
 
 @contextlib.contextmanager
 def connect(write, photos=False):
-    click(750 if photos else 618 if write else 506, 390)
+    click_grant(750 if photos else 618 if write else 506)
     time.sleep(1.1)
     capture("waiting")
     # A stdio caller cannot add rights, even when a connection is available.
@@ -1094,6 +1120,7 @@ def indexed_album_flow(index):
 
 
 def album_flow():
+    wait_for_grant_buttons()
     with connect(True, photos=True) as (client, before):
         assert not before["photo_count"]
         click(574, 743)  # Notes
@@ -1730,7 +1757,7 @@ with (private_index() if indexed_test else contextlib.nullcontext()) as index_cl
             session("active")
         print("PASS local apply, readback, local undo, lock and no reactivation after unlock", flush=True)
         if os.environ.get("TANDEM_TEST_IDLE") == "1":
-            click(506,390)
+            click_grant(506)
             time.sleep(1.3)
             with sp.Popen(command,stdin=sp.PIPE,stdout=sp.PIPE,bufsize=0) as client:
                 start=time.monotonic()
@@ -1739,7 +1766,7 @@ with (private_index() if indexed_test else contextlib.nullcontext()) as index_cl
                 assert 24 <= time.monotonic()-start < 30 and not client.stdout.read()
             closed()
             print("PASS no approval within 25 s, no MCP response",flush=True)
-            click(506, 390)
+            click_grant(506)
             time.sleep(1.5)
             assert len(list(runtime.glob("ta-*"))) == 1
             time.sleep(61)
