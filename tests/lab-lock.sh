@@ -86,7 +86,7 @@ if [[ ${TANDEM_QA_REVIEW:-0} == 1 ]]; then
 fi
 if [[ -n ${TANDEM_QA_DESKTOP:-} ]]; then
     [[ $TANDEM_VM_LOGIN == sddm && ${TANDEM_QA_USB:-0} == 0 && -z ${TANDEM_QA_SHARE:-} &&
-       ${TANDEM_QA_REVIEW:-0} == 0 && $TANDEM_QA_DESKTOP =~ ^(notices|audio|calendar)$ &&
+       ${TANDEM_QA_REVIEW:-0} == 0 && $TANDEM_QA_DESKTOP =~ ^(notices|audio|calendar|reminder)$ &&
        -f tests/guest-$TANDEM_QA_DESKTOP.py ]] ||
         { echo 'Select a single desktop test on a login image.' >&2; exit 2; }
     kind=$TANDEM_QA_DESKTOP-$kind
@@ -518,13 +518,54 @@ if gpu:
 original=sign_in("a") if manual else session()
 before=desktop_frame("00-desktop")
 require(not empty(before),"desktop was not ready before the shortcut")
+
+def restored(pixels):
+    # Ignore small changes to the clock, cursor and transient status icons.
+    return not empty(pixels) and sum(abs(a-b)>24 for a,b in zip(pixels[::113],before[::113]))<W*H*3/113*.12
+
+def login_again(previous):
+    if os.environ.get("TANDEM_QA_DESKTOP")=="reminder":
+        wait_frame("reminder-closed",restored,8)
+        time.sleep(.7)
+    chord("ctrl","q")
+    deadline=time.monotonic()+35
+    while time.monotonic()<deadline:
+        if guest(vm["GREETER_HEALTH"],optional=True) and not guest("pgrep -xu tandem tandem-os",optional=True):
+            break
+        time.sleep(.5)
+    else:
+        save("unexpected-logout",frame())
+        print(guest("loginctl list-sessions --no-legend; ps -C sway,tandem-os -o user,pid,comm || :",optional=True),flush=True)
+        if gpu:
+            print(guest(r"""
+                ps -C tandem-display -o user,pid,comm || :
+                journalctl -b -u tandem-login-display.service -n 12 --no-pager -o cat
+                journalctl -b -u sddm.service -n 12 --no-pager -o cat
+            """,optional=True),flush=True)
+        raise SystemExit("FAIL logout did not return to the Wayland greeter")
+    if gpu and os.environ.get("TANDEM_QA_WAIT_LOGOUT")=="1":
+        # Also cover a new systemd user manager after logind's exit delay.
+        deadline=time.monotonic()+25
+        while guest("systemctl show user@1000.service -p ActiveState --value")!="inactive":
+            require(time.monotonic()<deadline,"user manager still active after logout")
+            time.sleep(.5)
+        print("PASS prior user manager fully exited",flush=True)
+    fresh=sign_in("b")
+    require(all(old!=new for old,new in zip(previous.split(),fresh.split())),
+            "expected a fresh login, compositor and desktop after logout")
+    return fresh
+
 suite="review" if os.environ.get("TANDEM_QA_REVIEW")=="1" else os.environ.get("TANDEM_QA_DESKTOP")
 if suite:
     # A dedicated feature run shares only the fresh login fixture.
-    require(suite in ("review","audio","calendar","notices"),"Unknown feature test")
+    require(suite in ("review","audio","calendar","notices","reminder"),"Unknown feature test")
     try:
-        runpy.run_path("tests/guest-"+suite+".py")["exercise"](vm,frame,save,click,chord)
-        require(original==session(),suite+" changed the desktop session")
+        exercise=runpy.run_path("tests/guest-"+suite+".py")["exercise"]
+        if suite=="reminder":
+            exercise(vm,frame,save,click,chord,lambda:login_again(original))
+        else:
+            exercise(vm,frame,save,click,chord)
+            require(original==session(),suite+" changed the desktop session")
     except Exception:
         save(suite+"-unexpected",frame())
         raise
@@ -590,10 +631,6 @@ while locker():
     time.sleep(.2)
 time.sleep(1.2)
 require(original==session(),"session or desktop was restarted")
-def restored(pixels):
-    # Compare a broad sample with the original desktop, ignoring small
-    # changes to the clock, cursor and transient status icons.
-    return not empty(pixels) and sum(abs(a-b)>24 for a,b in zip(pixels[::113],before[::113]))<W*H*3/113*.12
 wait_frame("09-unlocked",restored,10)
 print("PASS authenticated return to the original compositor, desktop and active session",flush=True)
 
@@ -642,31 +679,7 @@ wait_frame("14-logind-unlocked",lambda p:not empty(p) and
            sum(abs(a-b)>24 for a,b in zip(p[::113],day[::113]))<W*H*3/113*.12)
 print("PASS logind request, dark wallpaper, authenticated return to the same session",flush=True)
 if manual:
-    chord("ctrl","q")
-    deadline=time.monotonic()+35
-    while time.monotonic()<deadline:
-        if guest(vm["GREETER_HEALTH"],optional=True) and not guest("pgrep -xu tandem tandem-os",optional=True):
-            break
-        time.sleep(.5)
-    else:
-        if gpu:
-            print(guest(r"""
-                loginctl list-sessions --no-legend
-                ps -C sway,tandem-os,tandem-display -o user,pid,comm || :
-                journalctl -b -u tandem-login-display.service -n 12 --no-pager -o cat
-                journalctl -b -u sddm.service -n 12 --no-pager -o cat
-            """,optional=True),flush=True)
-        raise SystemExit("FAIL logout did not return to the Wayland greeter")
-    if gpu and os.environ.get("TANDEM_QA_WAIT_LOGOUT")=="1":
-        # Also cover a new systemd user manager after logind's exit delay.
-        deadline=time.monotonic()+25
-        while guest("systemctl show user@1000.service -p ActiveState --value")!="inactive":
-            require(time.monotonic()<deadline,"user manager still active after logout")
-            time.sleep(.5)
-        print("PASS prior user manager fully exited",flush=True)
-    fresh=sign_in("b")
-    require(all(old!=new for old,new in zip(original.split(),fresh.split())),
-            "expected a fresh login, compositor and desktop after logout")
+    fresh=login_again(original)
     guest("grep -Fxq 'appearance=dark' /home/tandem/.config/tandem/desktop.ini")
     desktop_frame("15-returned")
     print("PASS logout, second interactive login and persisted desktop preference",flush=True)

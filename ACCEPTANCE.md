@@ -2,6 +2,27 @@
 
 本次在 Windows 的 Ubuntu WSL2 环境使用 QEMU 10.2.1 和 KVM，客体为 Debian 13.8 amd64、Linux 6.12.117。虚拟机从 QCOW2 自带的 EXTLINUX、内核及 initramfs 启动。默认没有网卡，未把宿主个人目录映射进虚拟机。测试使用 Qt 生成的示例图和独立写入层。
 
+## 2026-12-28 本机助手设置日历提醒
+
+[复测步骤](DEVELOPMENT.md#用助手设置和撤销提醒)使用 `H:\tandem-linux\vm-login\debian13-20261228-004635-HpwihA`，桌面对应 `1626e90`，版本 `4.1.0~preview21+vm20261227164647`，包含出行备忘示例与分区发送画面的客体程序。Windows 和 WSL 已核对以下摘要。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| tandem.qcow2 | `829a5b84a79b214fdb0849b02e7bfc5afadac5df591815399d5960a2d20b3eb1` |
+| tandem-desktop-vm.deb | `98ae6628d6dc01f20ec1659804abaaeb67b4be0cb0712813590e93b73c698e11` |
+
+以下记录在 `H:\tandem-linux\vm-tests`。三次均使用 KVM 和临时写入层，关机后已删除写入层并复核基盘。
+
+| 测试 | 证据目录 |
+| --- | --- |
+| 软件渲染下的提醒 | `reminder-login-20261228-005107-bzIG7MG5` |
+| VirGL 下的提醒 | `reminder-login-gpu-20261228-004958-GbAMbdrm` |
+| VirGL 登录、锁屏、再次登录、重连 | `login-gpu-20261228-004849-AFHUoZO7` |
+
+两轮提醒测试均输入「明天早上九点提醒我交报销单」，用客体 OCR 核对提案中的明日日期和 09:00。此时仅有日历 ACI 管理器，按 Esc 退出后无写入。再次提案、确认后核对实际日历条目，打开当天日历，注销后重新登录并核对原编号与版本。输入「撤销上次提醒」时仍未改动，确认后只留下编号与版本的撤销回执。见 `reminder-01-proposal.png`、`reminder-04-calendar.png`、`reminder-05-undo.png` 和 `reminder-06-removed.png`。
+
+较早的 `debian13-20261228-004123-Ng2Om4` 在并行测试中有一次软件渲染注销超时（`reminder-login-20261228-004300-VxGG5tm2`），原因未确认。脚本增加关闭日历后的画面检查和超时诊断，旧镜像单独复测 `reminder-login-20261228-004509-bfUTsxA1` 通过。
+
 ## 2026-12-28 声音、通知与日历
 
 [复测命令](DEVELOPMENT.md#声音通知与日历)使用 `H:\tandem-linux\vm-login\debian13-20261228-002214-96Btib`，桌面对应 `e0a643f`，安装包版本 `4.1.0~preview21+vm20261227162225`，包含出行备忘示例。Windows 和 WSL 已核对以下摘要。

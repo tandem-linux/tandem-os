@@ -97,6 +97,19 @@ for feature in notices audio calendar; do
 done
 ```
 
+### 用助手设置和撤销提醒
+
+按 **Ctrl+Shift+K** 输入「明天早上九点提醒我交报销单」或「10分钟后提醒我喝水」。助手先显示本地日期、时间与正文。核对后点击确认才写入本机日历，取消不写入。查看、撤销与新建分别操作。助手只能撤销仍与原始记录一致的提醒，手动勾选再取消也不会恢复撤销权限。到期通知依赖该用户的桌面会话，离线镜像不做网络校时。
+
+复测依赖与登录测试相同。需启用带 OCR、日历管理器和桌面服务的版本。每条命令登录一个全新的写入层，验证取消、单独的日历 ACI 会话、核对显示时间、确认写入、从日历查看、注销、重新登录和确认撤销。依次运行，避免并发启动占满测试机内存。
+
+```bash
+disk=/mnt/h/tandem-linux/vm-login/debian13-20261228-004635-HpwihA/tandem.qcow2
+digest=829a5b84a79b214fdb0849b02e7bfc5afadac5df591815399d5960a2d20b3eb1
+sudo env TANDEM_QA_DESKTOP=reminder bash tests/lab-lock.sh "$disk" "$digest"
+sudo env TANDEM_QA_DESKTOP=reminder bash tests/lab-lock.sh "$disk" "$digest" gpu
+```
+
 ### 移动设备
 
 启用桌面服务的镜像包括 UDisks2、dosfstools 和 exfatprogs。使用带这些组件的新基盘。只升级桌面安装包不会替旧基盘加装系统软件。打开「文件」，插入可识别的移动存储后，侧栏会显示「移动设备」。窄窗口点底部「设备」。确认挂载后进入卷内，卸载成功后返回个人文件。若文件正在使用，先关闭占用它的应用，再点「卸载」。虚拟机不会自动接入 Windows 实体磁盘。
