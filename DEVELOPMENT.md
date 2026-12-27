@@ -137,6 +137,19 @@ sudo env TANDEM_QA_DESKTOP=followup bash tests/lab-lock.sh "$disk" "$digest"
 sudo env TANDEM_QA_DESKTOP=followup bash tests/lab-lock.sh "$disk" "$digest" gpu
 ```
 
+### 一句话分屏和固定临时相册
+
+登录后打开「手记」，再打开「文件」，让两个窗口都留在当前桌面。在文件中手动选中一至四张普通本机照片。按 **Ctrl+Shift+K**，输入「把文件和手记左右分屏，用选中的照片做一个临时相册」。核对助手意图后点「允许本次」，再核对分屏方向和照片缩略图，确认后点「分屏并固定」。点击临时相册可换图，在撤销入口有效期间点「撤销」可同时收起临时相册并恢复原有两窗布局。
+
+测试使用两张临时生成的色块图。先用 FileManager1 显示目录，再手动全选。测试不需要开启索引。需要随镜像安装本机 Qwen3、Python MCP SDK 和对应的 ACI 组件。
+
+```bash
+disk=/mnt/h/tandem-linux/vm-login/debian13-20261228-014931-iCRXuN/tandem.qcow2
+digest=25ddc9c6c6cc194f6d269c51a6516afad6b0366e0589c9c1f51b9fe44d823a67
+sudo env TANDEM_QA_DESKTOP=layout bash tests/lab-lock.sh "$disk" "$digest"
+sudo env TANDEM_QA_DESKTOP=layout bash tests/lab-lock.sh "$disk" "$digest" gpu
+```
+
 ### 在文件中显示
 
 专用会话的文件管理器支持前台单项定位。打开 Markdown 清单的创建或归档回执，点「在文件中显示」。外部应用可以在登录用户的会话总线上调用 `org.freedesktop.FileManager1` 的 `ShowItems` 或 `ShowFolders`。只接受家目录所在本地文件系统内的可见普通文件和目录。短暂描边不会产生选区。当前手选文件、打开任务中心、显示欢迎页或锁屏时不会排队切换。
