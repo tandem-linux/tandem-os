@@ -3,6 +3,15 @@
 set -euo pipefail
 : "${root:?run build.sh image}" "${work:?}" "${here:?}"
 [[ $root == "$work/root" && -x $root/build/tandem-os/apps/desktop/tandem-os ]] || exit 2
+login_mode=${TANDEM_VM_LOGIN:-auto}
+case $login_mode in
+    sddm) test -x "$root/usr/bin/sddm-greeter-qt6" && test -x "$root/usr/bin/sddm" ||
+        { echo 'Run build.sh extras with TANDEM_VM_LOGIN=sddm first.' >&2; exit 2; } ;;
+    auto) if [[ -L $root/etc/systemd/system/display-manager.service || -e $root/etc/systemd/system/display-manager.service ]]; then
+        echo 'Use a separate build root for automatic login without a display manager.' >&2; exit 2
+    fi ;;
+    *) echo 'TANDEM_VM_LOGIN must be auto or sddm' >&2; exit 2 ;;
+esac
 case ${TANDEM_VM_INDEX_MODE:-embedded} in
     embedded|service) ;;
     *) echo 'TANDEM_VM_INDEX_MODE must be embedded or service' >&2; exit 2 ;;
@@ -82,8 +91,10 @@ if [[ ${TANDEM_GL_TOOLS:-0} == 1 ]]; then
     install -m755 "$root/build/gl-probe" "$mnt/usr/local/bin/tandem-gl-probe"
     install -Dm644 "$here/guest/70-tandem-display.rules" "$mnt/etc/udev/rules.d/70-tandem-display.rules"
     install -Dm755 "$here/guest/session.sh" "$mnt/usr/local/libexec/tandem-vm-session"
-    install -d "$mnt/etc/systemd/system/tandem-vm.service.d"
-    printf '[Service]\nExecStart=\nExecStart=/usr/local/libexec/tandem-vm-session\n' >"$mnt/etc/systemd/system/tandem-vm.service.d/20-display.conf"
+    if [[ $login_mode == auto ]]; then
+        install -d "$mnt/etc/systemd/system/tandem-vm.service.d"
+        printf '[Service]\nExecStart=\nExecStart=/usr/local/libexec/tandem-vm-session\n' >"$mnt/etc/systemd/system/tandem-vm.service.d/20-display.conf"
+    fi
 fi
 for tool in activity inbox_host.py private_aci.py checklist_apps.py rename_host.py rename_store.py intent.mjs local-assistant local_plan.py local_wish.py studio.mjs tandem-agent tandem_host.py wayland-check.sh window-demo; do
     install -m755 "$src/apps/desktop/tools/$tool" "$app/tools/"
@@ -119,8 +130,10 @@ if [[ ${TANDEM_DESKTOP_SERVICES:-0} == 1 ]]; then
     # through host devices or manufacture a simulated Bluetooth controller.
     install -d "$mnt/etc/modules-load.d"
     printf 'bluetooth\n' >"$mnt/etc/modules-load.d/90-tandem-bluetooth.conf"
-    install -d "$mnt/etc/systemd/system/tandem-vm.service.d"
-    cat >"$mnt/etc/systemd/system/tandem-vm.service.d/30-devices.conf" <<'UNITS'
+    display_unit=tandem-vm
+    if [[ $login_mode == sddm ]]; then display_unit=sddm; fi
+    install -d "$mnt/etc/systemd/system/$display_unit.service.d"
+    cat >"$mnt/etc/systemd/system/$display_unit.service.d/30-devices.conf" <<'UNITS'
 [Unit]
 Wants=bluetooth.service NetworkManager.service
 After=bluetooth.service NetworkManager.service
@@ -160,25 +173,32 @@ if [[ ${TANDEM_SAMPLES:-1} == 1 ]]; then
     done
     rmdir "$cards"
 fi
-install -m644 "$here/guest/tandem-vm.service" "$mnt/etc/systemd/system/"
+if [[ $login_mode == auto ]]; then
+    install -m644 "$here/guest/tandem-vm.service" "$mnt/etc/systemd/system/"
+fi
 if [[ ${TANDEM_VM_INDEX_MODE:-embedded} == service ]]; then
     # Enable only the VM user's socket. systemd passes the listening FD to
     # the indexer at first use. No folder or content extraction is pre-approved.
     test -x "$app/tandem-indexd" && test -x "$app/run-indexd.sh" || exit 1
     units=/usr/lib/systemd/user
-    install -d "$mnt$units" "$mnt/etc/systemd/system/tandem-vm.service.d"
+    install -d "$mnt$units"
     install -m644 "$src"/platform/systemd/tandem-indexd.{socket,service} "$mnt$units/"
     wants=/home/tandem/.config/systemd/user/sockets.target.wants
     chroot "$mnt" runuser -u tandem -- mkdir -pm700 "$wants"
     chroot "$mnt" runuser -u tandem -- ln -s "$units/tandem-indexd.socket" "$wants/"
-    printf '[Service]\nEnvironment=TANDEM_INDEX_MODE=service\n' >"$mnt/etc/systemd/system/tandem-vm.service.d/40-index.conf"
+    if [[ $login_mode == auto ]]; then
+        install -d "$mnt/etc/systemd/system/tandem-vm.service.d"
+        printf '[Service]\nEnvironment=TANDEM_INDEX_MODE=service\n' >"$mnt/etc/systemd/system/tandem-vm.service.d/40-index.conf"
+    fi
     (cd "$mnt$units" && sha256sum tandem-indexd.{socket,service}) >"$out/index-units.sha256"
 fi
 if [[ ${TANDEM_PINYIN:-0} == 1 ]]; then
     install -d -m700 -o 1000 -g 1000 "$mnt/home/tandem/.config"{,/fcitx5}
     install -m600 -o 1000 -g 1000 "$here/guest/fcitx5-profile" "$mnt/home/tandem/.config/fcitx5/profile"
-    install -d "$mnt/etc/systemd/system/tandem-vm.service.d"
-    printf '[Service]\nEnvironment=QT_IM_MODULE=fcitx\n' >"$mnt/etc/systemd/system/tandem-vm.service.d/10-pinyin.conf"
+    if [[ $login_mode == auto ]]; then
+        install -d "$mnt/etc/systemd/system/tandem-vm.service.d"
+        printf '[Service]\nEnvironment=QT_IM_MODULE=fcitx\n' >"$mnt/etc/systemd/system/tandem-vm.service.d/10-pinyin.conf"
+    fi
 fi
 if [[ -n ${TANDEM_AI_DIR:-} ]]; then
     [[ -x $app/aci-manager && -x $app/aci-mcp && -x $app/tandem-windows ]]
@@ -220,7 +240,35 @@ DIGESTS
         python3 -IB "$here/model/check-encoder.py" responses "$mnt$semantic"
     if [[ -s $out/semantic-probe.log ]]; then echo "Encoder diagnostics: $out/semantic-probe.log" >&2; fi
 fi
-ln -s ../tandem-vm.service "$mnt/etc/systemd/system/graphical.target.wants/tandem-vm.service"
+if [[ $login_mode == sddm ]]; then
+    # A real display manager and the automatic VM unit must never share a seat.
+    test ! -f "$mnt/etc/systemd/system/tandem-vm.service"
+    test ! -L "$mnt/etc/systemd/system/graphical.target.wants/tandem-vm.service"
+    test -f "$mnt/etc/pam.d/sddm"
+    test -x "$mnt/etc/sddm/wayland-session"
+    test -f "$mnt/usr/lib/systemd/system/sddm.service"
+    ln -sfnT /usr/lib/systemd/system/sddm.service "$mnt/etc/systemd/system/display-manager.service"
+    install -Dm644 "$here/guest/sddm.conf" "$mnt/etc/sddm.conf"
+    install -m644 "$here/guest/greeter.sway" "$mnt/etc/tandem-greeter.sway"
+    install -Dm755 "$here/guest/greeter.sh" "$mnt/usr/local/libexec/tandem-vm-greeter"
+    install -m755 "$here/guest/login-session.sh" "$mnt/usr/local/libexec/tandem-vm-login"
+    install -m755 "$here/guest/session.sh" "$mnt/usr/local/libexec/tandem-vm-session"
+    printf 'TANDEM_INDEX_MODE=%s\n' "${TANDEM_VM_INDEX_MODE:-embedded}" >"$mnt/etc/tandem-vm-login.conf"
+    if [[ ${TANDEM_PINYIN:-0} == 1 ]]; then
+        echo 'QT_IM_MODULE=fcitx' >>"$mnt/etc/tandem-vm-login.conf"
+    fi
+    theme=/usr/share/sddm/themes/tandem
+    install -d "$mnt$theme" "$mnt/usr/local/share/"{wayland-sessions,xsessions}
+    install -m644 "$src/platform/session/sddm"/{Main.qml,metadata.desktop,theme.conf,wallpaper-light.jpg,wallpaper-dark.jpg} "$mnt$theme/"
+    sed 's|=/opt/tandem/session/start.sh$|=/usr/local/libexec/tandem-vm-login|' \
+        "$src/platform/session/tandem.desktop" >"$mnt/usr/local/share/wayland-sessions/tandem.desktop"
+    grep -qx 'Exec=/usr/local/libexec/tandem-vm-login' "$mnt/usr/local/share/wayland-sessions/tandem.desktop"
+    (cd "$mnt" && sha256sum etc/{sddm.conf,tandem-greeter.sway,tandem-vm-login.conf} \
+        usr/local/libexec/tandem-vm-{greeter,login,session} usr/local/share/wayland-sessions/tandem.desktop \
+        usr/share/sddm/themes/tandem/*) >"$out/login.sha256"
+else
+    ln -s ../tandem-vm.service "$mnt/etc/systemd/system/graphical.target.wants/tandem-vm.service"
+fi
 ln -s /dev/null "$mnt/etc/systemd/system/getty@tty1.service"
 k=$(basename "$(readlink "$mnt/vmlinuz")")
 i=$(basename "$(readlink "$mnt/initrd.img")")

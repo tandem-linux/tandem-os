@@ -10,12 +10,14 @@ case ${1:-inbox} in
         export TANDEM_BUILD_DIR=/var/tmp/tandem-lab-build
         export TANDEM_VM_DIR=/mnt/h/tandem-linux/vm-inbox
         ;;
-    rename|preview)
+    rename|preview|login)
         export TANDEM_BUILD_DIR="/var/tmp/tandem-$1-build"
         export TANDEM_VM_DIR="/mnt/h/tandem-linux/vm-$1"
         ;;
-    *) echo 'Usage: bash build-inbox.sh [inbox|rename|preview]' >&2; exit 2 ;;
+    *) echo 'Usage: bash build-inbox.sh [inbox|rename|preview|login]' >&2; exit 2 ;;
 esac
+export TANDEM_VM_LOGIN=auto
+if [[ ${1:-inbox} == login ]]; then export TANDEM_VM_LOGIN=sddm; fi
 export TANDEM_PINYIN=1 TANDEM_GL_TOOLS=1 TANDEM_INPUT_CHECKS=1
 : "${TANDEM_EXTRAS:?Run stage-agent.sh first}"
 : "${TANDEM_AI_DIR:?Set the Debian offline model bundle directory}"
@@ -41,10 +43,10 @@ grep -q 'inbox-switch' "$app/qml/InboxSheet.qml"
 for file in RenameSession.h qml/RenameSheet.qml tools/{private_aci,checklist_apps,rename_host,rename_store}.py; do
     test -s "$app/$file"
 done
-if [[ ${1:-inbox} == preview ]]; then
+if [[ ${1:-inbox} == preview || ${1:-inbox} == login ]]; then
     export TANDEM_VM_INDEX_MODE=${TANDEM_VM_INDEX_MODE:-service}
     export TANDEM_DESKTOP_SERVICES=${TANDEM_DESKTOP_SERVICES:-1}
-    if [[ $TANDEM_DESKTOP_SERVICES == 1 || -n ${TANDEM_BGE_ARCHIVE:-}${TANDEM_CLIP_DIR:-} ]]; then bash build.sh extras; fi
+    if [[ $TANDEM_DESKTOP_SERVICES == 1 || ${TANDEM_VM_LOGIN:-} == sddm || -n ${TANDEM_BGE_ARCHIVE:-}${TANDEM_CLIP_DIR:-} ]]; then bash build.sh extras; fi
     if [[ -z ${TANDEM_LOCK_DIR:-} && -d $TANDEM_BUILD_DIR/locker ]]; then
         export TANDEM_LOCK_DIR="$TANDEM_BUILD_DIR/locker"
     fi

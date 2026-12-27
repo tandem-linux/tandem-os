@@ -67,14 +67,21 @@ set -eu
 echo "Debian $(cat /etc/debian_version) | Linux $(uname -r) | $(id -un)"
 test -S "$SWAYSOCK"
 test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
-systemctl is-active tandem-vm.service
+if test -f /etc/tandem-vm-login.conf; then
+    systemctl is-active sddm.service
+    test "$(loginctl show-seat seat0 -p ActiveSession --value)" = "$(loginctl show-user tandem -p Display --value)"
+    test "$(loginctl show-session "$(loginctl show-user tandem -p Display --value)" -p Service --value)" = sddm
+else
+    systemctl is-active tandem-vm.service
+fi
 session=$(loginctl show-user tandem -p Display --value)
 test -n "$session"
 loginctl show-session "$session" -p Active -p Class -p State -p Type -p Remote -p LockedHint
 test "$(loginctl show-session "$session" -p Type --value)" = wayland
 test "$(loginctl show-session "$session" -p Active --value)" = yes
 pgrep -ax tandem-os
-if test -f /etc/systemd/system/tandem-vm.service.d/40-index.conf; then
+if test -f /etc/systemd/system/tandem-vm.service.d/40-index.conf ||
+   grep -qsx TANDEM_INDEX_MODE=service /etc/tandem-vm-login.conf; then
     # Inspect the service activated by the desktop. A health check must not
     # start the worker or cause an otherwise unused socket to look healthy.
     sock="$XDG_RUNTIME_DIR/tandem/index.sock"
@@ -123,12 +130,37 @@ def report(result):
     sys.exit(code)
 
 
+GREETER_HEALTH = r"""
+set -eu
+test -f /etc/tandem-vm-login.conf
+systemctl is-active --quiet sddm.service
+test ! -f /etc/systemd/system/tandem-vm.service
+session=$(loginctl show-seat seat0 -p ActiveSession --value)
+test -n "$session"
+test "$(loginctl show-session "$session" -p Name --value)" = sddm
+test "$(loginctl show-session "$session" -p Type --value)" = wayland
+test "$(loginctl show-session "$session" -p Class --value)" = greeter
+test "$(loginctl show-session "$session" -p Active --value)" = yes
+pgrep -xu sddm sway >/dev/null
+pgrep -u sddm -f '^/usr/bin/sddm-greeter-qt6( |$)' >/dev/null
+echo 'SDDM Wayland login screen active. Waiting for the local user.'
+"""
+
+
+def is_login_edition():
+    return state.name == "tandem-vm-login" or os.environ.get("TANDEM_VM_LOGIN") == "sddm"
+
+
 def check():
     deadline = time.monotonic() + int(os.environ.get("TANDEM_BOOT_TIMEOUT", "100"))
     last = None
     while time.monotonic() < deadline:
         try:
             Channel("qga", 2).call("guest-ping")
+            if is_login_edition():
+                greeter = execute(["/bin/bash", "-c", GREETER_HEALTH], user=False)
+                if greeter[0] == 0:
+                    report(greeter)
             result = execute(["bash", "-c", HEALTH])
             if result[0] == 0:
                 time.sleep(2)
@@ -139,6 +171,8 @@ def check():
         except (OSError, RuntimeError) as e:
             last = str(e)
         time.sleep(1)
+    if is_login_edition():
+        sys.exit(f"No active SDDM greeter or Tandem desktop. {last}\nCheck this login VM's serial.log and '.\\login.ps1 logs'.")
     sys.exit(f"No active Tandem desktop. {last}\nCheck serial.log and 'bash vm.sh logs'.")
 
 
@@ -445,7 +479,8 @@ def sessions(load=False):
     import struct
     base = Path.home()/".local/state"
     names = {"cpu": "", "gl-lab": "-gl", "dev-cpu": "-dev", "gpu": "-gpu",
-             "inbox": "-inbox", "rename": "-rename", "preview": "-preview", "demo": "-demo"}
+             "inbox": "-inbox", "rename": "-rename", "preview": "-preview", "demo": "-demo",
+             "login": "-login"}
     extra = f'{"CPU %":>7}  {"Display":13}  ' if load else ""
     print(f'{"Edition":10} {"QEMU":15} {"KVM":4} {"RSS MiB":>8}  {extra}Session')
     rows = []
@@ -538,8 +573,9 @@ def main():
     if action == "exec" and args:
         report(execute(args))
     if action == "logs":
+        unit = "sddm.service" if is_login_edition() else "tandem-vm.service"
         report(execute(["/usr/bin/journalctl", "-b", "--no-pager", "-n", "100",
-                        "_SYSTEMD_UNIT=tandem-vm.service", "+", "_UID=1000"], user=False))
+                        "_SYSTEMD_UNIT="+unit, "+", "_UID=1000"], user=False))
     if action == "check":
         check()
     qmp = Channel("qmp")

@@ -2,6 +2,8 @@
 
 [离线试装桌面包与回退](UPDATES.md) · [升级验收记录](ACCEPTANCE.md)
 
+**开机登录版**　在此目录的 PowerShell 7 运行 `.\login.ps1`，可打开[独立的 SDDM 登录窗口](DEVELOPMENT.md#独立登录版)。账号 `tandem`，按 **F1** 查看当前镜像的初始密码，直接输入后按回车。**Ctrl+Alt+L** 锁屏，**Ctrl+Q** 注销回到登录页。关闭查看器后可用 `.\login.ps1 view` 重新连接，关机用 `.\login.ps1 stop`。此版开启 KVM，采用软件渲染，从开机起可操作。原有 GPU 体验版保持独立。
+
 **按画面找照片**　在[带图文模型的新镜像](DEVELOPMENT.md#后台索引与中文语义检索)里为自己的照片目录建立索引，按 **Ctrl+K** 输入「一只猫的脸部特写」。不必开启图片文字识别。想整理手记时，按 **Ctrl+Shift+J** 输入「找出猫的照片，整理成手记」。画面推测的候选需手动勾选。基盘仅有三张示例截图，实拍测试集单独存放。已经启动的虚拟机仍使用原基盘。
 
 **离线搜索**　在[带中文模型的预览镜像](DEVELOPMENT.md#后台索引与中文语义检索)中，打开「文件 → 图片」，在「搜索与索引」中选用当前目录，开启「图片文字」并确认。完成后按 **Ctrl+K** 搜「几时开会商量技术开发安排」，可找到样例 `会议通知.png`。清除索引会停止监听并移除缓存，原图保留。
@@ -61,7 +63,7 @@
 
 启动器读取 WSL 默认用户，解析镜像目录后立即切到普通用户，只为这个进程添加 KVM 设备组，不修改账户或设备权限。如果 PowerShell 限制执行脚本，本机 Ubuntu 默认用户的 UID 为 1000，可在此目录直接运行 `wsl.exe -d Ubuntu -u root -- bash launch.sh 1000 gui`。用 `stop` 正常关机。请先关机再切换模式。每次使用 `start`、`smoke` 或 `task-test` 都会创建独立写入层，并让 `resume` 指向最新会话。
 
-默认启用项目的 5 分钟锁屏。每份镜像的测试账户使用单独生成的密码，仅保存在构建环境 `/var/tmp/tandem-distro/<镜像目录名>.unlock`，供本机管理员需要时查看。虚拟硬盘一旦重新启动就会自动登录，适合存放演示数据。不要用它存放私人资料。
+默认启用项目的 5 分钟锁屏。每份镜像的测试账户使用单独生成的密码，初始密码文件保存在各自的 WSL 构建目录，供本机管理员需要时查看。常规开发镜像重启会自动登录，独立登录版则需要密码。所有开发镜像都保留宿主测试通道，适合存放演示数据。不要用它们存放私人资料。
 
 ## Windows 窗口
 
@@ -109,7 +111,7 @@ bash vm.sh smoke
 - 默认只构建 Qt 桌面及文件索引。打包含 Agent 的镜像前，在安装了 Rust、Go 和 Python 的普通用户环境中运行 `bash stage-agent.sh ~/vm-extras`。脚本会生成 `aci-manager`、`aci-cli`、`aci-mcp`、`tandem-windows`、`tandem-tasks`、`tandem-wish-gateway`、`cli-normalizer` 和 Python SDK。用 `TANDEM_EXTRAS=/home/用户名/vm-extras bash build.sh image` 将它们放到虚拟机的 `/opt/tandem/`。请确认该目录不含私钥或用户配置。启动后用 `.\vm.ps1 exec python3 -B /opt/tandem/sdk/python/check.py /opt/tandem` 核验 Python 与 Rust 互操作。
 - 可选环境变量包括 `TANDEM_BUILD_DIR`（专用 Linux 工作目录）、`TANDEM_VM_DIR`（成品根目录）、`TANDEM_IMAGE`（选择指定 QCOW2 文件）、`TANDEM_SAMPLES=0`（构建时不加示例图）、`TANDEM_TCG=1`（无 KVM 时使用软件模拟）、`TANDEM_BOOT_TIMEOUT`（默认 100 秒）。
 - 如要包含可选的本机模型，在构建时指定 `TANDEM_AI_DIR`，其中包含预先准备好的 Qwen3、独立 Node 和 Python 离线组件。脚本调用 `model/install.sh`，将其安装到 `/opt/tandem-ai`。只有实际安装的镜像才为桌面设置模型环境。使用 `.\vm.ps1 exec /opt/tandem/tools/local-assistant --studio --check` 做推理和生成测试，按 **Ctrl+Shift+K** 使用助手。模型自检不会申请桌面权限。
-- 此镜像供本地开发测试，使用专用普通用户自动登录，未包含 SDDM 或磁盘安装程序。KVM 下的登录、窗口和输入测试不能代替物理 GPU、多屏、电源和实体机安装验收。
+- 默认开发镜像使用专用普通用户自动登录。独立登录版另装 SDDM。两种模式均不含磁盘安装程序。物理 GPU、多屏、电源和实体机安装仍需单独验收。
 
 ## 脱离构建目录运行
 

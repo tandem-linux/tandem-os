@@ -15,7 +15,7 @@ from PIL import Image, ImageTk
 from graphics.transport import LatestFrame, compose, next_batch
 from graphics.paint import next_draw_ms, present
 
-edition = next((option for option in ("--gpu", "--gl-lab", "--inbox", "--rename", "--preview", "--demo") if option in sys.argv), "")
+edition = next((option for option in ("--gpu", "--gl-lab", "--inbox", "--rename", "--preview", "--demo", "--login") if option in sys.argv), "")
 suffix, label = {
     "--gpu": ("-gpu", "GPU · VirGL · 开发版"),
     "--gl-lab": ("-gl", "GPU · VirGL"),
@@ -23,9 +23,10 @@ suffix, label = {
     "--rename": ("-rename", "GPU · VirGL · 文件助手版"),
     "--preview": ("-preview", "GPU · VirGL · 集成预览版"),
     "--demo": ("-demo", "GPU · 新版体验   |   F1 查看初始密码"),
+    "--login": ("-login", "SDDM · 独立登录版   |   F1 查看初始密码"),
     "": ("", "QEMU"),
 }[edition]
-accelerated = bool(edition)
+accelerated = edition not in ("", "--login")
 root = tk.Tk()
 root.title("Tandem OS  ·  Debian 13  |  "+label)
 width = min(1440, root.winfo_screenwidth()-90, int((root.winfo_screenheight()-130)*1.6))
@@ -57,11 +58,11 @@ allowed = set("abcdefghijklmnopqrstuvwxyz0123456789") | set(aliases.values()) | 
 
 
 def key(code, down):
-    if edition == "--demo" and code == "f1":
+    if edition in ("--demo", "--login") and code == "f1":
         if down and code not in held:
             held.add(code)
             subprocess.Popen([sys.executable, "-B", str(Path(__file__).resolve().parent /
-                              "graphics" / "vm_help.py"), "demo"], creationflags=subprocess.CREATE_NO_WINDOW)
+                              "graphics" / "vm_help.py"), edition[2:]], creationflags=subprocess.CREATE_NO_WINDOW)
         elif not down:
             held.discard(code)
         return
@@ -104,8 +105,15 @@ def stream():
     try:
         folder = str(Path(__file__).resolve().parent)
         mode = "gpu-display" if accelerated else "display"
-        with subprocess.Popen(["wsl.exe","-d","Ubuntu","--cd",folder,"--","bash","-c",
-                'exec python3 -B vm.py "$HOME/.local/state/tandem-vm'+suffix+'" '+mode],
+        command = 'exec python3 -B vm.py "$HOME/.local/state/tandem-vm'+suffix+'" '+mode
+        if edition == "--login":
+            # Keep a second viewer from sending concurrent keyboard input.
+            command = ('s="$HOME/.local/state/tandem-vm-login"; '
+                       'exec flock -n "$s/viewer.lock" python3 -B vm.py "$s" display')
+        # Let bash expand the state path exactly once. WSL's default shell
+        # would consume $s before the login viewer assigns it.
+        with subprocess.Popen(["wsl.exe","-d","Ubuntu","--cd",folder,"--exec","bash","-c",
+                command],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 creationflags=subprocess.CREATE_NO_WINDOW) as child:
             if accelerated:
@@ -140,7 +148,8 @@ def draw():
     except queue.Empty:
         frame = None
     if frame is False:
-        screen.itemconfig(message, text="虚拟机连接已结束。可以关闭此窗口。")
+        screen.itemconfig(message, text="登录版连接已结束或查看器已打开。可以关闭此窗口。" if edition == "--login"
+                         else "虚拟机连接已结束。可以关闭此窗口。")
         return
     if frame is not None:
         if current is None:

@@ -1,8 +1,12 @@
-"""Show the current demo image's initial password locally, only on request."""
+"""Show the running image's initial password locally, only on request."""
 import re
 import subprocess
 import sys
 import tkinter as tk
+
+
+EDITIONS = {"preview": ("preview", "集成预览版"), "demo": ("preview", "新版体验"),
+            "login": ("login", "独立登录版")}
 
 
 def wsl(*args, admin=False):
@@ -15,15 +19,18 @@ def wsl(*args, admin=False):
 
 
 def image_id(edition):
-    # Always bind to the running preview, never the most recently built image.
-    if edition not in ("preview", "demo"):
+    # Always bind to the running session, never the most recently built image.
+    if edition not in EDITIONS:
         raise ValueError("Unknown edition")
+    storage = EDITIONS[edition][0]
     folder = wsl("sh", "-ec",
                  's="$HOME/.local/state/tandem-vm-$1"; '
-                 'test -S "$s/qmp.sock" && cat "$s/path"', "sh", edition)
-    match = re.fullmatch(r"/mnt/h/tandem-linux/vm-preview/(debian13-\d{8}-\d{6}-[A-Za-z0-9]{6})/run-\d{8}-\d{6}-[A-Za-z0-9]{6}", folder)
+                 'test ! -L "$s" && test ! -L "$s/qmp.sock" && test -S "$s/qmp.sock" && '
+                 'test ! -L "$s/path" && test -f "$s/path" && cat "$s/path"', "sh", edition)
+    match = re.fullmatch("/mnt/h/tandem-linux/vm-" + storage +
+                         r"/(debian13-[0-9]{8}-[0-9]{6}-[A-Za-z0-9]{6})/run-[0-9]{8}-[0-9]{6}-[A-Za-z0-9]{6}", folder)
     if not match:
-        raise ValueError("Unknown preview image")
+        raise ValueError("Unknown image")
     return match[1]
 
 
@@ -31,9 +38,11 @@ def reveal(expected, edition):
     if expected != image_id(edition):
         raise ValueError("The current session has changed")
     # This is the build's dedicated local unlock file, not a guest login query.
+    storage = EDITIONS[edition][0]
     value = wsl("sh", "-ec", 'test -f "$1" && test ! -L "$1" && '
+                'test "$(realpath -e "$1")" = "$1" && '
                 'test "$(stat -c %u:%a "$1")" = 0:600 && cat "$1"',
-                "sh", "/var/tmp/tandem-preview-build/" + expected + ".unlock", admin=True)
+                "sh", "/var/tmp/tandem-" + storage + "-build/" + expected + ".unlock", admin=True)
     if not re.fullmatch("[0-9a-f]{16}", value):
         raise ValueError("No local demo password")
     return value
@@ -41,9 +50,11 @@ def reveal(expected, edition):
 
 def main():
     edition = sys.argv[1] if len(sys.argv) > 1 else "preview"
+    if edition not in EDITIONS:
+        raise SystemExit(2)
     root = tk.Tk()
     root.withdraw()
-    root.title("Tandem OS  ·  " + ("新版体验" if edition == "demo" else "集成预览版"))
+    root.title("Tandem OS  ·  " + EDITIONS[edition][1])
     root.configure(bg="#f3f6fb")
     root.resizable(False, False)
     font = "Microsoft YaHei UI"
@@ -56,16 +67,17 @@ def main():
     root.geometry("+%d+%d" % (max(0, root.winfo_screenwidth()//2-220),
                               max(0, root.winfo_screenheight()//2-155)))
     tk.Frame(root, height=21, bg="#f3f6fb").pack()
-    label("虚拟机解锁", 16, "#172940")
+    label("登录虚拟机" if edition == "login" else "虚拟机解锁", 16, "#172940")
     try:
         expected = image_id(edition)
     except (OSError, ValueError, subprocess.SubprocessError):
         expected = None
-    label("账号  tandem    ·    初始密码" if expected else "未能确认当前运行的预览镜像", 11, "#455b78")
+    label("账号  tandem    ·    初始密码" if expected else "未能确认当前运行的镜像", 11, "#455b78")
     password = tk.Label(root, width=23, font=("Consolas", 18), text="•" * 16,
                         bg="white", fg="#102749", pady=9)
     password.pack(fill="x", padx=26, pady=12)
-    hint = label("点一下虚拟机画面，直接输入密码，再按回车。", 11, "#172940")
+    hint = label("用户名填 tandem，输入密码后按回车。" if edition == "login" else
+                 "点一下虚拟机画面，直接输入密码，再按回车。", 11, "#172940")
     label("若已改过密码，请使用新密码。", 10, "#556881")
     controls = tk.Frame(root, bg="#f3f6fb")
     controls.pack(fill="x", padx=26, pady=18)
@@ -85,7 +97,7 @@ def main():
         try:
             password.configure(text=reveal(expected, edition))
         except (OSError, ValueError, subprocess.SubprocessError):
-            hint.configure(text="未找到匹配的本地密码，请检查预览版会话。")
+            hint.configure(text="未找到匹配的本地密码，请检查当前会话。")
             return
         toggle.configure(text="隐藏密码")
         hide_timer = root.after(45000, hide)

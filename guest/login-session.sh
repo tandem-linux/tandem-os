@@ -1,0 +1,12 @@
+#!/bin/bash
+# SDDM owns PAM, the VT, seat and runtime directory. Only set VM options
+# which the automatic test session would otherwise receive from systemd.
+set -eu
+(( EUID != 0 )) && [[ ${XDG_SESSION_TYPE:-} == wayland ]] || exit 1
+export WLR_RENDERER=pixman WLR_NO_HARDWARE_CURSORS=1 LIBGL_ALWAYS_SOFTWARE=1
+export QT_QPA_PLATFORM=wayland
+set -a
+source /etc/tandem-vm-login.conf
+if [[ -f /etc/tandem-ai.env ]]; then source /etc/tandem-ai.env; fi
+set +a
+exec /usr/local/libexec/tandem-vm-session

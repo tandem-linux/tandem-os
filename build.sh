@@ -50,6 +50,11 @@ install_packages() {
 }
 extras() {
     local -a optional=()
+    if [[ ${TANDEM_VM_LOGIN:-} == sddm ]]; then
+        optional+=(sddm qt6-wayland qt6-qpa-plugins qml6-module-qtquick-controls
+                   qml6-module-qtquick-window qml6-module-qtquick-layouts
+                   qml6-module-qtquick-templates qml6-module-qtqml-workerscript)
+    fi
     if [[ -n ${TANDEM_BGE_ARCHIVE:-}${TANDEM_CLIP_DIR:-} ]]; then
         optional+=(libonnxruntime-dev)
     fi

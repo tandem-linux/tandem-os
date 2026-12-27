@@ -1,13 +1,13 @@
 #!/bin/bash
-# Debian preview only. Never open an existing session or a user credential file.
+# Debian preview or login edition only. Never open an existing session or password file.
 set -euo pipefail
 set +x
 umask 077
 ulimit -c 0
 cd -- "$(dirname -- "$0")/.."
-if [[ $# != 2 || ! $1 =~ ^/mnt/h/tandem-linux/vm-preview/debian13-[A-Za-z0-9_-]+/tandem\.qcow2$ ||
+if [[ $# != 2 || ! $1 =~ ^/mnt/h/tandem-linux/vm-(preview|login)/debian13-[A-Za-z0-9_-]+/tandem\.qcow2$ ||
       ! $2 =~ ^[0-9A-Fa-f]{64}$ ]]; then
-    echo 'Usage: bash tests/lab-lock.sh /mnt/h/tandem-linux/vm-preview/debian13-.../tandem.qcow2 EXPECTED_SHA256' >&2
+    echo 'Usage: bash tests/lab-lock.sh /mnt/h/tandem-linux/vm-{preview,login}/debian13-.../tandem.qcow2 EXPECTED_SHA256' >&2
     exit 2
 fi
 if (( EUID == 0 )); then
@@ -39,7 +39,13 @@ if info["format"]!="qcow2" or "backing-filename" in info or "data-file" in info[
 lab=/mnt/h/tandem-linux/vm-tests
 mkdir -p "$lab"
 [[ $(realpath -e "$lab") == "$lab" ]]
-out=$(mktemp -d "$lab/lock-$(date +%Y%m%d-%H%M%S)-XXXXXXXX")
+kind=lock
+export TANDEM_VM_LOGIN=auto TANDEM_VM_NETWORK=none TANDEM_VM_AUDIO=none
+if [[ $image == /mnt/h/tandem-linux/vm-login/* ]]; then
+    kind=login
+    export TANDEM_VM_LOGIN=sddm
+fi
+out=$(mktemp -d "$lab/$kind-$(date +%Y%m%d-%H%M%S)-XXXXXXXX")
 state=$(mktemp -d /tmp/tandem-qa-lock-XXXXXXXX)
 run="$state/run"
 mkdir "$run"
@@ -97,6 +103,7 @@ import time
 import zlib
 
 state,out,base=map(Path,sys.argv[1:])
+manual = os.environ["TANDEM_VM_LOGIN"] == "sddm"
 def require(ok,msg):
     if not ok:
         raise SystemExit("FAIL "+msg)
@@ -124,22 +131,36 @@ def guest(program, *args, optional=False):
     require(rc==0,"guest health, packaged locker or test-account check failed")
     return stdout.decode().strip()
 
-# Only the synthetic auto-login account of this new VM is used. No service
-# changes, account switching, clipboard, desktop agent, or shell text entry.
+# Only the synthetic account of this new overlay is used.
 guest(r"""
     test "$(hostname)" = tandem-vm
     test "$(id -u tandem)" = 1000
-    test "$(systemctl show --value -p User tandem-vm.service)" = tandem
     test -x /opt/tandem/session/tandem-lock
     test -x /usr/sbin/chpasswd
     ! pgrep -u tandem -x 'swaylock|tandem-lock' >/dev/null || exit 1
 """)
+if manual:
+    guest(vm["GREETER_HEALTH"]+r"""
+        test ! -e /home/tandem/.cache/tandem/file-index/local-v1.sqlite
+        ! pgrep -xu tandem 'tandem-os|tandem-indexd|sway' >/dev/null || exit 1
+        test "$(loginctl show-seat seat0 -p ActiveSession --value)" != ""
+        grep -qx 'Current=tandem' /etc/sddm.conf
+        grep -qx 'User=' /etc/sddm.conf
+        test ! -e /etc/systemd/system/graphical.target.wants/tandem-vm.service
+        test -x /usr/local/libexec/tandem-vm-login
+    """)
+else:
+    guest('test "$(systemctl show --value -p User tandem-vm.service)" = tandem')
 zone=guest("busctl --system get-property org.freedesktop.timedate1 /org/freedesktop/timedate1 org.freedesktop.timedate1 Timezone",optional=True)
 print("timedate1 Timezone:",zone if zone.startswith("s ") else "unavailable (optional)",flush=True)
 
 def session():
     result=guest(r"""
-        systemctl is-active --quiet tandem-vm.service
+        if test -e /etc/tandem-vm-login.conf; then
+            systemctl is-active --quiet sddm.service
+        else
+            systemctl is-active --quiet tandem-vm.service
+        fi
         session=$(loginctl show-user tandem -p Display --value)
         test "$(loginctl show-session "$session" -p Active --value)" = yes
         printf '%s %s %s\n' "$session" "$(pgrep -xu tandem sway)" "$(pgrep -xu tandem tandem-os)"
@@ -250,8 +271,69 @@ def wait_frame(name,condition,seconds=6,*,keep=True):
         save("unexpected-"+name,pixels)
     raise SystemExit("FAIL missing display state "+name)
 
-original=session()
+def click(x, y):
+    qmp.call("input-send-event",events=[
+       {"type":"abs","data":{"axis":"x","value":round(x*32767/1439)}},
+       {"type":"abs","data":{"axis":"y","value":round(y*32767/899)}}])
+    time.sleep(.18)
+    for down in [True,False]:
+        qmp.call("input-send-event",events=[{"type":"btn","data":{"button":"left","down":down}}])
+        time.sleep(.08)
+    time.sleep(.68)
+
+def sign_in(label):
+    guest(vm["GREETER_HEALTH"])
+    require(not guest("pgrep -xu tandem tandem-os",optional=True),"desktop running before login")
+    # Wait for the actual themed form, not just greeter process startup.
+    ready=wait_frame(label+"-greeter",lambda p: white(p,-94,-14,93,28)>75
+                     and white(p,-78,-70,156,35)>115 and sum(hint(p))>65,15)
+    require(white(ready,10,-14,72,28)<35,"unexpected password field contents")
+    if label=="a":
+        click(1375,30)
+        alternate=wait_frame("a-appearance",lambda p:
+            abs(sum(p[:W*3])-sum(ready[:W*3]))>W*3*38 and sum(hint(p))>65,8)
+        chord("caps_lock")
+        wait_frame("a-caps",lambda p:changed(p,alternate)>70,4)
+        chord("caps_lock")
+        wait_frame("a-caps-clear",lambda p:changed(p,alternate)<35,4,keep=False)
+        guest(vm["GREETER_HEALTH"])
+        print("PASS real greeter appearance and Caps Lock feedback",flush=True)
+    type_keys(fixture)
+    chord("ret")
+    limit=time.monotonic()+30
+    while time.monotonic()<limit:
+        rc,_,_=vm["execute"](["bash","-c",vm["HEALTH"]])
+        if rc==0:
+            break
+        time.sleep(.5)
+    else:
+        raise SystemExit("FAIL SDDM did not reach the authenticated Wayland desktop")
+    guest(r"""
+        session=$(loginctl show-user tandem -p Display --value)
+        test "$(loginctl show-session "$session" -p Class --value)" = user
+        test "$(loginctl show-session "$session" -p Service --value)" = sddm
+        test "$(loginctl show-session "$session" -p Remote --value)" = no
+        test "$(loginctl show-seat seat0 -p ActiveSession --value)" = "$session"
+        pid=$(pgrep -xu tandem tandem-os)
+        for field in TANDEM_INDEX_MODE=service TANDEM_AGENT_MODEL_DIR=/opt/tandem-ai/tandem-qwen3 QT_IM_MODULE=fcitx; do
+            grep -zFxq "$field" "/proc/$pid/environ"
+        done
+        systemctl is-active --quiet NetworkManager.service
+        pgrep -xu tandem fcitx5 >/dev/null
+    """)
+    rc,_,_=vm["execute"](["bash","-ec", """
+        systemctl --user is-active --quiet pipewire.service
+        systemctl --user is-active --quiet tandem-indexd.service
+        test -S "$XDG_RUNTIME_DIR/tandem/index.sock"
+        test -x /opt/tandem-ai/semantic/semantic-worker
+    """])
+    require(rc==0,"missing user services after login")
+    time.sleep(1.4)
+    print("PASS authenticated SDDM Wayland user, input method, audio, network and private index",flush=True)
+    return session()
+
 fixture=setup_once()
+original=sign_in("a") if manual else session()
 before=save("00-desktop",frame())
 require(not empty(before),"desktop was not ready before the shortcut")
 chord("ctrl","alt","l")
@@ -294,16 +376,6 @@ def restored(pixels):
 wait_frame("09-unlocked",restored,10)
 print("PASS authenticated return to the original compositor, desktop and active session",flush=True)
 
-def click(x, y):
-    qmp.call("input-send-event",events=[
-       {"type":"abs","data":{"axis":"x","value":round(x*32767/1439)}},
-       {"type":"abs","data":{"axis":"y","value":round(y*32767/899)}}])
-    time.sleep(.18)
-    for down in [True,False]:
-        qmp.call("input-send-event",events=[{"type":"btn","data":{"button":"left","down":down}}])
-        time.sleep(.08)
-    time.sleep(.68)
-
 click(739,828)
 save("10-settings",frame())
 click(720,284)
@@ -325,7 +397,6 @@ require(locker() and original==session(),"logind lock helper did not start")
 require(sum(night[:W*3])<sum(idle[:W*3])*.65,"dark wallpaper not selected")
 type_keys(fixture)
 wait_frame("masked-logind",lambda p:dots(p,len(fixture)),keep=False)
-del fixture
 chord("ret")
 deadline=time.monotonic()+15
 while locker():
@@ -336,4 +407,20 @@ require(original==session(),"user session was restarted after logind lock")
 wait_frame("14-logind-unlocked",lambda p:not empty(p) and
            sum(abs(a-b)>24 for a,b in zip(p[::113],day[::113]))<W*H*3/113*.12)
 print("PASS logind request, dark wallpaper, authenticated return to the same session",flush=True)
+if manual:
+    chord("ctrl","q")
+    deadline=time.monotonic()+35
+    while time.monotonic()<deadline:
+        if guest(vm["GREETER_HEALTH"],optional=True) and not guest("pgrep -xu tandem tandem-os",optional=True):
+            break
+        time.sleep(.5)
+    else:
+        raise SystemExit("FAIL logout did not return to the Wayland greeter")
+    fresh=sign_in("b")
+    require(all(old!=new for old,new in zip(original.split(),fresh.split())),
+            "expected a fresh login, compositor and desktop after logout")
+    guest("grep -Fxq 'appearance=dark' /home/tandem/.config/tandem/desktop.ini")
+    save("15-returned",frame())
+    print("PASS logout, second interactive login and persisted desktop preference",flush=True)
+del fixture
 PY

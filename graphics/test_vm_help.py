@@ -21,6 +21,27 @@ class LocalHelp(unittest.TestCase):
             self.assertEqual(read.args[-1], "/var/tmp/tandem-preview-build/" + self.example + ".unlock")
 
     @patch("vm_help.wsl")
+    def test_login_is_independent(self, wsl):
+        login_path = self.run_path.replace("vm-preview", "vm-login")
+        wsl.side_effect = [login_path, "c" * 16]
+        self.assertEqual(vm_help.reveal(self.example, "login"), "c" * 16)
+        lookup, read = wsl.call_args_list
+        self.assertEqual(lookup.args[-1], "login")
+        self.assertFalse(lookup.kwargs.get("admin"))
+        self.assertTrue(read.kwargs["admin"])
+        self.assertEqual(read.args[-1], "/var/tmp/tandem-login-build/" + self.example + ".unlock")
+        wsl.side_effect = None
+        for edition, folder in (("login", self.run_path), ("demo", login_path), ("preview", login_path),
+                                ("login", login_path.replace("Z1Ffe3", "XXYy77")),
+                                ("login", login_path + "/other")):
+            wsl.reset_mock()
+            wsl.return_value = folder
+            with self.assertRaises(ValueError):
+                vm_help.reveal(self.example, edition)
+            self.assertEqual(wsl.call_count, 1)
+            self.assertFalse(wsl.call_args.kwargs.get("admin"))
+
+    @patch("vm_help.wsl")
     def test_never_reads_after_a_switch_or_an_unknown_path(self, wsl):
         for folder in (self.run_path.replace("Z1Ffe3", "XXYy77"), self.run_path + "/other",
                        self.run_path.replace("vm-preview", "vm-dev"), "/tmp/other"):

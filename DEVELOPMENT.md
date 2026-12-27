@@ -1,6 +1,45 @@
-# GPU 候选版与中文输入
+# 本地虚拟机开发与测试
 
-所有版本均支持[离线试装、回退和切回新版](UPDATES.md)。某个版本开始使用试装后，关机再执行该版本的 `open` 会恢复所选会话。要主动新建写入层，请使用 `start`。
+自动登录各版支持[离线试装、回退和切回新版](UPDATES.md)。某个版本开始使用试装后，关机再执行该版本的 `open` 会恢复所选会话。要主动新建写入层，请使用 `start`。
+
+## 独立登录版
+
+在 Windows PowerShell 7 中进入本仓库，运行 `.\login.ps1`。首次打开会使用 `H:\tandem-linux\vm-login` 下的新写入层。以后优先连接运行中的虚拟机，已关机则恢复原来的磁盘。重新构建镜像不会替换用户手中的写入层。登录版拥有独立的 `~/.local/state/tandem-vm-login` 状态目录，和 `preview`、`demo` 的窗口、磁盘及初始密码分开。
+
+| 命令 | 行为 |
+| --- | --- |
+| `.\login.ps1 open` | 打开或恢复登录版，并启动 Windows 查看器。已打开窗口时请直接切换到该窗口 |
+| `.\login.ps1 start` | 只在首次使用时创建写入层并无窗口启动，检测到已有会话则拒绝覆盖 |
+| `.\login.ps1 view` | 仅连接已经运行的登录版 |
+| `.\login.ps1 info` | 检查 QEMU 与 KVM |
+| `.\login.ps1 check` | 检查当前活动的 SDDM 会话或已登录的用户桌面 |
+| `.\login.ps1 logs` | 读取登录版这次启动的 SDDM 和桌面用户日志 |
+| `.\login.ps1 password` | 和窗口内的 F1 一样，打开当前镜像的初始密码提示。需要主动点击才显示 |
+| `.\login.ps1 stop` | 请求正常关机。下次用 open 启动，仍需登录 |
+
+启动后单用户直接输入密码，按回车。密码已改过时用新密码。按 **Ctrl+Alt+L** 锁定，解锁后仍在原来的桌面。保存文件后按 **Ctrl+Q** 注销，重新登录会创建新会话。若登录版正在运行，关闭查看器只会断开显示。
+
+登录版使用 4 个虚拟 CPU、3 GiB 内存、KVM、virtio-vga 和软件渲染。Windows 查看器通过本机 QMP 获取画面并传递输入，不依赖已登录用户的桌面服务。默认不接入网络。启动器保留本机管理员可用的虚拟机管理通道和初始密码文件，不应把开发虚拟机当作与宿主隔离的个人数据保险箱。
+
+### 构建与复验
+
+按 [构建指引](BUILD-AGENT.md) 准备附加组件 `$out`、本地 Qwen3、[中文模型](#后台索引与中文语义检索)和[定制锁屏](#锁屏与系统时间)。下面的命令在 Ubuntu WSL 中运行。单独使用 `/var/tmp/tandem-login-build`，防止 SDDM 与自动登录单元同时占用同一座席。用于重建的专用目录可放置已生成的 `locker`，也可传入 `TANDEM_LOCK_DIR`。
+
+```bash
+sudo bash tests/lab-native.sh login
+sudo env TANDEM_VM_TIMEZONE=Asia/Shanghai TANDEM_EXTRAS="$out" \
+  TANDEM_AI_DIR="$HOME/tandem-qwen-test/debian13" \
+  TANDEM_CLIP_DIR=/mnt/h/tandem-linux/models/chinese-clip-f2690486-int8 \
+  TANDEM_BGE_ARCHIVE=/mnt/h/tandem-linux/models/bge-small-zh-v1.5-int8-1.0.0.tgz \
+  bash build-inbox.sh login
+
+# 以下为已验收的版本。重建后需替换为新镜像路径和独立核对的摘要。
+disk=/mnt/h/tandem-linux/vm-login/debian13-20261227-225115-oPz7nE/tandem.qcow2
+digest=a401362e6be18a692de3672e98717ad5c4ab9e53694f70fe1cf32777b212e52d
+sudo bash tests/lab-lock.sh "$disk" "$digest"
+```
+
+验收只在新写入层内生成临时测试密码。测试会确认登录前没有用户桌面，再验证登录页明暗切换、大小写提示、用户登录、输入法、音频和索引服务、锁屏、注销、再次登录和桌面设置持久性。不会读构建时的初始密码。
 
 ## 集成预览版
 

@@ -2,6 +2,24 @@
 
 本次在 Windows 的 Ubuntu WSL2 环境使用 QEMU 10.2.1 和 KVM，客体为 Debian 13.8 amd64、Linux 6.12.117。虚拟机从 QCOW2 自带的 EXTLINUX、内核及 initramfs 启动。默认没有网卡，未把宿主个人目录映射进虚拟机。测试使用 Qt 生成的示例图和独立写入层。
 
+## 2026-12-27 独立开机登录版
+
+[启动和构建方法](DEVELOPMENT.md#独立登录版)。两个镜像分别位于 `H:\tandem-linux\vm-login` 下。使用 SDDM `0.21.0+git20250502.4fe234b-2`、Qt 6、Wayland 和系统 PAM。QEMU 配置为 4 个虚拟 CPU、3 GiB 内存、KVM 和 virtio-vga。登录页和桌面均使用软件渲染。
+
+| 目录及桌面包版本 | tandem.qcow2 SHA-256 | tandem-desktop-vm.deb SHA-256 |
+| --- | --- | --- |
+| `debian13-20261227-223908-RI5HGC`，`4.1.0~preview21+vm20261227143916` | `07d4c1a14363a6614daab1db96432b05009d3f19bb940b33321f82e003299c9c` | `6054055b72cdf6f4c69f9e66b2f93acc257bbb216f30c4d5f0ae0a6f669660a2` |
+| `debian13-20261227-225115-oPz7nE`，`4.1.0~preview21+vm20261227145124` | `a401362e6be18a692de3672e98717ad5c4ab9e53694f70fe1cf32777b212e52d` | `1735d141a5b41c849943cf7eda3038e47bd358171775bd1a88375ba9e05ff0b5` |
+
+首次打开的窗口使用第一行镜像。已测试无窗口启动、登录前检查、正常关机、恢复原盘和 Windows 查看器接入。登录前即可读取 1440 × 900 画面，F1 按该会话的基盘定位本机密码帮助。后续构建没有替换这个会话，也没有改动另外两版的用户磁盘。第二行对应桌面提交 `c0cec43`，已在 Windows 和 WSL 核对镜像和安装包，另对照了 97 个桌面和 SDK 文件、两个索引单元和 10 个登录相关文件。
+
+以下测试位于 `H:\tandem-linux\vm-tests`。每次从独立写入层启动，只在临时客体内设置测试密码。测试结束确认虚拟机关机、临时写入层删除、基盘 SHA-256 未变。
+
+- `login-20261227-224035-o8dijGSq` 验证首版登录、锁定、注销和再次登录。补测时发现 Wayland 登录页的大小写状态没有更新，桌面锁屏的提示正常。
+- `login-20261227-225239-GL1yLZKA` 验证修订版。登录前只有 SDDM 的 Wayland 座席，没有用户桌面或索引进程。明暗外观切换成功。若键盘后端未上报状态变化，按 Caps Lock 会显示「请注意大小写」，再按一次恢复。见 `a-greeter.png`、`a-appearance.png` 和 `a-caps.png`。
+- 两次登录均检查用户座席、Fcitx 5、PipeWire、NetworkManager 与用户索引服务。未验证外网连通性或物理音频输出。快捷键与 logind 锁定后均验证密码解锁并保留原会话。锁屏输入检查包括掩码、退格、清空、大写提示和输错重试。注销后回到登录页，重新登录创建新会话并保留深色外观，见 `b-greeter.png` 和 `15-returned.png`。
+- `lock-20261227-224638-my50wTZW` 在原自动登录预览版复验锁定与解锁，两种方式都通过。
+
 ## 2026-12-27 按画面查找照片
 
 [双模型预览版](DEVELOPMENT.md#后台索引与中文语义检索)在 `H:\tandem-linux\vm-preview\debian13-20261227-222559-dqhDA2`，版本 `4.1.0~preview21+vm20261227142657`，对应桌面提交 `b18c0d0`。WSL 与 Windows 均已核对镜像及安装包，另核对了 97 个桌面及 SDK 文件、两个 systemd 用户单元与图文模型目录。模型、运行库和服务设置放在基盘内。此次为本机测试，未发布权重。

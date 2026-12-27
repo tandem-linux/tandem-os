@@ -9,7 +9,8 @@ case ${1:-inbox} in
     inbox) export TANDEM_BUILD_DIR=/var/tmp/tandem-lab-build ;;
     rename) export TANDEM_BUILD_DIR=/var/tmp/tandem-rename-build ;;
     preview) export TANDEM_BUILD_DIR=/var/tmp/tandem-preview-build ;;
-    *) echo 'Usage: bash tests/lab-native.sh [inbox|rename|preview]' >&2; exit 2 ;;
+    login) export TANDEM_BUILD_DIR=/var/tmp/tandem-login-build ;;
+    *) echo 'Usage: bash tests/lab-native.sh [inbox|rename|preview|login]' >&2; exit 2 ;;
 esac
 export TANDEM_SOURCE
 TANDEM_SOURCE=$(realpath -e ../tandem-os)
