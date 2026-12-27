@@ -121,8 +121,24 @@ FocusScope {
         MouseArea{anchors.fill:parent;acceptedButtons:Qt.AllButtons;onWheel:wheel.accepted=true}
         Item {
             id:headAndField;x:22;y:16;width:parent.width-44;height:87
-            Caption{px:23;strong:true;height:31;text:finder.launcher?"启动器":"搜索"}
-            TileButton{objectName:"finder-close";anchors.right:parent.right;y:0;symbol:"close";width:30;height:30;Accessible.name:"关闭";onClicked:desk.dismiss()}
+            Caption{id:heading;px:23;strong:true;height:31;text:finder.launcher?"启动器":"搜索"}
+            Caption {
+                id:hints;objectName:"finder-shortcuts"
+                anchors.left:heading.right;anchors.leftMargin:14
+                anchors.right:closeButton.left;anchors.rightMargin:14
+                height:31;px:12;color:desk.muted;horizontalAlignment:Text.AlignRight
+                FontMetrics {id:measure;font:hints.font}
+                text:{
+                    if(field.text || field.inputMethodComposing)return ""
+                    var keys=[]
+                    if(desk.assistantEnabled)keys.push("本机助手  Ctrl+Shift+K")
+                    if(desk.taskCenterEnabled)keys.push("任务中心  Ctrl+Shift+J")
+                    if(systemServices.lockAvailable && !systemServices.locked)keys.push("锁屏  Ctrl+Alt+L")
+                    while(keys.length && measure.advanceWidth(keys.join("     "))>width-2)keys.pop()
+                    return keys.join("     ")
+                }
+            }
+            TileButton{id:closeButton;objectName:"finder-close";anchors.right:parent.right;y:0;symbol:"close";width:30;height:30;Accessible.name:"关闭";onClicked:desk.dismiss()}
             Rectangle{
                 id:searchBox;anchors.bottom:parent.bottom;width:parent.width;height:43;radius:12
                 color:desk.dark?"#d22a3646":"#dcffffff";border.width:1;border.color:field.activeFocus?desk.accent:desk.line

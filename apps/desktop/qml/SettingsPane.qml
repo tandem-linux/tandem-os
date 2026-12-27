@@ -20,7 +20,8 @@ Item {
     function command(key){if(key==="settings"){desk.showApp("settings");return true}return false}
     readonly property var shortcuts: (desk.assistantInstalled ?
         [[desk.localPlanning?"本机助手":"本机助手（已关闭）","Ctrl + Shift + K"]] : []).concat(desk.tasks.available?
-        [["任务中心","Ctrl + Shift + J"]] : []).concat([
+        [["任务中心","Ctrl + Shift + J"]] : []).concat(systemServices.lockAvailable?
+        [["锁定屏幕","Ctrl + Alt + L"]] : []).concat([
         ["搜索","Ctrl + K"],["启动器","Alt + L"],["显示或恢复桌面","Alt + D"],
         ["任务总览","F3"],["总览中轮选窗口","Alt + Tab"],
         ["切换桌面","Ctrl + Alt + ← / →"],["移动窗口到相邻桌面","Ctrl + Alt + Shift + ← / →"],
