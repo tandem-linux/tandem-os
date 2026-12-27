@@ -2,6 +2,8 @@
 
 tandem OS 的独立 Rust ACI 工作区。可以独立构建，无需桌面图形框架、模型权重或 API 密钥。此目录可放入 tandem-os/services/aci，也可以作为独立仓库使用。
 
+第三方应用可用 [Python 标准库 SDK 与文本分组示例](sdk/python/README.md) 接入本机 Unix 套接字。指南包含 Python 和 Rust 双向调用、Qt 接入方法、权限及取消行为。
+
 ## 快速复验
 
 Debian 13 amd64 验证环境使用 Python 3.13、Rust 1.96+、Cargo、C 链接器和 dbus-daemon。Rust 代码使用 edition 2024。初次从源码构建会从 crates.io 下载 Cargo.lock 锁定的依赖。
@@ -33,6 +35,7 @@ MCP 查询依次得到不可用、0、1、2、不可用，对应文管尚未打�
 | crates/aci-manager | 注册、授权、路由、超时、取消、日志 |
 | crates/aci-cli | 本地管理和诊断工具 |
 | crates/aci-mcp | MCP stdio 服务，提供三个发现工具和一个调用工具 |
+| sdk/python | Python 3.11+ 客户端、常驻提供方、分组示例和跨语言集成测试 |
 | providers/system-* | 6 个系统提供方，默认不注册 |
 | examples/cli-* | 常驻处理和按需调用示例 |
 | providers/tandem-catalog | 查询四项桌面原型声明，单独复验见[说明](providers/tandem-catalog/README.md) |
