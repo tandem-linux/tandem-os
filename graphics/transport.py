@@ -74,19 +74,26 @@ def next_batch(events, blocking):
     # so a queued click still lands at the position at which it happened.
     batch = []
     moving = False
+    coalesce = blocking
     while len(batch) < 200:
         try:
             event = events.get(block=blocking and not batch)
         except queue.Empty:
+            # Drain already queued keys and clicks first. Only pure motion
+            # gets one coalescing window. A timed queue wait can take an
+            # entire Windows timer tick even when the timeout is just 3 ms.
+            if coalesce and moving:
+                coalesce = False
+                time.sleep(.003)
+                continue
             break
-        if blocking and not batch:
-            time.sleep(.003)
         if isinstance(event, tuple):
             if moving:
                 del batch[-2:]
             batch.extend(event)
             moving = True
         else:
+            coalesce = False
             batch.append(event)
             moving = False
     return batch

@@ -14,7 +14,7 @@ if ($args.Count -eq 1 -and $args[0] -in @('sessions','load')) {
 }
 $edition = 'dev'
 $viewerMode = '--gpu'
-if ($args.Count -and $args[0] -cin @('inbox','rename','preview')) {
+if ($args.Count -and $args[0] -cin @('inbox','rename','preview','demo')) {
     $edition = $args[0]
     $viewerMode = "--$edition"
     $args = @($args | Select-Object -Skip 1)
@@ -27,6 +27,11 @@ function Invoke-TandemGpu {
     & wsl.exe --distribution Ubuntu --user root --cd "$PSScriptRoot" -- env "TANDEM_DEV_UID=$loginUid" "TANDEM_GPU_EDITION=$edition" bash ./gpu.sh @args
 }
 if ($args.Count -eq 0) { $args = @('open') }
+if ($edition -in @('preview','demo') -and $args.Count -eq 1 -and $args[0] -eq 'password') {
+    $pythonw = Join-Path (Split-Path -Parent (Get-Command python.exe).Source) 'pythonw.exe'
+    Start-Process -FilePath $pythonw -WorkingDirectory $PSScriptRoot -ArgumentList '-B','graphics/vm_help.py',$edition -WindowStyle Normal
+    exit 0
+}
 if ($args[0] -notin @('open', 'view')) {
     Invoke-TandemGpu @args
     exit $LASTEXITCODE

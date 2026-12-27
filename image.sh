@@ -41,6 +41,17 @@ install -m755 "$src/apps/desktop"/{tandem-os,tandem-indexd,run.sh,run-indexd.sh}
 cp -r "$src/apps/desktop"/{assets,qml} "$app/"
 install -m755 "$src/platform/session"/{start.sh,desktop.sh,lock.sh} "$app/session/"
 install -m644 "$src/platform/session/sway.conf" "$app/session/"
+if [[ -n ${TANDEM_LOCK_DIR:-} ]]; then
+    locker=$(realpath -e "$TANDEM_LOCK_DIR")
+    (cd "$src/platform/session/locker" && sha256sum prepare.py tandem-face.h build.sh) | cmp - "$locker/source.sha256"
+    (cd "$locker" && sha256sum tandem-lock swaylock.LICENSE) | cmp - "$locker/binary.sha256"
+    install -m755 "$locker/tandem-lock" "$app/session/"
+    install -m644 "$locker/swaylock.LICENSE" "$app/session/"
+    test -f "$mnt/etc/pam.d/swaylock"
+    chroot "$mnt" ldd /opt/tandem/session/tandem-lock >"$mnt/tmp/lock-libraries"
+    if grep -q 'not found' "$mnt/tmp/lock-libraries"; then cat "$mnt/tmp/lock-libraries"; exit 1; fi
+    unlink "$mnt/tmp/lock-libraries"
+fi
 install -d "$app/tools/wish-model"
 install -m644 "$root"/build/wish-model/{frames.mjs,planner.mjs} "$app/tools/wish-model/"
 printf '\n# Terminal for the local development VM only.\nbindsym Mod4+Return exec foot\n' >>"$app/session/sway.conf"
@@ -85,6 +96,12 @@ chroot "$mnt" dpkg -i /tmp/payload.deb
 unlink "$mnt/tmp/payload.deb"
 printf 'tandem-vm\n' >"$mnt/etc/hostname"
 printf 'LANG=C.UTF-8\n' >"$mnt/etc/default/locale"
+if [[ -n ${TANDEM_VM_TIMEZONE:-} ]]; then
+    zone=$TANDEM_VM_TIMEZONE
+    [[ $zone =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ && -f $mnt/usr/share/zoneinfo/$zone ]]
+    grep -aq '^TZif' "$mnt/usr/share/zoneinfo/$zone"
+    ln -sfnT "/usr/share/zoneinfo/$zone" "$mnt/etc/localtime"
+fi
 printf '127.0.0.1 localhost\n127.0.1.1 tandem-vm\n::1 localhost ip6-localhost\n' >"$mnt/etc/hosts"
 : >"$mnt/etc/resolv.conf"
 : >"$mnt/etc/machine-id"

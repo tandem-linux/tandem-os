@@ -26,9 +26,35 @@ digest=92238e055beddff3a1238203a409fbaeabb821113b4f683bffed64c466578273
 sudo bash tests/lab.sh move-image "$disk" "$digest"
 ```
 
+### 锁屏与系统时间
+
+运行中的 `preview` 不会自动切换镜像。需要并排体验时，用 `.\gpu.ps1 demo open` 启动单独的「新版体验」会话。它使用同一预览版来源，拥有自己的写入层和控制通道，内存上限为 2560 MiB。仅在这个窗口内，**F1** 打开本机密码窗口，等同于 `.\gpu.ps1 demo password`。关闭查看器后会话仍然运行，用 `.\gpu.ps1 demo view` 重连，用 `.\gpu.ps1 demo stop` 正常关机。关机后若要保留改动，依次使用 `.\gpu.ps1 demo resume` 和 `.\gpu.ps1 demo view`。
+
+集成预览版 `4.1.0~preview21+vm20261227130435` 新增锁屏密码框。**Ctrl+Alt+L** 或桌面菜单可以手动锁屏。自动锁屏和系统发出的锁定请求也使用同一主题。输入密码时显示圆点，退格删除，Esc 清空，按回车解锁。大写锁定、验证中和错误会显示相应提示。首次使用时请从宿主 PowerShell 7 运行以下命令。
+
+```powershell
+.\gpu.ps1 preview password
+```
+
+小窗默认隐藏密码，点「显示密码」后最多显示 45 秒。窗口只识别当前预览会话对应的初始镜像，使用 WSL 管理员权限读取该镜像的本地初始密码，不会自动输入或写入剪贴板。若用户在客体中改过密码，请使用新密码。旧版无输入框时也可直接输入后按回车。
+
+进入「设置 → 日期与时间 → 查看详情」可查看 `org.freedesktop.timedate1` 的时区、网络校时能力和实际同步状态。预览盘的时区为 `Asia/Shanghai`，通过只更新桌面包的方式升级会保留原系统时区。默认虚拟机没有网络校时服务。
+
+在 Debian 13 构建环境中按照相邻源码的 `tandem-os/apps/desktop/SESSION.md` 生成锁屏目录，赋给 `TANDEM_LOCK_DIR`，然后在具备构建环境的 WSL 中执行以下命令。预览版默认也会查找 `/var/tmp/tandem-preview-build/locker`。缺少定制程序时构建会提示使用系统 swaylock。其他版本和时区可按需调整。
+
+```bash
+sudo env TANDEM_LOCK_DIR="$TANDEM_LOCK_DIR" TANDEM_VM_TIMEZONE=Asia/Shanghai \
+  TANDEM_EXTRAS="$out" TANDEM_AI_DIR="$HOME/tandem-qwen-test/debian13" bash build-inbox.sh preview
+disk=/mnt/h/tandem-linux/vm-preview/debian13-20261227-210428-Cvxowu/tandem.qcow2
+digest=bdfae9f89e6f35fba8b86224d2d7b582a664d91915ab2087873efe3732606961
+sudo bash tests/lab-lock.sh "$disk" "$digest"
+```
+
+锁屏验收只能针对独立预览基盘运行。测试新建临时写入层，在核对路径、摘要和实际挂载后为临时测试账户设置一次性密码。它不会读取任何 `.unlock` 文件。测试通过键盘和画面检查两次锁定与解锁，最后关机、清理临时盘并复核原盘摘要。
+
 ### 先看方案
 
-集成预览版 `4.1.0~preview21+vm20261227124619` 可以在助手里指定清单应用，也可根据当前选区或任务清单列出方案。先执行 `.\gpu.ps1 preview verify-desktop` 核对已运行会话的版本。较旧的窗口不会自动替换。需要保留已有文件时，可以用下文的[桌面包试装步骤](#从报销图片到本机待办)。要使用新版基盘，请按[新会话启动步骤](#试用局部刷新)操作。
+集成预览版 `4.1.0~preview21+vm20261227130435` 可以在助手里指定清单应用，也可根据当前选区或任务清单列出方案。先执行 `.\gpu.ps1 preview verify-desktop` 核对已运行会话的版本。较旧的窗口不会自动替换。需要保留已有文件时，可以用下文的[桌面包试装步骤](#从报销图片到本机待办)。要使用新版基盘，请按[新会话启动步骤](#试用局部刷新)操作。
 
 1. 在任务中心的「搜索与索引」里选择 `/home/tandem/Pictures`，打开图片文字识别，等三张样图完成索引。
 2. 在「文件」中手动选一张凭证，按 **Ctrl+Shift+K**，点「先看方案」再点「分析」。核对选图数量和可用选项。点「返回」会保留输入，编辑原句会取消已显示的方案。
@@ -44,8 +70,8 @@ sudo bash tests/lab.sh move-image "$disk" "$digest"
 在 Ubuntu WSL 的 `tandem-distro` 目录执行以下命令，两个测试分别新建独立写入层。`goal-image` 检查直接指定 Markdown 的短句、各审批页上的应用、回执和文件内容，`handoff-image` 检查显式要求手记和清单的原指令以及冷启动恢复。
 
 ```bash
-disk=/mnt/h/tandem-linux/vm-preview/debian13-20261227-204609-I9ioiK/tandem.qcow2
-digest=11696fb041c7a8f9d5fe43d2d916d7e574357bbf8fbe77b7d6c5fa675bf1e332
+disk=/mnt/h/tandem-linux/vm-preview/debian13-20261227-210428-Cvxowu/tandem.qcow2
+digest=bdfae9f89e6f35fba8b86224d2d7b582a664d91915ab2087873efe3732606961
 sudo bash tests/lab.sh goal-image "$disk" "$digest"
 sudo bash tests/lab.sh handoff-image "$disk" "$digest"
 ```
@@ -70,8 +96,8 @@ if ($LASTEXITCODE -ne 0) { throw '请检查 preview info，不要重复启动' }
 这条流程需要 `4.1.0~preview21+vm20261227113728` 或包含相应功能的新版桌面包。启动后运行 `.\gpu.ps1 preview verify-desktop` 核对版本。若已打开的是上一版虚拟机，`preview open` 只连接已有会话。请先保存工作、关闭查看器并正常关机。要保留已有文件，按照[试装步骤](UPDATES.md)使用 `preview` 会话和以下新包。也可在关机后用 `.\gpu.ps1 preview start`、`.\gpu.ps1 preview view` 从新基盘进入全新的体验会话。
 
 ```powershell
-$package = '/mnt/h/tandem-linux/vm-preview/debian13-20261227-204609-I9ioiK/tandem-desktop-vm.deb'
-$digest = '37f4e8cc2c38d3f2ca228df53e52dc9d87c662990056271146e1a3b9f88af1ce'
+$package = '/mnt/h/tandem-linux/vm-preview/debian13-20261227-210428-Cvxowu/tandem-desktop-vm.deb'
+$digest = 'bfc2598ef5dd0039e1c9448ce18eb00b807cd7a70eb4f83bbb98bd51442c75a4'
 .\gpu.ps1 preview stage-upgrade $package $digest
 if ($LASTEXITCODE -ne 0) { throw '请先检查 preview history' }
 .\gpu.ps1 preview open

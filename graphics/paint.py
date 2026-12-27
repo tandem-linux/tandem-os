@@ -2,6 +2,11 @@
 from PIL import Image, ImageTk
 
 
+def next_draw_ms(elapsed):
+    """Charge a GPU redraw to the 7 ms poll interval. Always yield to Tk."""
+    return max(1, 7 - int(elapsed * 1000))
+
+
 def _span(start, end, source, target):
     # Cover the bilinear filter footprint in output pixels in both directions.
     margin = (target + source - 1) // source

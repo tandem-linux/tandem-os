@@ -42,6 +42,12 @@ for file in RenameSession.h qml/RenameSheet.qml tools/{private_aci,checklist_app
     test -s "$app/$file"
 done
 if [[ ${1:-inbox} == preview ]]; then
+    if [[ -z ${TANDEM_LOCK_DIR:-} && -d $TANDEM_BUILD_DIR/locker ]]; then
+        export TANDEM_LOCK_DIR="$TANDEM_BUILD_DIR/locker"
+    fi
+    if [[ -z ${TANDEM_LOCK_DIR:-} ]]; then
+        echo 'Using the stock swaylock UI. Set TANDEM_LOCK_DIR to include the tandem theme.' >&2
+    fi
     grep -q 'previewMove(' "$app/RenameSession.h"
     grep -q 'preview_move' "$app/tools/rename_host.py"
     grep -q 'def preview_move(' "$app/tools/rename_store.py"

@@ -13,15 +13,16 @@ from pathlib import Path
 
 from PIL import Image, ImageTk
 from graphics.transport import LatestFrame, compose, next_batch
-from graphics.paint import present
+from graphics.paint import next_draw_ms, present
 
-edition = next((option for option in ("--gpu", "--gl-lab", "--inbox", "--rename", "--preview") if option in sys.argv), "")
+edition = next((option for option in ("--gpu", "--gl-lab", "--inbox", "--rename", "--preview", "--demo") if option in sys.argv), "")
 suffix, label = {
     "--gpu": ("-gpu", "GPU · VirGL · 开发版"),
     "--gl-lab": ("-gl", "GPU · VirGL"),
     "--inbox": ("-inbox", "GPU · VirGL · 待办版"),
     "--rename": ("-rename", "GPU · VirGL · 文件助手版"),
     "--preview": ("-preview", "GPU · VirGL · 集成预览版"),
+    "--demo": ("-demo", "GPU · 新版体验   |   F1 查看初始密码"),
     "": ("", "QEMU"),
 }[edition]
 accelerated = bool(edition)
@@ -56,6 +57,14 @@ allowed = set("abcdefghijklmnopqrstuvwxyz0123456789") | set(aliases.values()) | 
 
 
 def key(code, down):
+    if edition == "--demo" and code == "f1":
+        if down and code not in held:
+            held.add(code)
+            subprocess.Popen([sys.executable, "-B", str(Path(__file__).resolve().parent /
+                              "graphics" / "vm_help.py"), "demo"], creationflags=subprocess.CREATE_NO_WINDOW)
+        elif not down:
+            held.discard(code)
+        return
     if code not in allowed or down == (code in held):
         return
     (held.add if down else held.discard)(code)
@@ -124,6 +133,7 @@ def stream():
 
 def draw():
     global current, rendered, viewport
+    started = time.monotonic()
     box = None
     try:
         frame = latest.take() if accelerated else frames.get_nowait()
@@ -158,7 +168,7 @@ def draw():
             if viewport[:2] != rect[:2]:
                 screen.coords(image_id,*rect[:2])
             viewport = rect
-    root.after(7 if accelerated else 43,draw)
+    root.after(next_draw_ms(time.monotonic()-started) if accelerated else 43, draw)
 
 
 for n, name in enumerate(["left","middle","right"],1):

@@ -1,0 +1,109 @@
+"""Show the current demo image's initial password locally, only on request."""
+import re
+import subprocess
+import sys
+import tkinter as tk
+
+
+def wsl(*args, admin=False):
+    user = ["--user", "root"] if admin else []
+    return subprocess.check_output(
+        ["wsl.exe", "-d", "Ubuntu", *user, "--exec", *args],
+        stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW,
+        timeout=8, text=True, encoding="utf-8",
+    ).strip()
+
+
+def image_id(edition):
+    # Always bind to the running preview, never the most recently built image.
+    if edition not in ("preview", "demo"):
+        raise ValueError("Unknown edition")
+    folder = wsl("sh", "-ec",
+                 's="$HOME/.local/state/tandem-vm-$1"; '
+                 'test -S "$s/qmp.sock" && cat "$s/path"', "sh", edition)
+    match = re.fullmatch(r"/mnt/h/tandem-linux/vm-preview/(debian13-\d{8}-\d{6}-[A-Za-z0-9]{6})/run-\d{8}-\d{6}-[A-Za-z0-9]{6}", folder)
+    if not match:
+        raise ValueError("Unknown preview image")
+    return match[1]
+
+
+def reveal(expected, edition):
+    if expected != image_id(edition):
+        raise ValueError("The current session has changed")
+    # This is the build's dedicated local unlock file, not a guest login query.
+    value = wsl("sh", "-ec", 'test -f "$1" && test ! -L "$1" && '
+                'test "$(stat -c %u:%a "$1")" = 0:600 && cat "$1"',
+                "sh", "/var/tmp/tandem-preview-build/" + expected + ".unlock", admin=True)
+    if not re.fullmatch("[0-9a-f]{16}", value):
+        raise ValueError("No local demo password")
+    return value
+
+
+def main():
+    edition = sys.argv[1] if len(sys.argv) > 1 else "preview"
+    root = tk.Tk()
+    root.withdraw()
+    root.title("Tandem OS  ·  " + ("新版体验" if edition == "demo" else "集成预览版"))
+    root.configure(bg="#f3f6fb")
+    root.resizable(False, False)
+    font = "Microsoft YaHei UI"
+    def label(value, size, color, **kwargs):
+        widget = tk.Label(root, text=value, font=(font, size), fg=color,
+                          bg="#f3f6fb", **kwargs)
+        widget.pack(anchor="w", padx=26)
+        return widget
+
+    root.geometry("+%d+%d" % (max(0, root.winfo_screenwidth()//2-220),
+                              max(0, root.winfo_screenheight()//2-155)))
+    tk.Frame(root, height=21, bg="#f3f6fb").pack()
+    label("虚拟机解锁", 16, "#172940")
+    try:
+        expected = image_id(edition)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        expected = None
+    label("账号  tandem    ·    初始密码" if expected else "未能确认当前运行的预览镜像", 11, "#455b78")
+    password = tk.Label(root, width=23, font=("Consolas", 18), text="•" * 16,
+                        bg="white", fg="#102749", pady=9)
+    password.pack(fill="x", padx=26, pady=12)
+    hint = label("点一下虚拟机画面，直接输入密码，再按回车。", 11, "#172940")
+    label("若已改过密码，请使用新密码。", 10, "#556881")
+    controls = tk.Frame(root, bg="#f3f6fb")
+    controls.pack(fill="x", padx=26, pady=18)
+    hide_timer = None
+    def hide():
+        nonlocal hide_timer
+        if hide_timer:
+            root.after_cancel(hide_timer)
+        hide_timer = None
+        password.configure(text="•" * 16)
+        toggle.configure(text="显示密码")
+    def show():
+        nonlocal hide_timer
+        if hide_timer:
+            hide()
+            return
+        try:
+            password.configure(text=reveal(expected, edition))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            hint.configure(text="未找到匹配的本地密码，请检查预览版会话。")
+            return
+        toggle.configure(text="隐藏密码")
+        hide_timer = root.after(45000, hide)
+    toggle = tk.Button(controls, text="显示密码", command=show, width=12, font=(font, 11),
+                       bg="#2055a2", fg="white", relief="flat", pady=5)
+    toggle.pack(side="left")
+    if not expected:
+        toggle.configure(state="disabled")
+    tk.Button(controls, text="关闭", command=root.destroy, width=8, font=(font, 11),
+              bg="#e1e8f3", fg="#172940", relief="flat", pady=5).pack(side="right")
+    root.bind("<Escape>", lambda e: root.destroy())
+    root.after(600000, root.destroy)
+    root.deiconify()
+    root.lift()
+    root.attributes("-topmost", True)
+    root.after(1500, lambda: root.attributes("-topmost", False))
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

@@ -433,7 +433,7 @@ def sessions(load=False):
     import struct
     base = Path.home()/".local/state"
     names = {"cpu": "", "gl-lab": "-gl", "dev-cpu": "-dev", "gpu": "-gpu",
-             "inbox": "-inbox", "rename": "-rename", "preview": "-preview"}
+             "inbox": "-inbox", "rename": "-rename", "preview": "-preview", "demo": "-demo"}
     extra = f'{"CPU %":>7}  {"Display":13}  ' if load else ""
     print(f'{"Edition":10} {"QEMU":15} {"KVM":4} {"RSS MiB":>8}  {extra}Session')
     rows = []

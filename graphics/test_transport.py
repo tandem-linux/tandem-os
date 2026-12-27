@@ -3,6 +3,7 @@ import io
 import queue
 import struct
 import unittest
+from unittest.mock import patch
 from PIL import Image, ImageChops
 from transport import LatestFrame, compose, next_batch, read_update
 
@@ -42,6 +43,26 @@ class Transport(unittest.TestCase):
             events.put(event)
         self.assertEqual(next_batch(events, True), [3, 4, "down", 7, 8, "up", 9, 10, "ctrl"])
         self.assertEqual(next_batch(events, False), [])
+
+    def test_queued_keys_clicks_and_nonblocking_motion_do_not_wait(self):
+        with patch("transport.time.sleep") as sleep:
+            events = queue.SimpleQueue()
+            events.put("key")
+            self.assertEqual(next_batch(events, True), ["key"])
+            for e in [(1, 2), (3, 4), "down", (5, 6)]:
+                events.put(e)
+            self.assertEqual(next_batch(events, True), [3, 4, "down", 5, 6])
+            events.put((7, 8))
+            self.assertEqual(next_batch(events, False), [7, 8])
+            sleep.assert_not_called()
+
+    def test_motion_waits_once_and_keeps_the_latest_coordinates(self):
+        events = queue.SimpleQueue()
+        for p in [(1, 2), (3, 4)]:
+            events.put(p)
+        with patch("transport.time.sleep", side_effect=lambda delay: events.put((5, 6))) as sleep:
+            self.assertEqual(next_batch(events, True), [5, 6])
+            sleep.assert_called_once_with(.003)
 
     def test_burst_matches_sequential_decode(self):
         size = (1440, 900)

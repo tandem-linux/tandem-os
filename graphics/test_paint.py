@@ -5,7 +5,7 @@ import statistics
 import time
 import tkinter as tk
 from PIL import Image, ImageChops, ImageTk
-from paint import present
+from paint import next_draw_ms, present
 
 
 def check(pic, expected):
@@ -36,6 +36,7 @@ def check_scaled_updates():
 
 
 def run(source, n):
+    assert [next_draw_ms(x) for x in (0, .0001, .002, .006, .007, .018)] == [7, 7, 5, 1, 1, 1]
     root = tk.Tk()
     root.withdraw()
     canvas = tk.Canvas(root)

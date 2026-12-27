@@ -24,6 +24,14 @@ case ${TANDEM_GPU_EDITION:-dev} in
         export TANDEM_VM_DIR=/mnt/h/tandem-linux/vm-inbox
         export TANDEM_VM_STATE_DIR="$home/.local/state/tandem-vm-inbox"
         ;;
+    demo)
+        # Current preview image, separate session. Never replace the regular
+        # preview's overlay or its upgrade history when showing a new build.
+        export TANDEM_BUILD_DIR=/var/tmp/tandem-preview-build
+        export TANDEM_VM_DIR=/mnt/h/tandem-linux/vm-preview
+        export TANDEM_VM_STATE_DIR="$home/.local/state/tandem-vm-demo"
+        export TANDEM_VM_RAM=2560
+        ;;
     rename|preview)
         export TANDEM_BUILD_DIR="/var/tmp/tandem-$TANDEM_GPU_EDITION-build"
         export TANDEM_VM_DIR="/mnt/h/tandem-linux/vm-$TANDEM_GPU_EDITION"

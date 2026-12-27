@@ -2,6 +2,10 @@
 
 [离线试装桌面包与回退](UPDATES.md) · [升级验收记录](ACCEPTANCE.md)
 
+**锁屏与解锁**　在新版[集成预览版](DEVELOPMENT.md#锁屏与系统时间)按 **Ctrl+Alt+L**。点一下虚拟机窗口，输入密码，按回车解锁。账号是 `tandem`。在本目录的 Windows PowerShell 7 中运行 `.\gpu.ps1 preview password` 可打开本机初始密码窗口。每个镜像的初始密码不同，已改过密码时请使用新密码。
+
+**保留已打开的旧版**　运行 `.\gpu.ps1 demo open` 可用独立写入层打开「新版体验」。在该窗口按 **F1** 查看对应的初始密码。用完可运行 `.\gpu.ps1 demo stop` 关机。
+
 **保存可编辑清单**　在[集成预览版](DEVELOPMENT.md#先看方案)按 **Ctrl+Shift+K** 输入「把差旅报销截图保存为 Markdown 清单」。核对方案、授权范围和图片，保存清单后点「核对 Markdown」。检查完整路径和未完成项后点「确认保存」。文件在文稿目录的 `Tandem` 文件夹中。也可从已有清单进入「本机待办 → 切换应用」。
 
 **检查卡顿**　在 PowerShell 7 进入本目录，执行 `.\gpu.ps1 load` 查看各台虚拟机的 CPU、内存、显示设备、WSL 换页和可用的 NVIDIA 整卡统计。要核对集成预览版实际使用的渲染器，可执行 `.\gpu.ps1 preview renderer`。详见[诊断与启动](DEVELOPMENT.md)。

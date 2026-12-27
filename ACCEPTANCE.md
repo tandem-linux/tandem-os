@@ -2,6 +2,35 @@
 
 本次在 Windows 的 Ubuntu WSL2 环境使用 QEMU 10.2.1 和 KVM，客体为 Debian 13.8 amd64、Linux 6.12.117。虚拟机从 QCOW2 自带的 EXTLINUX、内核及 initramfs 启动。默认没有网卡，未把宿主个人目录映射进虚拟机。测试使用 Qt 生成的示例图和独立写入层。
 
+## 2026-12-27 锁屏、系统时间与 Windows 查看器
+
+[集成预览版](DEVELOPMENT.md#锁屏与系统时间)使用 `H:\tandem-linux\vm-preview\debian13-20261227-210428-Cvxowu\tandem.qcow2`，桌面版本 `4.1.0~preview21+vm20261227130435`。锁屏基于 [Debian 13 的 swaylock 源码](https://packages.debian.org/source/trixie/swaylock)编译，使用系统 PAM。打包时同时检查绘图源码、构建脚本、程序、许可证和动态库。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| tandem.qcow2 | `bdfae9f89e6f35fba8b86224d2d7b582a664d91915ab2087873efe3732606961` |
+| tandem-desktop-vm.deb | `bfc2598ef5dd0039e1c9448ce18eb00b807cd7a70eb4f83bbb98bd51442c75a4` |
+
+以下目录位于 `H:\tandem-linux\vm-tests`。
+
+| 测试目录 | 已验证内容 |
+| --- | --- |
+| `lock-20261227-210927-jbMNn4pb` | KVM，`tests/lab-lock.sh`。Ctrl+Alt+L 锁定，输入圆点、退格、Esc、大小写提示、验证中和错误重试。通过正常验证解锁后，原有桌面和合成器进程保持不变。通过设置切换深色外观，查看系统时间，再由 logind 请求锁定并重新解锁。见 `01-lock.png`、`08-retry.png`、`12-date.png`、`13-logind-lock.png`、`14-logind-unlocked.png` |
+| `display-20261227-210933-4E7utfpa` | KVM 和 VirGL，经 D3D12 使用 GTX 1660 SUPER。独立 Windows 隐藏 Tk 窗口通过正常显示通道核对 JPEG 合成和实际绘制结果。见 `02-gpu-lock.png`、`03-gpu-entry.png`、`04-gpu-reset.png` |
+
+一次性测试密码仅在临时写入层生效。两台测试机均已关机，第一台清理了临时盘并重新核对基盘 SHA-256，第二台写入层通过磁盘检查。系统总线返回 `Timezone=Asia/Shanghai`，`CanNTP`、`NTP` 和 `NTPSynchronized` 均为假，和设置页一致。已通过 logind 触发与空闲锁定共用的入口，未测试等待五分钟、实际睡眠唤醒、联网校时或物理多屏。
+
+在 Windows 隐藏窗口用 `graphics/test_pacing.py` 重放 `goal-image-20261227-204713-HXkYzE90/10-markdown-review.png`。下表为连续绘制起点的间隔中位数，单位是毫秒，每种条件采集 30 个间隔。测量包含 Tk 调度和绘制，不含虚拟机响应、传输、解码或显示器扫描。
+
+| 尺寸与刷新范围 | 固定等待 | 扣除绘制耗时 |
+| --- | ---: | ---: |
+| 1440 × 900 整屏 | 31.23 | 11.62 |
+| 1080 × 675 整屏 | 31.11 | 13.86 |
+| 1440 × 900 局部 | 15.49 | 15.41 |
+| 1080 × 675 局部 | 15.60 | 15.51 |
+
+另对比本地输入队列与版本 `a62aae8`。单独按键的合批等待中位数从 3.49 毫秒降至 0.01 毫秒以内。纯指针移动仍保留一次短等待，本次从 3.34 毫秒变为 3.32 毫秒。此数据不含客体对输入的处理。
+
 ## 2026-12-27 在助手中指定清单应用
 
 [集成预览版](DEVELOPMENT.md#先看方案)使用 `H:\tandem-linux\vm-preview\debian13-20261227-204609-I9ioiK\tandem.qcow2`，桌面版本 `4.1.0~preview21+vm20261227124619`。Windows 校验了镜像、安装包和工作区内 97 份 QML、脚本及 Python SDK 文件。两个独立写入层均以 KVM 启动，客体报告 `virgl (D3D12 (NVIDIA GeForce GTX 1660 SUPER))`。测试正常关机，写入层通过磁盘检查。
