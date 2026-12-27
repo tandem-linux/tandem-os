@@ -22,9 +22,27 @@ digest=92238e055beddff3a1238203a409fbaeabb821113b4f683bffed64c466578273
 sudo bash tests/lab.sh move-image "$disk" "$digest"
 ```
 
+### 先看方案
+
+集成预览版 `4.1.0~preview21+vm20261227120952` 既包含客体图形优化，也能根据当前选区或任务清单列出方案。先执行 `.\gpu.ps1 preview verify-desktop` 核对已运行会话的版本。较旧的窗口不会自动替换。需要保留已有文件时，可以用下文的[桌面包试装步骤](#从报销图片到本机待办)。要使用新版基盘，请按[新会话启动步骤](#试用局部刷新)操作。
+
+1. 在任务中心的「搜索与索引」里选择 `/home/tandem/Pictures`，打开图片文字识别，等三张样图完成索引。
+2. 在「文件」中手动选一张凭证，按 **Ctrl+Shift+K**，点「先看方案」再点「分析」。核对选图数量和可用选项。点「返回」会保留输入，编辑原句会取消已显示的方案。
+3. 想按主题查找时，输入「把差旅报销截图加入本机待办」。核对方案后点「本机待办」，确认本次检索的文件夹。预览后只保存清单。核对待办后点「确认创建」，交通和住宿两项才会加入待办。
+4. 当前任务清单已打开时，试试「把未完成项加入本机待办」。这条路径不需要再次查找原图。
+
+在 Ubuntu WSL 的 `tandem-distro` 目录执行以下命令，两个测试分别新建独立写入层。`goal-image` 检查省略中间步骤的短句，`handoff-image` 检查显式要求手记和清单的原指令以及冷启动恢复。
+
+```bash
+disk=/mnt/h/tandem-linux/vm-preview/debian13-20261227-200942-TNBt97/tandem.qcow2
+digest=c5f7eccb16d204ba8379f1c649da0fb55644e8a35aa95835bc64fe58f1ea7305
+sudo bash tests/lab.sh goal-image "$disk" "$digest"
+sudo bash tests/lab.sh handoff-image "$disk" "$digest"
+```
+
 ### 试用局部刷新
 
-集成预览版基盘 `debian13-20261227-195309-UUqdlZ` 包含新版画面采集程序和下文的本机待办功能。已打开的窗口和虚拟机不会自动升级。重新打开查看器可以单独使用 Windows 端的缩放优化。要同时用到虚拟机端的像素比对，需要从新基盘启动。只升级桌面包不会替换系统图形程序。
+上节的基盘以及此前的 `debian13-20261227-195309-UUqdlZ` 都包含新版画面采集程序。已打开的窗口和虚拟机不会自动升级。重新打开查看器可以单独使用 Windows 端的缩放优化。要同时用到虚拟机端的像素比对，需要从新基盘启动。只升级桌面包不会替换系统图形程序。
 
 在 `tandem-distro` 目录执行以下命令前，请保存文件并让集成预览版正常关机。新会话有独立写入层，旧文件和回执留在原会话。执行 `start` 会改变下一次 `resume` 的目标，需要继续用旧会话时请用下文的试装方法。
 
@@ -42,8 +60,8 @@ if ($LASTEXITCODE -ne 0) { throw '请检查 preview info，不要重复启动' }
 这条流程需要 `4.1.0~preview21+vm20261227113728` 或包含相应功能的新版桌面包。启动后运行 `.\gpu.ps1 preview verify-desktop` 核对版本。若已打开的是上一版虚拟机，`preview open` 只连接已有会话。请先保存工作、关闭查看器并正常关机。要保留已有文件，按照[试装步骤](UPDATES.md)使用 `preview` 会话和以下新包。也可在关机后用 `.\gpu.ps1 preview start`、`.\gpu.ps1 preview view` 从新基盘进入全新的体验会话。
 
 ```powershell
-$package = '/mnt/h/tandem-linux/vm-preview/debian13-20261227-195309-UUqdlZ/tandem-desktop-vm.deb'
-$digest = '095a403716ae1aa889f922d488264aed9e5f15c7606d62ffb4040584b0a31a18'
+$package = '/mnt/h/tandem-linux/vm-preview/debian13-20261227-200942-TNBt97/tandem-desktop-vm.deb'
+$digest = '07b81e6062c5d7c7c9bda20981a99fb40be0539ef89bdb852461124e6ec41c81'
 .\gpu.ps1 preview stage-upgrade $package $digest
 if ($LASTEXITCODE -ne 0) { throw '请先检查 preview history' }
 .\gpu.ps1 preview open
@@ -53,7 +71,7 @@ if ($LASTEXITCODE -ne 0) { throw '请先检查 preview history' }
 2. 没有选图且当前窗口并非任务清单时，点「本机待办」会填入「找出差旅报销截图，整理成手记和核对清单，再把未完成项加入本机待办」。点「分析」后核对读取范围，允许本次查找。复核两张凭证，预览并单独确认保存。
 3. 从回执点「核对本机待办」。取消后可重启，打开助手并选择「继续上次任务」。再次打开复核页，确认创建。已有任务清单处于前台时，「本机待办」示例会核对当前清单。再次查看同一份清单只查询原编号。撤销待办不会删除手记或清单。
 
-使用同样的预览版构建命令生成镜像。以下是本机 H 盘成品的独立复验命令，使用固定基盘和单独写入层。
+使用同样的预览版构建命令生成镜像。以下命令复验此前的局部刷新版，当前预览版的两组测试见[先看方案](#先看方案)。
 
 ```bash
 disk=/mnt/h/tandem-linux/vm-preview/debian13-20261227-195309-UUqdlZ/tandem.qcow2

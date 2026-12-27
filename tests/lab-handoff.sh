@@ -4,13 +4,19 @@
 set -euo pipefail
 declare -F ctl >/dev/null
 declare -F inbox_primary >/dev/null
-[[ $kind == handoff-image && $state == /tmp/tandem-lab-???????? && $out == "$lab"/handoff-image-* ]]
+[[ $kind =~ ^(handoff|goal)-image$ && $state == /tmp/tandem-lab-???????? && $out == "$lab"/"$kind"-* ]]
 capture() {
     sleep .7
     mv -- "$(ctl capture)" "$out/$1.png"
     echo "$out/$1.png"
 }
 click() { ctl click "$1" "$2"; sleep "${3:-.6}"; }
+task_action() {
+    local y=$2
+    if [[ $mode == goal ]]; then y=$(goal_primary "$1" "$2"); fi
+    echo "Task action at $1 $y"
+    click "$1" "$y" "$3"
+}
 example() {
     local tag=$1 x=$2 expected=$3
     ctl key ctrl shift k
@@ -38,7 +44,7 @@ check_handoff() {
     ctl exec python3 -B -c '
 import hashlib, json, os, re, sqlite3, sys
 from pathlib import Path
-phase, pair, created = sys.argv[1:]
+phase, pair, created, mode = sys.argv[1:]
 settings = Path(".config/tandem/desktop.ini")
 lines = settings.read_text().splitlines() if settings.is_file() else []
 def library(key, default):
@@ -58,14 +64,18 @@ result = {"notes":len(notes), "lists":len(lists)}
 if phase == "empty":
     assert not notes and not lists, "Unexpected outputs before save approval"
 else:
-    note, = notes
     doc, = lists
-    assert note["taskReceipt"] == note["id"] and not note["trashed"]
-    assert note["taskInboxRequested"] is True and doc["taskInboxRequested"] is True
-    assert doc["taskId"] == note["taskId"] and doc["taskStatus"] == "created"
-    assert note["name"] == doc["title"] and note["text"]
+    assert doc["taskInboxRequested"] is True and doc["taskStatus"] == "created"
     names = {"差旅报销-交通凭证.png","差旅报销-住宿凭证.png"}
-    assert {Path(r["path"]) for r in note["sources"]} == {Path.home()/"Pictures"/n for n in names}
+    if mode == "goal":
+        assert not notes, "The selected goal requested a checklist only"
+        note = None
+    else:
+        note, = notes
+        assert note["taskReceipt"] == note["id"] and not note["trashed"]
+        assert note["taskInboxRequested"] is True and doc["taskId"] == note["taskId"]
+        assert note["name"] == doc["title"] and note["text"]
+        assert {Path(r["path"]) for r in note["sources"]} == {Path.home()/"Pictures"/n for n in names}
     checks = [part["component"]["CheckBox"] for part in doc["components"] if "CheckBox" in part["component"]]
     assert len(checks) == 2 and all(doc["data"][c["value"]["path"]] is False for c in checks)
     labels = [c["label"]["literalString"] for c in checks]
@@ -93,7 +103,7 @@ if phase in ("created","undone"):
 else:
     assert not rows, "Inbox write without explicit confirmation"
 print(json.dumps(result,sort_keys=True))
-' "$phase" "$pair" "$created" >"$out/$tag.json"
+' "$phase" "$pair" "$created" "$mode" >"$out/$tag.json"
     echo "PASS $tag $(cat "$out/$tag.json")"
 }
 samples() {
@@ -124,43 +134,52 @@ review_inbox() {
     review_surface draft
 }
 
-ctl exec dpkg-query -W tandem-desktop-vm
-ctl exec cat /proc/sys/kernel/random/boot_id >"$out/boot-id-before"
-samples before
-capture 01-boot
-ctl key ctrl shift j
-capture 02-intent
-# Pick Pictures explicitly and enable OCR, just as in task-cycle.sh.
-click 455 536 1.3
-click 837 599
-click 238 661
-click 258 743
-click 547 482
-capture 03-pictures-ocr
-click 906 599 5
-for _ in {1..16}; do
-    if ! ctl exec pgrep -x tesseract >/dev/null; then break; fi
-    sleep 1
-done
-sleep 3
+prepare_pictures() {
+    ctl exec dpkg-query -W tandem-desktop-vm
+    ctl exec cat /proc/sys/kernel/random/boot_id >"$out/boot-id-before"
+    samples before
+    capture 01-boot
+    ctl key ctrl shift j
+    capture 02-intent
+    # Pick Pictures explicitly and enable OCR, just as in task-cycle.sh.
+    click 455 536 1.3
+    click 837 599
+    click 238 661
+    click 258 743
+    click 547 482
+    capture 03-pictures-ocr
+    click 906 599 5
+    for _ in {1..16}; do
+        if ! ctl exec pgrep -x tesseract >/dev/null; then break; fi
+        sleep 1
+    done
+    sleep 3
+}
+search_and_save() {
+    capture 04-read-approval
+    ctl exec bash -ec '
+        set -o pipefail
+        scope=$(grim -g "435,370 190x33" -s 3 - | tesseract stdin stdout -l eng --psm 7)
+        echo "Visible request folder: $scope"
+        [[ $scope == *Pictures* ]]'
+    check_handoff read-approval empty
+    task_action 990 537 3
+    capture 05-results
+    task_action 1000 634 1
+    capture 06-save-review
+    check_handoff save-review empty
+    task_action 987 691 3
+    capture 07-saved
+    check_handoff saved saved
+    review_inbox 08-inbox-review
+    check_handoff first-review draft
+}
+
+# The planner supplies a different assistant input and a separate approval.
+if [[ $mode == goal ]]; then return 0; fi
+prepare_pictures
 example 04 790 '找出差旅报销截图，整理成手记和核对清单，再把未完成项加入本机待办'
-capture 04-read-approval
-ctl exec bash -ec '
-    set -o pipefail
-    scope=$(grim -g "435,370 190x33" -s 3 - | tesseract stdin stdout -l eng --psm 7)
-    echo "Visible request folder: $scope"
-    [[ $scope == *Pictures* ]]'
-check_handoff read-approval empty
-click 990 537 3
-capture 05-results
-click 1000 634 1
-capture 06-save-review
-check_handoff save-review empty
-click 987 691 3
-capture 07-saved
-check_handoff saved saved
-review_inbox 08-inbox-review
-check_handoff first-review draft
+search_and_save
 click 461 574 1
 capture 09-cancelled
 review_surface closed

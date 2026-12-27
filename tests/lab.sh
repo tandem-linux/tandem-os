@@ -4,8 +4,8 @@
 set -euo pipefail
 cd -- "$(dirname "$0")/.."
 case ${1:-help} in
-    baseline|assistant|task|inbox|inbox-image|rename-image|move-image|handoff-image) mode=$1; shift ;;
-    *) echo 'Usage: bash tests/lab.sh {baseline|assistant|task} [qml/ tools/name ...] | inbox | {inbox-image|rename-image|move-image|handoff-image} ABSOLUTE_QCOW2 SHA256' >&2; exit 2 ;;
+    baseline|assistant|task|inbox|inbox-image|rename-image|move-image|handoff-image|goal-image) mode=$1; shift ;;
+    *) echo 'Usage: bash tests/lab.sh {baseline|assistant|task} [qml/ tools/name ...] | inbox | {inbox-image|rename-image|move-image|handoff-image|goal-image} ABSOLUTE_QCOW2 SHA256' >&2; exit 2 ;;
 esac
 if (( EUID == 0 )); then
     uid=${TANDEM_DEV_UID:-1000}
@@ -22,7 +22,7 @@ base=/mnt/h/tandem-linux/vm-dev/debian13-20261227-180509-Boqizu
 if [[ $kind == *-image ]]; then
     mode=${kind%-image}
     family=$mode
-    if [[ $mode == move || $mode == handoff ]]; then family=preview; fi
+    if [[ $mode == move || $mode == handoff || $mode == goal ]]; then family=preview; fi
     [[ $# == 2 && $1 =~ ^/mnt/h/tandem-linux/vm-$family/debian13-[a-zA-Z0-9_-]+/tandem\.qcow2$ &&
        $2 =~ ^[0-9a-fA-F]{64}$ ]] || { echo "Expected the explicit vm-$family disk path and its SHA-256." >&2; exit 2; }
     base=$(dirname "$1")
@@ -80,7 +80,7 @@ finish() {
 }
 trap finish EXIT
 trap 'exit 130' INT TERM
-if [[ $mode == inbox || $mode == handoff ]]; then source tests/lab-inbox.sh; fi
+if [[ $mode == inbox || $mode == handoff || $mode == goal ]]; then source tests/lab-inbox.sh; fi
 if [[ $kind == *-image ]]; then
     python3 -B - "$TANDEM_IMAGE" "$expected" <<'PY' | tee "$out/verified-image.txt"
 import hashlib, json, subprocess, sys
@@ -110,13 +110,18 @@ if [[ $kind == *-image ]]; then
     ctl exec bash -ec '
         cd /opt/tandem
         for file in tandem-os tools/inbox_host.py qml/InboxController.qml qml/InboxSheet.qml sdk/python/{inbox.py,check_inbox.py,INBOX.md}; do test -s "$file"; done
-        if [[ $1 == rename || $1 == move || $1 == handoff ]]; then
+        if [[ $1 == rename || $1 == move || $1 == handoff || $1 == goal ]]; then
             for file in qml/RenameSheet.qml tools/{private_aci,rename_host,rename_store}.py; do test -s "$file"; done
         fi
-        if [[ $1 == handoff ]]; then
+        if [[ $1 == handoff || $1 == goal ]]; then
             for file in qml/{LocalAgent.qml,TaskController.qml,TaskCenter.qml,TaskIntent.js,TaskPlan.js,TaskReceipts.js}; do test -s "$file"; done
             grep -q 继续上次任务 qml/LocalAgent.qml
             grep -q 核对本机待办 qml/TaskCenter.qml
+        fi
+        if [[ $1 == goal ]]; then
+            test -s qml/TaskGoal.js && test -s qml/GoalReview.qml || exit 1
+            grep -q TaskGoal.js qml/LocalAgent.qml
+            sha256sum qml/TaskGoal.js qml/GoalReview.qml
         fi
         report=$(dpkg --verify tandem-desktop-vm)
         [[ -z $report ]] || { echo "$report"; exit 1; }' -- "$mode"
@@ -139,6 +144,8 @@ case $mode in
         source tests/lab-rename.sh ;;
     handoff)
         source tests/lab-handoff.sh ;;
+    goal)
+        source tests/lab-goal.sh ;;
     assistant|task|inbox)
         source tests/task-cycle.sh ;;
 esac
