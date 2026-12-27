@@ -431,7 +431,7 @@ Item {
                         details.audio?"点「刷新」查看输出设备。":
                         !details.available?"请检查设备或系统服务。":
                         !details.on?"开启"+details.title+"后即可查找。":
-                        details.wifi?"点「扫描」查看附近可用的无线网络。":"点「扫描」查找可配对的设备。"
+                        details.wifi?"点「扫描」连接附近网络，或断开当前连接。":"点「扫描」查找可配对的设备。"
                     width:parent.width;px:13;color:desk.muted;wrapMode:Text.Wrap;elide:Text.ElideNone
                 }
             }

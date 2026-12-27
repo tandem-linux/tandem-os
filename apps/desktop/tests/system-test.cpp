@@ -37,8 +37,11 @@ struct Fixture : QDBusVirtualObject {
     bool deviceServer=false;
     bool paired=false,connected=false,deny=false;
     QByteArray ssid="Tandem guest";
+    QString active="/active",ap="/ap",station="/devices/wlan";
+    int deactivations=0,disconnectReads=0;
+    bool deferDisconnect=false,holdConnection=false;
     QDBusObjectPath activeAccessPoint() const {
-        return QDBusObjectPath(deviceServer && activations ? "/guest" : "/ap");
+        return QDBusObjectPath(active=="/" ? "/" : ap);
     }
     QVariantMap headset() const {
         return {{"Alias","Test headset"},{"Address","01:02:03:04:05:06"},{"RSSI",short(-40)},
@@ -71,7 +74,7 @@ struct Fixture : QDBusVirtualObject {
                 QJsonObject state{{"wifi",wifi},{"bluetooth",bluetooth},{"scans",scans},
                     {"btStarts",btStarts},{"btStops",btStops},{"wifiSets",wifiSets},{"btSets",btSets},
                     {"deny",deny},{"denied",denied},{"activations",activations},{"paired",paired},
-                    {"connected",connected},{"locked",locked}};
+                    {"connected",connected},{"locked",locked},{"deactivations",deactivations}};
                 return send(QString::fromUtf8(QJsonDocument(state).toJson(QJsonDocument::Compact)));
             }
             if (method=="Deny" && m.signature()=="b") {
@@ -89,7 +92,7 @@ struct Fixture : QDBusVirtualObject {
             return bus.send(m.createErrorReply(QDBusError::InvalidArgs,"Invalid device test command"));
         }
         // Refuse new device operations, but allow ongoing discovery to stop.
-        if (deny && (method=="RequestScan" || method=="StartDiscovery" || method=="Set" ||
+        if (deny && (method=="RequestScan" || method=="StartDiscovery" || method=="Set" || method=="DeactivateConnection" ||
                      method=="Pair" || method=="Connect" || method=="AddAndActivateConnection2")) {
             ++denied;
             return bus.send(m.createErrorReply(QDBusError::AccessDenied,"test"));
@@ -111,8 +114,11 @@ struct Fixture : QDBusVirtualObject {
                 return send(QVariantMap{{"DeviceType",uint(1)},{"State",uint(20)},{"Managed",false}});
             if (iface=="org.freedesktop.NetworkManager.Device" && m.path()=="/devices/wired")
                 return send(QVariantMap{{"DeviceType",uint(1)},{"State",uint(ethernetState)},{"Interface","enp0s4"}});
-            if (iface=="org.freedesktop.NetworkManager.Device")
-                return send(QVariantMap{{"DeviceType",uint(2)},{"State",uint(100)}});
+            if (iface=="org.freedesktop.NetworkManager.Device") {
+                if (deactivations) ++disconnectReads;
+                return send(QVariantMap{{"DeviceType",uint(2)},{"State",uint(active=="/"?30:100)},{"Managed",true},
+                            {"ActiveConnection",QVariant::fromValue(QDBusObjectPath(active))}});
+            }
             if (iface=="org.freedesktop.NetworkManager.Device.Wireless") {
                 QList<QDBusObjectPath> points{QDBusObjectPath("/guest"),QDBusObjectPath("/bad")};
                 return send(QVariantMap{{"LastScan",qlonglong(scans)},{"AccessPoints",QVariant::fromValue(points)},
@@ -122,8 +128,15 @@ struct Fixture : QDBusVirtualObject {
                 return send(QVariantMap{{"Ssid",m.path()=="/bad"?QByteArray("bad\nname"):ssid},
                             {"HwAddress","00:11:22:33:44:55"},{"Strength",uchar(74)},{"Flags",uint(1)},
                             {"RsnFlags",uint(0x100)},{"WpaFlags",uint(0)}});
-            if (iface=="org.freedesktop.NetworkManager.Connection.Active")
-                return send(QVariantMap{{"State",uint(2)},{"SpecificObject",QVariant::fromValue(QDBusObjectPath("/guest"))}});
+            if (iface=="org.freedesktop.NetworkManager.Connection.Active") {
+                QList<QDBusObjectPath> devices{QDBusObjectPath(station)};
+                QVariantMap connection{{"State",uint(2)},{"SpecificObject",QVariant::fromValue(QDBusObjectPath("/guest"))},
+                                       {"Devices",QVariant::fromValue(devices)},{"Type","802-11-wireless"}};
+                if (!holdConnection) return send(connection);
+                m.setDelayedReply(true);
+                held.append(m.createReply(connection));
+                return true;
+            }
             if (iface=="org.bluez.Device1") return send(headset());
             if (iface=="org.freedesktop.login1.Manager") {
                 VERIFY(m.path()=="/org/freedesktop/login1");
@@ -155,14 +168,27 @@ struct Fixture : QDBusVirtualObject {
             const auto security=profile.value("802-11-wireless-security");
             VERIFY(options.value("persist")=="volatile");
             VERIFY(profile.value("connection").value("autoconnect")==false);
+            const auto *account=getpwuid(getuid());
+            VERIFY(account);
+            VERIFY(profile.value("connection").value("permissions").toStringList()==
+                   QStringList{QStringLiteral("user:%1:").arg(QString::fromLocal8Bit(account->pw_name))});
             VERIFY(profile.value("802-11-wireless").value("ssid").toByteArray()==ssid);
             VERIFY(security.value("key-mgmt")=="wpa-psk"&&security.value("psk-flags").toUInt()==2&&!security.contains("psk"));
             VERIFY(args[1].value<QDBusObjectPath>().path()=="/devices/wlan");
             VERIFY(args[2].value<QDBusObjectPath>().path()=="/guest");
-            ++activations;
+            ++activations;active="/active";ap="/guest";
             return bus.send(m.createReply(QVariantList{QVariant::fromValue(QDBusObjectPath("/profile")),
                     QVariant::fromValue(QDBusObjectPath("/active")),QVariantMap{}}));
         }
+        if (method=="DeactivateConnection") {
+            VERIFY(m.path()=="/org/freedesktop/NetworkManager" && m.interface()=="org.freedesktop.NetworkManager");
+            VERIFY(m.signature()=="o" && !m.isInteractiveAuthorizationAllowed());
+            VERIFY(active=="/active" && m.arguments().first().value<QDBusObjectPath>().path()==active);
+            ++deactivations;
+            if (!deferDisconnect) active="/";
+            return done();
+        }
+        VERIFY(method!="Disconnect");
         if (method=="StartDiscovery") {++btStarts;return done();}
         if (method=="StopDiscovery") {++btStops;return done();}
         if (method=="Pair") {VERIFY(!paired);paired=true;return done();}
@@ -764,14 +790,64 @@ int main(int argc,char **argv) {
     VERIFY(backend.activations==0&&api.deviceStatus().contains("变化"));
     scan("wifi");
     api.chooseDevice(old,0,-1);VERIFY(!api.deviceBusy());
-    api.chooseDevice(generation(),0,-1);WAIT(!api.deviceBusy());
+    const int connectGeneration=generation();
+    api.chooseDevice(connectGeneration,0,-1);WAIT(!api.deviceBusy());
     VERIFY(backend.activations==1&&api.deviceStatus().contains("已连接"));
+    VERIFY(api.deviceRows().size()==1 && api.deviceRows().first().toMap().value("action")=="断开");
+    api.chooseDevice(connectGeneration,0,-1);
+    VERIFY(!api.deviceBusy() && generation()!=connectGeneration);
     backend.deny=true;
     api.browseDevices("wifi");WAIT(!api.deviceBusy());
     VERIFY(api.deviceRows().isEmpty()&&api.deviceStatus().contains("权限"));
     VERIFY(backend.denied==1);
     backend.deny=false;
     qInfo()<<"Wi-Fi scan, volatile connection, stale target and denied permission: OK";
+    auto connectedRow=[&]{
+        WAIT(api.windowSessionActive());
+        scan("wifi");
+        VERIFY(api.deviceRows().first().toMap().value("action")=="断开");
+    };
+    auto staleLink=[&]{
+        api.chooseDevice(generation(),0,-1);WAIT(!api.deviceBusy());
+        VERIFY(api.deviceRows().isEmpty() && api.deviceStatus().contains("变化") && !backend.deactivations);
+    };
+    connectedRow();backend.ap="/other";staleLink();backend.ap="/guest";
+    connectedRow();backend.station="/devices/other";staleLink();backend.station="/devices/wlan";
+    connectedRow();backend.ssid="Renamed";staleLink();backend.ssid="Changed";
+    for (const QString mode:{"close","lock","replace"}) {
+        connectedRow();
+        backend.holdConnection=true;
+        api.chooseDevice(generation(),0,-1);
+        WAIT(!backend.held.isEmpty());
+        if (mode=="close") api.releaseDevices();
+        if (mode=="lock") {backend.locked=true;api.refresh();WAIT(api.locked());}
+        if (mode=="replace") backend.active="/replacement"; // Same AP, new connection during verification.
+        backend.holdConnection=false;
+        VERIFY(bus.send(backend.held.takeFirst()));
+        WAIT(!api.deviceBusy());
+        VERIFY(!backend.deactivations && api.deviceRows().isEmpty());
+        if (mode=="replace") VERIFY(api.deviceStatus().contains("变化"));
+        else VERIFY(api.devicePage().isEmpty());
+        backend.active="/active";backend.locked=false;api.refresh();
+    }
+    connectedRow();backend.deny=true;
+    api.chooseDevice(generation(),0,-1);WAIT(!api.deviceBusy());
+    VERIFY(!backend.deactivations && api.deviceStatus().contains("权限") && backend.active=="/active");
+    backend.deny=false;
+    connectedRow();backend.deferDisconnect=true;
+    const int disconnectGeneration=generation();
+    api.chooseDevice(disconnectGeneration,0,-1);
+    api.chooseDevice(disconnectGeneration,0,-1);
+    WAIT(backend.disconnectReads>0);
+    VERIFY(api.deviceBusy() && !api.deviceStatus().contains("已断开"));
+    backend.active="/";
+    WAIT(!api.deviceBusy() && api.wifiStatus().contains("未连接"));
+    VERIFY(api.deviceStatus()=="已断开 Changed" && api.deviceRows().isEmpty());
+    api.chooseDevice(disconnectGeneration,0,-1);
+    VERIFY(backend.deactivations==1 && backend.activations==1 && !backend.wifiSets && backend.wifi && api.wifi());
+    scan("wifi");
+    VERIFY(api.deviceRows().first().toMap().value("action")=="连接");
+    qInfo()<<"Wi-Fi disconnect: target binding, cancel, lock, denied permission, no radio toggle, delayed readback: OK";
     scan("bluetooth");WAIT(backend.btStarts==backend.btStops);
     api.chooseDevice(generation(),0,-1);WAIT(!api.deviceBusy()&&backend.paired);
     scan("bluetooth");api.chooseDevice(generation(),0,-1);WAIT(!api.deviceBusy()&&backend.connected);

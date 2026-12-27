@@ -11,7 +11,7 @@
 | 功能 | 数据与控制来源 | 可用范围 |
 | --- | --- | --- |
 | 有线网络 | 系统总线的 NetworkManager | 在设置中显示网卡名称和链路状态，优先显示已连接的接口。链路连接只表示本地网络就绪，互联网可能不可用。 |
-| 无线网络 | 系统总线的 NetworkManager | 显示第一块无线网卡的状态与已连接的 SSID，切换全局无线开关。可在详情或设置中扫描和发起临时连接。 |
+| 无线网络 | 系统总线的 NetworkManager | 显示第一块无线网卡的状态与已连接的 SSID，切换全局无线开关。可在详情或设置中扫描、发起临时连接或单独断开。 |
 | 蓝牙 | 系统总线的 BlueZ | 读取首个适配器的电源状态与连接数，切换该适配器。可在详情或设置中扫描、配对或连接已配对设备。 |
 | 输出音量 | 优先使用 WirePlumber 的 wpctl，回退到 PulseAudio 或兼容服务的 pactl | 调节默认输出 0–100%。点击控制中心的扬声器图标可切换静音。「设置」也有独立静音开关。 |
 | 屏幕亮度 | Linux backlight 接口 | 选择内核暴露的背光设备，优先固件接口。直接有写权限时设置亮度，否则通过活动会话的 logind SetBrightness 请求。范围 1–100%。外接屏另在设置中操作。 |
@@ -30,7 +30,9 @@
 
 开启无线网络，点击「扫描 Wi-Fi」。程序向 NetworkManager 请求扫描并等待 LastScan 变化，最多读取前 64 个接入点。同名同安全类型的网络优先显示当前连接，其次为信号较强的接入点。隐藏、空白或无法安全显示的名称会跳过。列表标明开放或加密状态。点击「连接」可能中断现有网络，提交前会再次核对网卡、SSID、接入点地址和安全类型。
 
-使用 AddAndActivateConnection2 发起临时连接，关闭自动重连，配置存续方式为 volatile，断开后由 NetworkManager 清理。支持开放网络、WPA 个人版、SAE 和 OWE。企业认证、旧式 WEP 及需要预设证书的网络请使用系统网络管理工具。
+新建连接时，桌面按当前用户编号查找登录名，设置仅该用户可用的 [permissions](https://networkmanager.dev/docs/api/latest/settings-connection.html)，关闭自动重连。无法确认用户时停止。通过 [AddAndActivateConnection2](https://networkmanager.dev/docs/api/latest/gdbus-org.freedesktop.NetworkManager.html) 指定 `volatile`，断开后由 NetworkManager 清理。支持开放网络、WPA 个人版、SAE 和 OWE。企业认证、旧式 WEP 及需要预设证书的网络请使用系统网络管理工具。
+
+「断开」只针对这一行的活动连接，无线总开关保持开启。操作前核对 NetworkManager 服务实例、网卡、接入点与当前连接。漫游、换网或服务重启后请重新扫描。桌面只在系统确认已断开后显示成功。此操作不会删除系统已保存的网络，也不会阻止其他配置自动联网。
 
 个人版密码使用 NOT_SAVED 标志。需要输入时，密码只在已注册的 NetworkManager Secret Agent 窗口中处理。tandem 不接收、不保存密码，也不会把密码传给命令行。缺少系统密码代理或 polkit 代理时，加密网络可能连接失败。程序读取活动连接的状态与接入点后再显示已连接，不验证互联网连通性。
 

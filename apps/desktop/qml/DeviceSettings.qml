@@ -23,7 +23,7 @@ Column {
     readonly property bool busy:systemServices.deviceBusy
     spacing:9
     Component.onDestruction: release()
-    onVisibleChanged: if (!visible && compact) release()
+    onVisibleChanged: if (!visible && (compact || page==="wifi")) release()
 
     RowLayout{
         visible: !devices.compact

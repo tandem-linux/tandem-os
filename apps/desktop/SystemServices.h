@@ -20,6 +20,8 @@
 #include <functional>
 #include <memory>
 #include <algorithm>
+#include <pwd.h>
+#include <unistd.h>
 
 using TandemInterfaces = QMap<QString,QVariantMap>;
 using TandemDevices = QMap<QDBusObjectPath,TandemInterfaces>;
@@ -166,6 +168,7 @@ public:
     }
     Q_INVOKABLE void setWifi(bool enabled) {
         if (!wifiAvailable()) return fail(wifiStatus());
+        if (devicePage()=="wifi") releaseDevices();
         setRadio(nm,nmPath,nm,"WirelessEnabled",enabled);
     }
     Q_INVOKABLE void setBluetooth(bool enabled) {
@@ -199,7 +202,8 @@ public:
         if (target.action.isEmpty()) return;
         put("deviceBusy",true);
         put("deviceStatus","正在核对设备…");
-        if (devicePage()=="wifi") connectNetwork(generation,target);
+        if (devicePage()=="wifi" && !target.connection.isEmpty()) disconnectNetwork(generation,target);
+        else if (devicePage()=="wifi") connectNetwork(generation,target);
         else if (devicePage()=="bluetooth") pairDevice(generation,target);
         else if (devicePage()=="audio") selectOutput(generation,target);
         else setDisplay(generation,target,level);
@@ -614,6 +618,7 @@ private:
     // object paths, addresses, EDID and raw SSID bytes stay in this process.
     struct Target {
         QString path,parent,label,detail,action,address,security;
+        QString owner,connection; // Only for disconnect. Never follow a replacement NM or connection.
         QByteArray identity;
         int strength=-1,value=-1,maximum=-1;
     };
@@ -690,7 +695,8 @@ private:
             auto active=m.value("ActiveAccessPoint").value<QDBusObjectPath>().path();
             if (paths.isEmpty()) return showDevices("未发现可用网络");
             auto left=std::make_shared<int>(paths.size());
-            for (auto p:paths) all(system,nm,p.path(),nm+".AccessPoint",[this,gen,dev,active,p,left](Reply data){
+            const QString owner=r.service();
+            for (auto p:paths) all(system,owner,p.path(),nm+".AccessPoint",[this,gen,dev,active,p,left,owner](Reply data){
                 if (gen!=discovery) return;
                 Target t=network(p.path(),dev,map(data));
                 if (!t.label.isEmpty()) {
@@ -704,8 +710,88 @@ private:
                 }
                 if (--*left) return;
                 std::sort(targets.begin(),targets.end(),[](const Target &a,const Target &b){return a.strength>b.strength;});
-                showDevices(targets.isEmpty()?"未发现可显示的网络":"仅本次连接。密码由系统认证窗口处理。");
+                if (targets.isEmpty()) return showDevices("未发现可显示的网络");
+                if (targets.first().path!=active) return showDevices("仅本次连接。密码由系统认证窗口处理。");
+                all(system,owner,dev,nm+".Device",[this,gen,owner](Reply device){
+                    if (gen!=discovery) return;
+                    const auto d=map(device);
+                    const QString current=d.value("ActiveConnection").value<QDBusObjectPath>().path();
+                    if (!activeWireless(d) || current.size()<2 || !owner.startsWith(':'))
+                        return wifiResult("无法核对当前连接，请重新扫描");
+                    enableDisconnect(targets.first(),owner,current);
+                    showDevices("断开当前连接不会关闭 Wi-Fi。");
+                });
             });
+        });
+    }
+    static bool activeWireless(const QVariantMap &d) {
+        return d.value("DeviceType").toInt()==2 && d.value("Managed").toBool() && d.value("State").toInt()==100;
+    }
+    static void enableDisconnect(Target &t,const QString &owner,const QString &connection) {
+        t.owner=owner;t.connection=connection;
+        t.detail="已连接";t.action="断开";
+    }
+    void wifiResult(const QString &status) {
+        ++discovery;
+        targets.clear();
+        readWifi();
+        showDevices(status);
+    }
+    void disconnectNetwork(int gen,Target t) {
+        checkWindowSession([this,gen,t](bool allowed){
+            if (gen!=discovery) return;
+            if (!allowed) return wifiResult("请在已解锁的本机登录会话中操作");
+            // Recheck the radio's AP, AP identity and connection in parallel.
+            // Only after all three agree, reread Device.ActiveConnection.
+            auto left=std::make_shared<int>(3);
+            auto checked=[this,gen,t,left,epoch=reviewEpoch](bool match){
+                if (gen!=discovery) return;
+                if (!match) return wifiResult("连接已变化，请重新扫描");
+                if (--*left) return;
+                all(system,t.owner,t.parent,nm+".Device",[this,gen,t,epoch](Reply r){
+                    if (gen!=discovery) return;
+                    const auto d=map(r);
+                    if (epoch!=reviewEpoch || !windowSessionActive()) return releaseDevices();
+                    if (!wifi() || wifiDevice!=t.parent || !activeWireless(d) ||
+                        d.value("ActiveConnection").value<QDBusObjectPath>().path()!=t.connection)
+                        return wifiResult("连接已变化，请重新扫描");
+                    // Never use Device.Disconnect: it could drop another connection.
+                    put("deviceStatus","正在断开…");
+                    call(system,t.owner,nmPath,nm,"DeactivateConnection",
+                         {QVariant::fromValue(QDBusObjectPath(t.connection))},[this,gen,t](Reply result){
+                        if (gen!=discovery) return;
+                        if (!ok(result)) return wifiResult("断开失败 · "+error(result));
+                        confirmDisconnected(gen,t,12);
+                    },10000);
+                });
+            };
+            all(system,t.owner,t.parent,nm+".Device.Wireless",[checked,t](Reply r){
+                checked(map(r).value("ActiveAccessPoint").value<QDBusObjectPath>().path()==t.path);
+            });
+            all(system,t.owner,t.path,nm+".AccessPoint",[checked,t](Reply r){
+                const auto now=network(t.path,t.parent,map(r));
+                checked(now.identity==t.identity && now.address==t.address && now.security==t.security);
+            });
+            all(system,t.owner,t.connection,nm+".Connection.Active",[checked,t](Reply r){
+                const auto c=map(r);
+                const auto devs=decode<QList<QDBusObjectPath>>(c.value("Devices"));
+                checked(c.value("Type")=="802-11-wireless" && c.value("State").toInt()==2 &&
+                        c.value("SpecificObject").value<QDBusObjectPath>().path()==t.path &&
+                        devs.size()==1 && devs.first().path()==t.parent);
+            });
+        });
+    }
+    void confirmDisconnected(int gen,Target t,int remaining) {
+        if (gen!=discovery) return;
+        all(system,t.owner,t.parent,nm+".Device",[this,gen,t,remaining](Reply r){
+            if (gen!=discovery) return;
+            const auto d=map(r);
+            const QString active=d.value("ActiveConnection").value<QDBusObjectPath>().path();
+            if (wifiDevice!=t.parent || d.value("DeviceType").toInt()!=2 ||
+                (active!=t.connection && active!="/")) return wifiResult("连接已变化，请重新扫描");
+            if (active=="/" && d.value("State").toInt()==30) return wifiResult("已断开 "+t.label);
+            if (!remaining) return wifiResult("系统尚未确认断开，请重新扫描");
+            QTimer::singleShot(250,this,[this,gen,t,remaining]{confirmDisconnected(gen,t,remaining-1);});
         });
     }
     void connectNetwork(int gen,Target t) {
@@ -714,8 +800,15 @@ private:
             auto now=network(t.path,t.parent,map(r));
             if (!wifi()||wifiDevice!=t.parent||now.identity!=t.identity||now.address!=t.address||now.security!=t.security)
                 return showDevices("网络已变化，请重新扫描");
+            // NetworkManager treats profiles without permissions as system-wide,
+            // even when they live only for the duration of this connection.
+            const auto *account=getpwuid(getuid());
+            const auto name=account ? QString::fromLocal8Bit(account->pw_name) : QString();
+            if (name.isEmpty() || name.contains(':') || name.contains(QChar::ReplacementCharacter))
+                return showDevices("无法确认当前用户，请重新登录");
             TandemInterfaces profile;
-            profile["connection"]={{"type","802-11-wireless"},{"autoconnect",false}};
+            profile["connection"]={{"type","802-11-wireless"},{"autoconnect",false},
+                                   {"permissions",QStringList{QStringLiteral("user:%1:").arg(name)}}};
             profile["802-11-wireless"]={{"ssid",t.identity}};
             if (!t.security.isEmpty()) {
                 auto &sec=profile["802-11-wireless-security"];
@@ -730,13 +823,15 @@ private:
                     if (gen!=discovery) return;
                     const auto active=result.arguments().value(1).value<QDBusObjectPath>().path();
                     if (!ok(result)||active.size()<2) return showDevices("连接请求失败 · "+error(result));
-                    checkNetwork(gen,t,active,90);
+                    auto target=t;
+                    target.owner=result.service();
+                    checkNetwork(gen,target,active,90);
                 },90000,true);
         });
     }
     void checkNetwork(int gen,Target t,const QString &active,int retries) {
         if (gen!=discovery) return;
-        all(system,nm,active,nm+".Connection.Active",[this,gen,t,active,retries](Reply r){
+        all(system,t.owner,active,nm+".Connection.Active",[this,gen,t,active,retries](Reply r){
             if (gen!=discovery) return;
             const auto data=map(r);
             const int status=data.value("State").toInt();
@@ -745,6 +840,9 @@ private:
                 readWifi();targets.clear();
                 if (data.value("SpecificObject").value<QDBusObjectPath>().path()!=t.path)
                     return showDevices("网络状态已变化，请刷新");
+                ++discovery; // The old Connect button must never become a Disconnect action.
+                targets.append(t);
+                enableDisconnect(targets.first(),t.owner,active);
                 return showDevices("已连接 "+t.label);
             }
             if (retries<=0) return showDevices("系统尚未确认连接，请检查无线网络状态");
