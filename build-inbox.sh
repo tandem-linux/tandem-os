@@ -1,0 +1,27 @@
+#!/bin/bash
+# Self-contained Debian disk for the Inbox edition. The previous development
+# disk, its resume pointer and every running viewer retain their own state.
+set -euo pipefail
+cd -- "$(dirname "$0")"
+[[ $EUID == 0 ]] || { echo 'Use root in Ubuntu WSL.' >&2; exit 2; }
+mountpoint -q /mnt/h
+export TANDEM_BUILD_DIR=/var/tmp/tandem-lab-build
+export TANDEM_VM_DIR=/mnt/h/tandem-linux/vm-inbox
+export TANDEM_PINYIN=1 TANDEM_GL_TOOLS=1 TANDEM_INPUT_CHECKS=1
+: "${TANDEM_EXTRAS:?Run stage-agent.sh first}"
+: "${TANDEM_AI_DIR:?Set the Debian offline model bundle directory}"
+app=$TANDEM_BUILD_DIR/root/build/tandem-os/apps/desktop
+[[ -f $app/InboxSession.h && -x $app/tandem-os ]] ||
+    { echo 'First build the native desktop with bash tests/lab-native.sh.' >&2; exit 2; }
+[[ ! -L $TANDEM_BUILD_DIR && ! -L $TANDEM_BUILD_DIR/root && ! -L $TANDEM_VM_DIR ]] || exit 2
+exec 8>"$TANDEM_BUILD_DIR/.native.lock"
+flock -n 8 || { echo 'The native build is still in use.' >&2; exit 1; }
+src=${TANDEM_SOURCE:-$PWD/../tandem-os}
+for item in inbox.py check_inbox.py INBOX.md tandem_aci.py _workflow_plan.py workflow.py; do
+    cmp "$src/services/aci/sdk/python/$item" "$TANDEM_EXTRAS/sdk/python/$item" ||
+        { echo 'Rebuild the SDK payload with stage-agent.sh.' >&2; exit 2; }
+done
+bash build.sh refresh
+test -s "$app/qml/InboxSheet.qml"
+test -s "$app/tools/inbox_host.py"
+bash build.sh image

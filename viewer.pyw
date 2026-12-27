@@ -12,11 +12,18 @@ import zlib
 from pathlib import Path
 
 from PIL import Image, ImageTk
-from graphics.transport import next_batch, read_update
+from graphics.transport import LatestFrame, compose, next_batch
+from graphics.paint import present
 
-accelerated = "--gpu" in sys.argv or "--gl-lab" in sys.argv
+edition = next((option for option in ("--gpu", "--gl-lab", "--inbox") if option in sys.argv), "")
+suffix, label = {
+    "--gpu": ("-gpu", "GPU · VirGL · 开发版"),
+    "--gl-lab": ("-gl", "GPU · VirGL"),
+    "--inbox": ("-inbox", "GPU · VirGL · 待办版"),
+    "": ("", "QEMU"),
+}[edition]
+accelerated = bool(edition)
 root = tk.Tk()
-label = "GPU · VirGL · 开发版" if "--gpu" in sys.argv else "GPU · VirGL" if accelerated else "QEMU"
 root.title("Tandem OS  ·  Debian 13  |  "+label)
 width = min(1440, root.winfo_screenwidth()-90, int((root.winfo_screenheight()-130)*1.6))
 root.geometry(f"{width}x{int(width/1.6)}")
@@ -26,6 +33,7 @@ screen.pack(fill="both", expand=True)
 image_id = screen.create_image(0, 0, anchor="nw")
 message = screen.create_text(32, 30, text="正在连接 Tandem OS…", fill="white", anchor="nw")
 events, frames = queue.SimpleQueue(), queue.Queue(maxsize=1)
+latest = LatestFrame()
 viewport = (0, 0, 0, 0)
 current = rendered = None
 held = set()
@@ -77,21 +85,13 @@ def inputs(child):
 
 def receive(child):
     threading.Thread(target=inputs,args=(child,),daemon=True).start()
-    scene = None
     while True:
-        scene, _ = read_update(child.stdout, scene)
-        if frames.full():
-            try:
-                frames.get_nowait()
-            except queue.Empty:
-                pass
-        frames.put(scene.copy())
+        latest.receive(child.stdout)
 
 
 def stream():
     try:
         folder = str(Path(__file__).resolve().parent)
-        suffix = "-gl" if "--gl-lab" in sys.argv else "-gpu" if accelerated else ""
         mode = "gpu-display" if accelerated else "display"
         with subprocess.Popen(["wsl.exe","-d","Ubuntu","--cd",folder,"--","bash","-c",
                 'exec python3 -B vm.py "$HOME/.local/state/tandem-vm'+suffix+'" '+mode],
@@ -114,32 +114,48 @@ def stream():
                 else:
                     frames.put(None)
     except Exception:
-        frames.put(False)
+        if accelerated:
+            latest.finish()
+        else:
+            frames.put(False)
 
 
 def draw():
     global current, rendered, viewport
+    box = None
     try:
-        frame = frames.get_nowait()
+        frame = latest.take() if accelerated else frames.get_nowait()
     except queue.Empty:
         frame = None
     if frame is False:
         screen.itemconfig(message, text="虚拟机连接已结束。可以关闭此窗口。")
         return
     if frame is not None:
-        current = frame
-        screen.itemconfig(message, text="")
+        if current is None:
+            screen.itemconfig(message, text="")
+        if accelerated:
+            size, box, patch = frame
+            current = patch if patch.size == size else compose(current, size, box, patch)
+        else:
+            current = frame
     if current is not None:
         w,h = screen.winfo_width(), screen.winfo_height()
         scale = min(w/current.width,h/current.height)
         fw,fh = max(1,int(current.width*scale)),max(1,int(current.height*scale))
         rect = ((w-fw)//2,(h-fh)//2,fw,fh)
         if frame is not None or rect != viewport:
+            if accelerated:
+                previous = rendered
+                rendered = present(previous, current, (fw,fh), box if rect == viewport else None)
+                if rendered is not previous:
+                    screen.itemconfig(image_id,image=rendered)
+            else:
+                pic = current if current.size==(fw,fh) else current.resize((fw,fh), Image.Resampling.BILINEAR)
+                rendered = ImageTk.PhotoImage(pic)
+                screen.itemconfig(image_id,image=rendered)
+            if viewport[:2] != rect[:2]:
+                screen.coords(image_id,*rect[:2])
             viewport = rect
-            pic = current if current.size==(fw,fh) else current.resize((fw,fh), Image.Resampling.BILINEAR)
-            rendered = ImageTk.PhotoImage(pic)
-            screen.coords(image_id,*rect[:2])
-            screen.itemconfig(image_id,image=rendered)
     root.after(7 if accelerated else 43,draw)
 
 

@@ -2,11 +2,12 @@
 import io
 import queue
 import struct
+import threading
 import time
 from PIL import Image
 
 
-def read_update(pipe, scene):
+def read_patch(pipe):
     header = pipe.read(20)
     if len(header) != 20:
         raise EOFError()
@@ -19,12 +20,53 @@ def read_update(pipe, scene):
     with Image.open(io.BytesIO(payload), formats=["JPEG"]) as change:
         if x+change.width > w or y+change.height > h:
             raise ValueError("Invalid damage region")
-        if scene is None or scene.size != (w, h):
-            if change.size != (w, h):
-                raise ValueError("Missing initial display frame")
-            scene = Image.new("RGB", (w, h))
-        scene.paste(change, (x, y))
-    return scene, size
+        # Finish decoding before taking any lock shared with the UI thread.
+        change.load()
+        return (w, h), (x, y, x+change.width, y+change.height), change, size
+
+
+def compose(scene, size, box, patch):
+    if scene is None or scene.size != size:
+        if patch.size != size:
+            raise ValueError("Missing initial display frame")
+        scene = Image.new("RGB", size)
+    scene.paste(patch, box)
+    return scene
+
+
+def read_update(pipe, scene):
+    size, box, patch, count = read_patch(pipe)
+    return compose(scene, size, box, patch), count
+
+
+class LatestFrame:
+    """Merge every packet, then snapshot just the area due for the next draw."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.scene = self.damage = None
+        self.closed = False
+
+    def receive(self, pipe):
+        size, box, patch, _ = read_patch(pipe)
+        with self.lock:
+            resized = self.scene is None or self.scene.size != size
+            self.scene = compose(self.scene, size, box, patch)
+            if self.damage and not resized:
+                x, y, right, bottom = self.damage
+                box = (min(x, box[0]), min(y, box[1]), max(right, box[2]), max(bottom, box[3]))
+            self.damage = box
+
+    def finish(self):
+        with self.lock:
+            self.closed = True
+
+    def take(self):
+        with self.lock:
+            if not self.damage:
+                return False if self.closed else None
+            box, self.damage = self.damage, None
+            return self.scene.size, box, self.scene.crop(box)
 
 
 def next_batch(events, blocking):

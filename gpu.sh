@@ -13,9 +13,19 @@ uid=${TANDEM_DEV_UID:-1000}
 [[ $uid =~ ^[1-9][0-9]*$ ]]
 home=$(getent passwd "$uid" | cut -d: -f6)
 [[ $home == /* && -d $home ]]
-export TANDEM_BUILD_DIR=/var/tmp/tandem-distro-dev
-export TANDEM_VM_DIR=/mnt/h/tandem-linux/vm-dev
-export TANDEM_VM_STATE_DIR="$home/.local/state/tandem-vm-gpu"
+case ${TANDEM_GPU_EDITION:-dev} in
+    dev)
+        export TANDEM_BUILD_DIR=/var/tmp/tandem-distro-dev
+        export TANDEM_VM_DIR=/mnt/h/tandem-linux/vm-dev
+        export TANDEM_VM_STATE_DIR="$home/.local/state/tandem-vm-gpu"
+        ;;
+    inbox)
+        export TANDEM_BUILD_DIR=/var/tmp/tandem-lab-build
+        export TANDEM_VM_DIR=/mnt/h/tandem-linux/vm-inbox
+        export TANDEM_VM_STATE_DIR="$home/.local/state/tandem-vm-inbox"
+        ;;
+    *) echo 'Unknown GPU image edition.' >&2; exit 2 ;;
+esac
 export TANDEM_VM_GPU=1
 mountpoint -q /mnt/h
 [[ ! -L $TANDEM_VM_STATE_DIR && ! -L $TANDEM_BUILD_DIR ]]

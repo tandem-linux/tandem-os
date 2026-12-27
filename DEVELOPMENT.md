@@ -1,5 +1,11 @@
 # GPU 候选版与中文输入
 
+## 助手与本机待办版
+
+在 PowerShell 7 进入 `tandem-distro`，运行 `.\gpu.ps1 inbox open`。窗口标题含「GPU · VirGL · 待办版」。首次试用时，按 **Ctrl+Shift+J**，进入「搜索与索引」，授权图片目录 `/home/tandem/Pictures` 并启用「图片文字」。等三张样图索引完成，再按 **Ctrl+Shift+K**，点「手记和清单」和「分析」。核对检索范围、原图和识别文字后确认保存。点「打开清单」再选「本机待办」可以单独确认创建未勾选的项目。
+
+本版在下表所有命令的 `gpu.ps1` 后加 `inbox`。例如 `.\gpu.ps1 inbox check` 验证桌面，`.\gpu.ps1 inbox renderer` 检查渲染器。关闭查看器后用 `.\gpu.ps1 inbox view` 重连。用 `.\gpu.ps1 inbox stop` 正常关机后，想继续原来的工作请依次运行 `.\gpu.ps1 inbox resume`、`.\gpu.ps1 inbox view`。没有运行中的会话时，`inbox open` 创建全新写入层。
+
 ## 在 Windows 中试用
 
 本机已为候选版准备了单独的 H 盘目录和 WSL2 构建环境。打开 PowerShell 7，进入 `tandem-distro` 目录执行 `.\gpu.ps1 open`。默认在没有运行中 GPU 会话时新建写入层。若上次已正常关机，希望继续使用其中的文件，请改用 `.\gpu.ps1 resume`，然后运行 `.\gpu.ps1 view`。
@@ -28,6 +34,7 @@
 | `vm.ps1` | `/var/tmp/tandem-distro` | `tandem-linux\vm` | `tandem-vm` |
 | `dev.sh` 无窗口 CPU 测试 | `/var/tmp/tandem-distro-dev` | `tandem-linux\vm-dev` | `tandem-vm-dev` |
 | `gpu.ps1`、`gpu.sh` | `/var/tmp/tandem-distro-dev` | `tandem-linux\vm-dev` | `tandem-vm-gpu` |
+| `gpu.ps1 inbox` | `/var/tmp/tandem-lab-build` | `tandem-linux\vm-inbox` | `tandem-vm-inbox` |
 
 构建候选版只更新独立目录中的 `current`。CPU 和 GPU 可以从同一个候选基础盘创建各自的写入层，互不共用套接字、进程号或上次会话指针。内核、内存和硬盘带宽依然是宿主共享资源。自动测试会占用相应的会话指针，适合在单独的开发会话中运行。候选版每次构建单独生成测试账户的解锁文件，仅保存在 WSL 的 `/var/tmp/tandem-distro-dev/<镜像目录名>.unlock`。
 
@@ -51,7 +58,65 @@ TANDEM_AI_DIR=/home/administrator/tandem-qwen-test/debian13 \
 - 开发入口默认启用 `TANDEM_PINYIN=1`、`TANDEM_GL_TOOLS=1` 和 `TANDEM_INPUT_CHECKS=1`。分别用于拼音配置、图形辅助程序和测试剪贴板工具。原版构建入口默认关闭。按需在准备与打包前设置开关。关掉选项不会卸载之前已经装入开发环境的软件包。
 - `image` 将图形代码复制到 Debian 编译环境，再由 `graphics/build.sh` 生成 `/usr/local/bin/tandem-display`。系统级图形工具、输入法和模型随磁盘交付，单独升级桌面应用包不会安装这些系统组件。
 
+### 重建本机待办版
+
+先按上文准备好 `/var/tmp/tandem-distro-dev/root` 的 Debian 13 环境和开发依赖，确保没有挂载其子目录。在 Ubuntu WSL 的 `tandem-distro` 目录执行。用普通账户准备新组件目录，可按[离线构建说明](BUILD-AGENT.md)设置 Cargo 缓存。示例使用本机已解包的模型目录。
+
+```bash
+out="$HOME/tandem-build/agent-inbox-$(date +%Y%m%d-%H%M%S)"
+bash stage-agent.sh "$out"
+sudo bash tests/lab-native.sh
+sudo env TANDEM_EXTRAS="$out" \
+    TANDEM_AI_DIR="$HOME/tandem-qwen-test/debian13" bash build-inbox.sh
+```
+
+首次原生编译会复制 Debian 环境。打包前校验组件和桌面随附的 ACI SDK 是否一致。构建完成后只切换 `/var/tmp/tandem-lab-build/current`，并在此构建根目录下保存本版测试账户的独立解锁文件。不要共享该文件或含有个人记录的写入层。
+
 ## 回归验证
+
+### 保留正在使用的桌面
+
+若需要在保留已有 GPU、CPU 会话的同时复验工作区变更，使用 [隔离测试入口](tests/lab.sh)。本机测试基盘固定为 `H:\tandem-linux\vm-dev\debian13-20261227-180509-Boqizu\tandem.qcow2`。入口不会读取交互会话的进程号、套接字或上次会话指针。每次执行都在 `H:\tandem-linux\vm-tests` 下创建新的随机目录和 QCOW2 写入层，在 WSL 的 `/tmp/tandem-lab-XXXXXXXX` 下创建一组私有套接字。不同测试可共用只读基盘，内存、硬盘和显卡仍由宿主共享。
+
+在本目录下用 PowerShell 运行以下任一命令。入口先切换到普通 WSL 用户，再执行打包和无窗口测试。正常结束或断言失败时，只向本次测试机发送关机请求，并保留该测试的写入层和证据。
+
+```powershell
+wsl.exe -d Ubuntu -u root -- bash tests/lab.sh baseline
+wsl.exe -d Ubuntu -u root -- bash tests/lab.sh baseline qml/TaskButton.qml
+wsl.exe -d Ubuntu -u root -- bash tests/lab.sh assistant qml/
+wsl.exe -d Ubuntu -u root -- bash tests/lab.sh task qml/
+```
+
+- `baseline` 验证 Qt、VirGL 和 Ctrl+Shift+K 输入框。它在独立客体剪贴板中输入和复核一句中文，不提交任务。
+- `assistant` 显式授权合成示例图片目录，启用 OCR。按 Ctrl+Shift+K，选择「手记和清单」，核对真实输入框内容，再点击「分析」。检查屏幕显示的等待授权范围、无新增任务及原图校验值，之后点击「允许本次查找」，继续复核、保存、冷启动与撤销。
+- `task` 从任务中心的示例进入同一流程，可与助手入口对照。
+- 末尾的 `qml/` 会把相邻 `tandem-os/apps/desktop/qml` 树中所有 QML、JS 和 SVG 同步到候选包。也可逐个列出已确认的文件，如 `qml/LocalAgent.qml tools/local-assistant`。增量包以原始桌面包为底，核对原始包的 SHA-256，再在临时目录替换指定文件。其余程序、原生二进制和本机模型保持原版。只在新写入层中执行本地 `.deb` 升级，升级后逐个核对替换文件的摘要。涉及原生接口变化时，需要另行编译匹配的程序。
+- 查看输出目录中的 `lab.log`、`overlay.json`、`patch.sha256`、`update.deb`、`task-test.log` 和截图。只有请求增量包或完整任务流程时才会生成对应文件。该入口不启动 Windows 查看器。
+
+### 重编并复验本机待办
+
+进入 Ubuntu WSL 的 `tandem-distro` 目录，使用 root 运行以下步骤。单独的编译环境 `/var/tmp/tandem-lab-build` 首次会从开发根复制 Debian 13 系统，后续复用。编译和测试均不更新任何 `current` 链接。请把第二条命令中的路径换成第一条输出的 `TANDEM_LAB_NATIVE` 值。
+
+```bash
+bash tests/lab-native.sh
+TANDEM_LAB_NATIVE=/mnt/h/tandem-linux/vm-tests/native-20261227-181927-hyerd07Z bash tests/lab.sh inbox
+```
+
+`inbox` 核验程序及编译输入的摘要，再装入全量 QML、本机工具 `tools/inbox_host.py` 和独立 `aci/sdk/python` 的 `INBOX.md`、`check_inbox.py`、`inbox.py`。新写入层完成更新后，测试 SDK 和工作流，再按助手示例生成手记与核对清单，打开「本机待办」。脚本模拟用户确认，检查提交前后的本机 SQLite 记录，重新启动虚拟机，核对同一清单并撤销本次待办创建。该流程保留原手记、清单与图片。
+
+### 复验已打包的待办镜像
+
+已有完整待办镜像时，在 Ubuntu WSL 的本目录以 root 执行 `bash tests/lab.sh inbox-image "$disk" "$digest"`。变量 `disk` 必须是明确给出的 `/mnt/h/tandem-linux/vm-inbox/debian13-…/tandem.qcow2` 文件路径，`digest` 是独立取得的 64 位十六进制 SHA-256。脚本拒绝符号链接、依赖其他磁盘的写入层和校验值不符的文件。
+
+```bash
+disk=/mnt/h/tandem-linux/vm-inbox/debian13-20261227-182615-CVDrOH/tandem.qcow2
+digest=2540431c4e633add681f0351c2bf43ed4cdd9b2ddf4983ef1eaba08b7fd75456
+bash tests/lab.sh inbox-image "$disk" "$digest"
+```
+
+此模式不读取工作区桌面源码或增量包。脚本创建独立写入层，检查客体内已安装的桌面包，再执行同样的待办测试。校验结果记录在测试目录的 `verified-image.txt`。保留该测试时，请一起保留原始 QCOW2，因为测试写入层使用绝对路径引用它。复制到其他开发机时，优先使用校验过的原始基盘。测试层含合成任务、索引授权与归档记录，勿将它当作未使用的基础镜像。
+
+### 在空闲开发会话中复验
 
 在独立的空闲 CPU 开发会话运行 `bash dev.sh pinyin-test`，或在空闲的 GPU 候选会话运行 `.\gpu.ps1 pinyin-test`。测试从全新写入层启动，通过虚拟键盘输入拼音，截图记录候选词和上屏结果，在隔离的来宾剪贴板中精确比对「文件」，随后关机。测试期间不传输宿主剪贴板。含任务组件和示例图片时，可用 `bash dev.sh task-test` 复验保存与撤销。
 

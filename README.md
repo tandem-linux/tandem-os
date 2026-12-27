@@ -2,6 +2,8 @@
 
 [GPU 候选版与拼音输入](DEVELOPMENT.md) · [重建 Rust、Python SDK 和 Go 附加组件](BUILD-AGENT.md) · [准备本地模型](model/README.md) · [虚拟机验收记录](ACCEPTANCE.md)
 
+**试用本机助手与独立待办**　运行 `.\gpu.ps1 inbox open`，按 **Ctrl+Shift+K** 打开本机助手。点「手记和清单」再点「分析」。首次使用请先将「搜索与索引」设为图片文件夹并开启图片文字。检查搜索结果、预览并确认保存，点「打开清单」后可单独核对「本机待办」。这套命令使用独立的 H 盘镜像和写入层，旧开发会话可继续使用。
+
 这份开发镜像在 QEMU 中从虚拟硬盘启动 Debian 13 amd64 内核。systemd 通过 PAM 创建普通用户 `tandem` 的 Wayland 会话，再调用项目自带的 `session/start.sh` 进入 Sway 和 Qt 桌面。默认使用 4 个虚拟 CPU、4 GiB 内存和软件渲染。无窗口模式固定为 1440 × 900，GTK 窗口可以随宿主尺寸自动调整。虚拟机没有网卡，也不挂载宿主的文档目录。
 
 ## 在 Windows 中使用

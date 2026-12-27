@@ -2,6 +2,37 @@
 
 本次在 Windows 的 Ubuntu WSL2 环境使用 QEMU 10.2.1 和 KVM，客体为 Debian 13.8 amd64、Linux 6.12.117。虚拟机从 QCOW2 自带的 EXTLINUX、内核及 initramfs 启动。默认没有网卡，未把宿主个人目录映射进虚拟机。测试使用 Qt 生成的示例图和独立写入层。
 
+## 2026-12-27 本机待办完整镜像
+
+测试盘为 `H:\tandem-linux\vm-inbox\debian13-20261227-182615-CVDrOH\tandem.qcow2`，SHA-256 为 `2540431c4e633add681f0351c2bf43ed4cdd9b2ddf4983ef1eaba08b7fd75456`。使用 [成品复验命令](DEVELOPMENT.md) 启动新写入层，未执行应用升级或替换文件。证据位于 `H:\tandem-linux\vm-tests\inbox-image-20261227-182740-57eEVUlU`。
+
+- `verified-image.txt` 与 `overlay.json` 记录校验结果和实际使用的基盘。客体自带的 `4.1.0~preview21+vm20261227102625` 桌面包通过 `dpkg --verify`。Qt 探针报告 NVIDIA GeForce GTX 1660 SUPER 的 VirGL 上下文。
+- `lab.log` 记录 Python 与 Rust 互调、工作流与七组 Inbox 检查。覆盖首次初始化中断、两个并发首次启动、重复提交、用户接管、归档，以及既有空文件和无关数据保护。
+- 按 Ctrl+Shift+K，选择“手记和清单”并分析。任务中心等待用户确认只读范围后才检索差旅报销截图。复核 OCR 结果并保存手记和清单的过程见 `assistant-prompt.png`、`04-approval.png`、`06-review.png` 和 `07-saved.png`。
+- 在清单中打开“本机待办”时，SQLite 表中有 0 条记录。单独确认后写入 1 条记录，内容仅含标题及 2 项待办，未包含原图绝对路径和示例 OCR 正文。见 `08-inbox-review.png`、`09-inbox-created.png`。
+- 关机再启动后，`boot-id-before` 与 `boot-id-after` 不同，重新打开同一清单仍显示“已创建 2 项待办”。撤销后仅归档待办副本，原手记、清单均保留，三张示例图前后摘要一致。见 `12-inbox-status.png`、`13-inbox-undone.png` 和 `samples-*.sha256`。测试机已关机，写入层通过 `qemu-img check`。
+
+### Windows 查看器与图形延迟
+
+成品盘另起写入层 `run-20261227-183107-FdfbyQ`。启动检查报告 KVM 已启用、用户 Wayland 会话处于活动状态、桌面分辨率 1440 × 900，渲染器为 `virgl (D3D12 (NVIDIA GeForce GTX 1660 SUPER))`。Qwen3 仍使用 CPU。下面三项测试各自独立，不能直接相加。
+
+- 查看器连接前运行 `python -B graphics/check-display.py --inbox --cycles 5`。从发送 Ctrl+Shift+J 和 Esc 到 Windows 解码出中央区域的第一次变化，打开依次用时 232、41、39、44、44 毫秒，关闭用时 39、36、39、42、46 毫秒，中位数为 44、39 毫秒。
+- [离线像素复验](graphics/README.md)中，600 个分散补丁每 10 个取一次结果，像素与逐个解码一致。用同一张画面在隐藏窗口比较 30 次，1440 × 900 整帧更新中位数由 14.8 降至 9.01 毫秒，160 × 64 局部更新由 13.58 降至 0.50 毫秒，1080 × 675 缩放更新由 18.47 降至 14.03 毫秒。
+- 最后用隐藏的 Windows 查看器在原尺寸下复测热启动，包括输入队列、传输、JPEG 解码、合并和 Tk 图像更新。5 次打开中位数 71 毫秒，关闭 58 毫秒。未计入 Windows 桌面合成和显示器扫描，不能据此推算持续帧率。
+
+## 2026-12-27 助手与本机待办隔离测试
+
+以下测试从手记与清单候选版创建新的写入层，分别在独立 GPU 会话中完成。每个目录都位于 `H:\tandem-linux\vm-tests`。原始镜像、交互窗口和原有会话指针均未变更。[开发说明](DEVELOPMENT.md) 列出了复验命令。
+
+| 目录 | 检查内容 |
+| --- | --- |
+| `baseline-20261227-181344-NDBHYFlA` | Ctrl+Shift+K 打开本机助手，在客体内输入和回读完整中文请求，未提交 |
+| `baseline-20261227-181441-xZo4R0mf` | 以已确认的原版 TaskButton.qml 生成增量包，验证升级、重启桌面服务和精确输入 |
+| `assistant-20261227-181617-htV4HeRB` | 72 个界面文件通过摘要校验。点击助手中的「手记和清单」和「分析」后，屏幕 OCR 读到 `/home/tandem/Pictures`。等待期间没有任务记录或原图变化。点击「允许本次查找」后生成配对手记与清单，冷启动后撤销两项。Qwen3 自检通过 |
+| `inbox-20261227-182155-ZLwe9cx4` | Debian 13 重编的原生桌面、索引程序、界面、待办适配器和 Python SDK 共 80 个文件通过摘要校验。原有工作流和 `check_inbox.py` 通过。查看清单时独立应用尚无写入，点「确认创建 2 项」后 SQLite 中唯一记录含两项。重启后再次打开同一清单，撤销归档了待办副本，原手记、清单和图片均保留 |
+
+增量包的文件差异保存在各自的 `patch.sha256`。查看 `assistant-prompt.png`、`04-approval.png`、`08-inbox-review.png`、`09-inbox-created.png`、`12-inbox-status.png` 和 `13-inbox-undone.png` 可核对助手与待办的两次确认。SQLite 检查只读合成测试记录，验证其内容仅含标题和条目，并检查其中不含本机绝对路径和示例 OCR 正文。
+
 ## 2026-12-27 手记与清单候选版
 
 成品位于 `H:\tandem-linux\vm-dev\debian13-20261227-180509-Boqizu`。桌面包版本为 `4.1.0~preview21+vm20261227100529`，包含任务中心、Python 工作流 SDK 和离线助手。镜像内另装有本机 Qwen3、Fcitx5 拼音和图形辅助程序。

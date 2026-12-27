@@ -71,10 +71,14 @@ for _ in {1..16}; do
     sleep 1
 done
 sleep 3
-ctl key ctrl shift j
-sleep .7
-click 469 452
-click 1002 533
+if [[ ${mode:-} =~ ^(assistant|inbox)$ && $state == /tmp/tandem-lab-???????? ]]; then
+    assistant_search
+else
+    ctl key ctrl shift j
+    sleep .7
+    click 469 452
+    click 1002 533
+fi
 capture 04-approval
 click 990 537 3
 capture 05-results
@@ -86,6 +90,10 @@ verify_task created
 click 990 503 1
 if (( paired )); then
     capture 07-list
+    if [[ ${mode:-} == inbox && $state == /tmp/tandem-lab-???????? ]]; then
+        inbox_cycle
+        return 0
+    fi
     ctl key ctrl shift j
     sleep 1
     click 908 519 1

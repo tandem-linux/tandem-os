@@ -62,7 +62,7 @@ if [[ ${TANDEM_GL_TOOLS:-0} == 1 ]]; then
     install -d "$mnt/etc/systemd/system/tandem-vm.service.d"
     printf '[Service]\nExecStart=\nExecStart=/usr/local/libexec/tandem-vm-session\n' >"$mnt/etc/systemd/system/tandem-vm.service.d/20-display.conf"
 fi
-for tool in activity intent.mjs local-assistant local_plan.py local_wish.py studio.mjs tandem-agent tandem_host.py wayland-check.sh window-demo; do
+for tool in activity inbox_host.py intent.mjs local-assistant local_plan.py local_wish.py studio.mjs tandem-agent tandem_host.py wayland-check.sh window-demo; do
     install -m755 "$src/apps/desktop/tools/$tool" "$app/tools/"
 done
 if [[ -n ${TANDEM_EXTRAS:-} ]]; then

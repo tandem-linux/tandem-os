@@ -1,11 +1,18 @@
 # PowerShell 7. The virgl VM and the original CPU VM have separate sockets.
 $ErrorActionPreference = 'Stop'
+$edition = 'dev'
+$viewerMode = '--gpu'
+if ($args.Count -and $args[0] -eq 'inbox') {
+    $edition = 'inbox'
+    $viewerMode = '--inbox'
+    $args = @($args | Select-Object -Skip 1)
+}
 $loginUid = (& wsl.exe --distribution Ubuntu -- id -u).Trim()
 if ($LASTEXITCODE -ne 0 -or $loginUid -notmatch '^[1-9][0-9]*$') {
     throw 'Ubuntu WSL needs a non-root default login to run the GPU viewer.'
 }
 function Invoke-TandemGpu {
-    & wsl.exe --distribution Ubuntu --user root --cd "$PSScriptRoot" -- env "TANDEM_DEV_UID=$loginUid" bash ./gpu.sh @args
+    & wsl.exe --distribution Ubuntu --user root --cd "$PSScriptRoot" -- env "TANDEM_DEV_UID=$loginUid" "TANDEM_GPU_EDITION=$edition" bash ./gpu.sh @args
 }
 if ($args.Count -eq 0) { $args = @('open') }
 if ($args[0] -notin @('open', 'view')) {
@@ -26,4 +33,4 @@ if ($LASTEXITCODE -ne 0) {
 }
 Invoke-TandemGpu check
 if ($LASTEXITCODE -ne 0) { throw 'The GPU desktop is not ready. Check gpu.ps1 logs.' }
-Start-Process -FilePath $pythonw -WorkingDirectory $PSScriptRoot -ArgumentList 'viewer.pyw', '--gpu' -WindowStyle Normal
+Start-Process -FilePath $pythonw -WorkingDirectory $PSScriptRoot -ArgumentList 'viewer.pyw', $viewerMode -WindowStyle Normal
