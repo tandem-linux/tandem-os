@@ -2,6 +2,31 @@
 
 本次在 Windows 的 Ubuntu WSL2 环境使用 QEMU 10.2.1 和 KVM，客体为 Debian 13.8 amd64、Linux 6.12.117。虚拟机从 QCOW2 自带的 EXTLINUX、内核及 initramfs 启动。默认没有网卡，未把宿主个人目录映射进虚拟机。测试使用 Qt 生成的示例图和独立写入层。
 
+## 2026-12-28 文件管理器与真实网络共享
+
+[复测命令](DEVELOPMENT.md#网络共享)使用登录版基盘 `H:\tandem-linux\vm-login\debian13-20261227-235616-eMeerK`，文件管理器对应桌面 `bdd37a6`，包版本 `4.1.0~preview21+vm20261227155624`。采用 GVFS 1.57.2、FUSE 3.17.2、OpenSSH 10.0p1 及 Samba 4.22.11。Windows 和 WSL 分别核对以下摘要。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| tandem.qcow2 | `5e13fab4682facd105b84954507f0d69083df4b627b8bbb229dc5aca890b4d08` |
+| tandem-desktop-vm.deb | `4f39d714209133d6b89bd0fbdd7016bdf8e9228284a45d500a6210fd5507d4e3` |
+
+每次在新建写入层中登录。日志与屏幕截图位于 `H:\tandem-linux\vm-tests` 下列目录。
+
+| 服务 | 软件渲染 | VirGL |
+| --- | --- | --- |
+| SMB 访客 | `smb-login-20261227-235747-vTgNjqRf` | `smb-login-gpu-20261227-235747-2wjaIfIL` |
+| SFTP | `sftp-login-20261227-235922-KsfXTgmV` | `sftp-login-gpu-20261227-235922-zClJ3jwL` |
+| USB 单卷与多分区 | `usb-multi-login-20261228-000046-hUBUhf8l` | `usb-multi-login-gpu-20261228-000046-U0OnVeT8` |
+
+- SMB 服务器允许访客访问。GIO 默认会询问用户身份，文件窗口增加了显式访客入口。初测上传时，GVFS 上额外设置临时目录权限返回不支持。改用创建时指定权限后，上传和禁止覆盖的改名操作均通过。
+- SFTP 通过预置的临时公钥与非默认端口连接。两种协议都由普通用户通过文件窗口打开，共享路径确认为 `fuse.gvfsd-fuse`。见 `share-01-address.png`、`share-01-opened.png`、`share-02-preview.png`。
+- 从服务器下载 `README.TXT`，再上传至 `Upload`，服务端逐字节核对原文。本地改动后再次粘贴，远端文件未变，目录内没有临时文件。见 `share-06-uploaded.png` 和 `share-07-conflict.png`。
+- 在界面确认卸载后，用 Ctrl+L 重新连接。在同一用户会话通过 GIO 卸载后，文件窗口自动返回个人文件。见 `share-09-unmounted.png` 至 `share-11-disconnected.png`。
+- 两种渲染模式另跑同名换盘、占用、FAT16 到 exFAT 复制与重插。全部六轮通过锁定、解锁、注销、再次登录、清理与基盘校验。GPU 组还通过显示重连。
+
+测试服务器只在无网卡客体内监听回环地址。未测试外部局域网、断网恢复、Windows 域账号、交互认证或物理 USB 设备。
+
 ## 2026-12-27 按版本启动登录镜像
 
 在 Windows 使用 `.\login.ps1 gpu build debian13-20261227-232001-hvGilc start`，单独创建 `run-20261227-233431-cuXKrk`。这一构建早于独立摘要记录，已根据下节验收摘要重新核对基盘，并在 WSL 本机登记。

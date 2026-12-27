@@ -69,6 +69,15 @@ if [[ ${TANDEM_QA_USB:-0} != 0 ]]; then
     done
     kind=usb-$kind
 fi
+if [[ -n ${TANDEM_QA_SHARE:-} ]]; then
+    [[ $TANDEM_VM_LOGIN == sddm && ${TANDEM_QA_USB:-0} == 0 &&
+       $TANDEM_QA_SHARE =~ ^/var/tmp/tandem-qa-(sftp|smb)-[A-Za-z0-9]{8}/server\.tar$ &&
+       $(realpath -e "$TANDEM_QA_SHARE") == "$TANDEM_QA_SHARE" &&
+       $(stat -c %u:%a "${TANDEM_QA_SHARE%/*}") == 0:755 &&
+       -f $TANDEM_QA_SHARE && $(stat -c %u:%a "$TANDEM_QA_SHARE") == 0:644 ]] ||
+        { echo 'Use a standalone login test and a staged server archive.' >&2; exit 2; }
+    kind=${BASH_REMATCH[1]}-$kind
+fi
 out=$(mktemp -d "$lab/$kind-$(date +%Y%m%d-%H%M%S)-XXXXXXXX")
 state=$(mktemp -d /tmp/tandem-qa-lock-XXXXXXXX)
 run="$state/run"
@@ -496,6 +505,16 @@ original=sign_in("a") if manual else session()
 before=desktop_frame("00-desktop")
 require(not empty(before),"desktop was not ready before the shortcut")
 usb=os.environ.get("TANDEM_QA_USB") in ("1","multi")
+share=bool(os.environ.get("TANDEM_QA_SHARE"))
+if share:
+    try:
+        runpy.run_path("tests/guest-share.py")["exercise"](
+            vm,frame,save,send,click,chord,type_keys)
+    except Exception:
+        save("share-unexpected",frame())
+        raise
+    require(original==session(),"File sharing tests changed the desktop session")
+    before=desktop_frame("00-after-share")
 if usb:
     def control(command,**params):
         if not gpu:
@@ -552,7 +571,7 @@ wait_frame("09-unlocked",restored,10)
 print("PASS authenticated return to the original compositor, desktop and active session",flush=True)
 
 # Closing the restored Files window removes its extra Dock entry.
-click(911 if usb else 739,828)
+click(911 if usb or share else 739,828)
 settings_window=save("10-settings",frame())
 # A second open window shifts the placement down and right. Use the red
 # close dot as an anchor for both the theme picker and the date button.

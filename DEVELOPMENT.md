@@ -87,6 +87,26 @@ sudo env TANDEM_QA_USB=multi bash tests/lab-lock.sh "$disk" "$digest" gpu
 
 这一模式先跑单卷测试，再接入一个 97 MiB 的 MBR 测试盘。第一分区为 FAT16，第二分区为 exFAT。在文件窗口用 Ctrl+C 和 Ctrl+V 跨卷复制，核对文件内容。单独卸载第一分区，在第二分区新建文件夹。全部卸载后重新插入，只挂载第二分区，核对文件和文件夹。最后断开设备，在 WSL 中分别只读检查两个文件系统。
 
+### 网络共享
+
+在「文件」侧栏选「连接服务器」，或按 **Ctrl+L**。输入 `sftp://用户@主机/目录` 或 `smb://主机/共享名`。有可用的系统凭据时，点「连接」或回车。对允许匿名访问的 SMB 共享，在不含用户名的地址下点「以访客身份连接」。不要把密码写进地址栏。登录虚拟机默认没有网卡，实际外部共享需另外具备网络连接。
+
+带桌面服务的镜像包含 GVFS 后端、FUSE 映射和 OpenSSH 客户端。复测在一次性登录虚拟机里运行，只有回环接口，使用测试文件，不依赖外部主机。以下命令要求本机已有登录镜像构建环境。准备阶段需要从 Debian 仓库下载并校验与该环境匹配的软件包。SFTP 和 SMB 各做一轮。把 `disk`、`digest` 设置为要测的镜像和独立核对的摘要。
+
+```bash
+disk=/mnt/h/tandem-linux/vm-login/debian13-20261227-235616-eMeerK/tandem.qcow2
+digest=5e13fab4682facd105b84954507f0d69083df4b627b8bbb229dc5aca890b4d08
+for protocol in sftp smb; do
+    staged=$(sudo bash tests/stage-share.sh "$protocol") || exit 1
+    archive=$(printf '%s\n' "$staged" | sed -n 's/^TANDEM_QA_SHARE=//p')
+    test -n "$archive" || exit 1
+    sudo env TANDEM_QA_SHARE="$archive" bash tests/lab-lock.sh "$disk" "$digest" || exit 1
+    sudo env TANDEM_QA_SHARE="$archive" bash tests/lab-lock.sh "$disk" "$digest" gpu || exit 1
+done
+```
+
+仅测试写入层接收临时服务端。服务绑定客体 `127.0.0.1`，使用独立账号表。SFTP 临时身份与已核对的主机公钥仅用于本轮测试。SMB 共享允许访客访问。先用命令行客户端传输文件并核对原文，再从文件管理器连接、预览、双向复制和尝试粘贴同名文件。卸载后用 Ctrl+L 再次连接，最后从桌面会话另行卸载，检查文件窗口是否自动返回个人文件。服务端不会装入日常镜像。
+
 ## 集成预览版
 
 在本目录用 PowerShell 7 执行 `.\gpu.ps1 sessions` 查看已知的本地会话。命令不需 root，直接向各自的 QEMU 查询运行状态和 KVM，然后读取对应进程的常驻内存。数字含共享页，不能等同于 Windows 实际可回收的内存。仅有写入层目录不会被报告为正在运行。`no socket` 表示没有可查询的套接字，`unavailable` 表示无法核实状态。此命令不会启动、停止或连接任何查看器。
