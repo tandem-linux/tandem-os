@@ -271,6 +271,24 @@ PY
     if verify("changed") != changed:
         raise RuntimeError("Closing the panel modified an application")
     print("PASS named goal, separate approvals, exact original, same-count user edit and read-only review", flush=True)
+    if os.environ.get("TANDEM_QA_LIST_HISTORY")=="1":
+        chord("ctrl","shift","k")
+        time.sleep(1.1)
+        run('printf %s "$1" | wl-copy >/dev/null 2>&1',"这份清单交给了哪些应用？")
+        chord("ctrl","v")
+        time.sleep(.5)
+        chord("ret")
+        capture("direct-01-deliveries",1.4)
+        verify_text("401,388 322x104","netexampletravel")
+        verify_text("402,441 232x56","尚未核对","chi_sim")
+        click(983,450)
+        capture("direct-02-status",2)
+        verify_text("402,441 232x56","副本已修改","chi_sim")
+        chord("esc")
+        capture("direct-03-list")
+        if verify("changed")!=changed:
+            raise RuntimeError("Reading status from the current list changed a copy")
+        print("PASS active-list question, no implicit lookup, separate third-party status",flush=True)
     if os.environ.get("TANDEM_QA_DELIVERIES")=="1":
         chord("ctrl","shift","j")
         capture("13-receipt",1)

@@ -1,5 +1,6 @@
 """Create in the foreground, then review and undo in a new SDDM login."""
 import json
+import os
 import re
 import time
 
@@ -64,8 +65,9 @@ PY
         """, day)
 
     run('test "$(ls /sys/class/net)" = lo && test "$(id -un)" = tandem')
-    day=run("date -d tomorrow +%F")
-    prompt="明天早上九点提醒我交报销单"
+    weekday=os.environ.get("TANDEM_QA_WEEK")=="1"
+    day=run("date -d 'next Monday' +%F" if weekday else "date -d tomorrow +%F")
+    prompt="下周一早上九点提醒我交报销单" if weekday else "明天早上九点提醒我交报销单"
     assert calendar()==[[],[]]
     draft(prompt,"01-proposal")
     assert calendar()==[[],[]]

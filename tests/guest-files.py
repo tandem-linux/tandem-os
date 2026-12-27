@@ -30,6 +30,9 @@ def exercise(vm, frame, save, click, chord, while_locked):
     base = PurePosixPath(root)
     item = base / "Maple" / "ORANGE 票据.txt"
     folder = base / "Garden"
+    details = os.environ.get("TANDEM_QA_FILE_DETAILS") == "1"
+    second = item.with_name("RIVER.txt")
+    extras = [item.with_name(f"ZZ-{i:02d}.txt") for i in range(15)]
     service = "org.freedesktop.FileManager1"
 
     def request(method, *locations, error=None):
@@ -58,6 +61,115 @@ def exercise(vm, frame, save, click, chord, while_locked):
     def blocked():
         request("ShowItems", item, error="AccessDenied")
         request("ShowFolders", item.parent, error="AccessDenied")
+        if details:
+            request("ShowItems", item, second, error="AccessDenied")
+            request("ShowItemProperties", item, error="AccessDenied")
+
+    def outlines(expected):
+        # Uncompressed Sway pixels avoid a dependency on JPEG edge quality.
+        # At 1440x900 the restored grid starts at x=414, with 166px cells.
+        # Count only the two vertical sides of each tile, away from the icon.
+        counts = json.loads(run(r"""
+            python3 -IB - <<'PY'
+import json,re,subprocess
+raw=subprocess.check_output(["grim","-g","414,160 498x190","-t","ppm","-"])
+pixels=raw[re.match(rb"P6\s+498\s+190\s+255\s",raw).end():]
+accents=((75,118,168),(102,140,195))
+def blue(x,y):
+    i=(y*498+x)*3
+    return any(all(abs(pixels[i+j]-v)<9 for j,v in enumerate(rgb)) for rgb in accents)
+def side(left):
+    return sum(any(blue(x,y) for x in range(left,left+10)) for y in range(190))
+print(json.dumps([[side(x),side(x+156)] for x in (0,166,332)]))
+PY
+        """))
+        if any(min(edges)<100 if i<expected else max(edges)>10 for i, edges in enumerate(counts)):
+            raise RuntimeError(f"Expected {expected} temporary location outlines, got edge counts {counts}")
+
+    def inspect_details():
+        paths = [item, second, *extras]
+
+        def grants():
+            # Compare only the grant fields in this disposable account.
+            return run(r"""
+                config=$HOME/.config/tandem/file-index.ini
+                if test -f "$config"; then
+                    sed -nE '/^(grantId|rootIdentity|selectedRoot|root|ocr)=/p' "$config"
+                fi | sha256sum
+            """)
+
+        before = grants()
+        run(r"""
+            printf 'second file\n' > "$1"
+            chmod 0640 "$1"
+            touch -t 202405181624.36 "$1"
+            touch "${1%/*}/.hidden"
+            ln -s "$1" "${1%/*}/ZZ-Link"
+            shift
+            touch -- "$@"
+        """, str(second), *map(str, extras))
+        for locations in ([item, item], [item, item.as_uri().replace("/ORANGE", "/%4FRANGE")],
+                          [item, folder/"FOREST.txt"], [item, item.with_name(".hidden")],
+                          [item, item.with_name("ZZ-Link")],
+                          [item, item.with_name("Absent.txt")], [item, "smb://127.0.0.1/fixture"], paths):
+            request("ShowItems", *locations, error="InvalidArgs")
+        for locations in ([item, second], [base/"Alias"], [base/".hidden"], ["file:///tmp"],
+                          [item.with_name("Absent.txt")], ["smb://127.0.0.1/fixture"]):
+            request("ShowItemProperties", *locations, error="InvalidArgs")
+        visible("Garden", "FOREST")
+
+        request("ShowItems", *paths[:16])
+        capture("11-sixteen", .8)
+        outlines(3)
+        verify_text("465,64 180x44", "Maple", psm=7)
+        request("ShowItems", item, second)
+        capture("12-two", .8)
+        outlines(2)
+        chord("delete")
+        capture("13-faded", 6.6)
+        outlines(0)
+        visible("Maple", "ORANGE")
+        verify_text("578,278 170x64", "RIVER")
+        intact()
+        print("PASS two temporary outlines without selection, 16 accepted, 17 and mixed inputs rejected", flush=True)
+
+        request("ShowItemProperties", second)
+        capture("14-properties", .8)
+        blocked()
+        # The 470x314 panel is centered in the Files content area. Keep
+        # full screenshots for the exact path, timestamp and localized labels.
+        verify_text("497,294 220x43", "只读", "chi_sim", 7)
+        body = "498,337 444x199"
+        verify_text(body, "RIVERtxt")
+        verify_text(body, "Maple")
+        verify_text(body, "2024-05-18")
+        verify_text(body, "0640")
+        verify_text(body, "1000")
+        chord("esc")
+        time.sleep(.5)
+        request("ShowItemProperties", folder)
+        capture("15-directory", .8)
+        verify_text(body, "Garden")
+        # Include the following line for Chinese layout recognition. A
+        # three-glyph line alone is frequently misread at some DPI settings.
+        try:
+            verify_text("497,400 210x66", "文件夹", "chi_sim")
+        except RuntimeError:
+            verify_text(body, "文件夹", "chi_sim")
+        chord("esc")
+        time.sleep(.5)
+        request("ShowFolders", folder)
+        capture("16-closed")
+        visible("Garden", "FOREST")
+        run(r"""
+            test ! -L "$1"
+            test "$(cat -- "$1")" = 'second file'
+            test "$(stat -c %a:%u:%s -- "$1")" = "640:$(id -u):12"
+            test "$(date -r "$1" +%Y%m%d%H%M%S)" = 20240518162436
+        """, str(second))
+        if grants() != before:
+            raise RuntimeError("FileManager1 unexpectedly changed image indexing permissions")
+        print("PASS read-only file and directory properties, request exclusion, Esc and intact metadata", flush=True)
 
     try:
         run(r"""
@@ -98,6 +210,9 @@ def exercise(vm, frame, save, click, chord, while_locked):
         visible("Garden", "FOREST")
         print("PASS remote, hidden, linked, outside HOME, missing, wrong kind and multiple rejected", flush=True)
 
+        if details:
+            inspect_details()
+
         # A real user selection must block navigation. The same requests
         # must also leave open sheets, the welcome page and the lock alone.
         for name, keys in [("05-selected", ("ctrl", "a")), ("06-location", ("ctrl", "l")),
@@ -130,6 +245,9 @@ def exercise(vm, frame, save, click, chord, while_locked):
         intact()
         print("PASS selection, dialogs, welcome and lock refused, no queued navigation, service restored", flush=True)
     finally:
+        if details:
+            run('rm -f -- "$@"', str(second), str(item.with_name(".hidden")),
+                str(item.with_name("ZZ-Link")), *map(str, extras))
         run(r"""
             cd "$1"
             rm -f -- Alias Shortcut .hidden "$2" Garden/FOREST.txt
