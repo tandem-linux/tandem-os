@@ -18,6 +18,7 @@ if not SDK.is_dir():
     SDK = APP.parents[1] / "services/aci/sdk/python"
 sys.path.insert(0, str(SDK))
 from workflow import signature
+from checklist_apps import resolve
 
 
 def require(condition):
@@ -35,11 +36,14 @@ def stop(proc):
             proc.wait()
 
 
-def private_apps(stack, root, provider, program, *args, pass_fds=()):
+def private_apps(stack, root, provider, program, *args, pass_fds=(), binding=None):
     # Only the child process executing this specific local adapter ever has
     # the private manager's temporary client grant. No change to the login ACI.
-    require({"org.example.Inbox": SDK / "inbox.py",
-             "org.tandem.Files": APP / "tools/rename_host.py"}.get(provider) == program)
+    if provider == "org.tandem.Files":
+        require(program == APP / "tools/rename_host.py" and binding is None)
+    else:
+        require(program is None and not pass_fds and len(args) == 1)
+        program = resolve(SDK, provider, binding).stage(root)
     runner = root / "app-python"
     shutil.copyfile(Path(sys.executable).resolve(), runner)
     runner.chmod(0o700)
@@ -85,10 +89,14 @@ def fingerprint(provider, action):
     return signature(dict(action, app_id=provider, action_id=action["id"]))
 
 
-async def discover(client, manifest):
+async def discover(client, manifest, *, match_name=False):
     provider = manifest["id"]
     async with asyncio.timeout(5):
-        while not any(row["id"] == provider for row in await client.search_apps(provider)):
+        while True:
+            matches = [row for row in await client.search_apps(provider) if row["id"] == provider]
+            if matches:
+                require(not match_name or matches[0]["name"] == manifest["name"])
+                break
             await asyncio.sleep(.03)
     expected = {a["id"]: a for a in manifest["actions"]}
     require({a["id"] for a in await client.list_actions(provider)} == set(expected))

@@ -54,6 +54,13 @@ if [[ -f "$root/tools/tandem-agent" ]]; then
     done
     [[ -d "$root/third-party" ]] || fail 'missing Agent dependency notices'
     cp -a "$root/third-party" "$app/"
+    if [[ -f "$root/tools/inbox_host.py" ]]; then
+        install -d "$app/sdk/python"
+        install -m644 "$root"/sdk/python/{tandem_aci.py,_workflow_plan.py,workflow.py,inbox.py,INBOX.md} "$app/sdk/python/"
+        if [[ -f "$root/tools/checklist_apps.py" ]]; then
+            install -m644 "$root"/sdk/python/{markdown_tasks.py,MARKDOWN_TASKS.md} "$app/sdk/python/"
+        fi
+    fi
     agentdeps='python3 (>= 3.11), dbus-bin, '
 fi
 install -d "$pkg/usr/lib/systemd/user"

@@ -1,12 +1,26 @@
 """Exercise a multi-application plan on a private Wayland desktop with real ACI."""
 import json
 from pathlib import Path
+import string
 import subprocess
 import sys
 
 
+def markdown_bytes(title, items):
+    """Expected UTF-8 bytes from the visible approval, independent of the provider."""
+    entities = {"&": "&amp;", "<": "&lt;", ">": "&gt;"}
+
+    def escape(text):
+        return "".join(entities.get(c, "\\"+c if c in string.punctuation else c) for c in text)
+
+    return ("# "+escape(title)+"\n\n"+"".join("- [ ] "+escape(item)+"\n" for item in items)).encode()
+
+
 def check_handoff(run, tap, find, wait, capture, start, stop, inbox):
     provider = Path(__file__).resolve().parents[3]/"services/aci/sdk/python/inbox.py"
+    # task-center.py uses its disposable Pictures directory as the guest HOME.
+    markdown = inbox.parents[1]/"Pictures/Documents/Tandem"
+    inbox_id, markdown_id = "org.example.Inbox", "org.tandem.Markdown"
 
     def rows():
         if not (inbox/"inbox.sqlite3").is_file():
@@ -38,10 +52,65 @@ def check_handoff(run, tap, find, wait, capture, start, stop, inbox):
         capture("goal-current" if "未完成项" in text else "goal-search")
         tap("local-goal-inbox")
 
-    def check_inbox_draft():
+    def check_inbox_draft(existing=()):
         wait(lambda: find("inbox-create"))
         assert "02.png" in find("inbox-item-0")[1] and "01.png" in find("inbox-item-1")[1]
-        assert not find("inbox-item-2") and not find("task-authorize") and not rows()
+        assert not find("inbox-item-2") and not find("task-authorize") and rows() == list(existing)
+        return find("inbox-title")[1], [find("inbox-item-"+str(i))[1] for i in range(2)]
+
+    def switch(target, screenshot=False):
+        tap("inbox-switch")
+        wait(lambda: find("inbox-target-"+inbox_id) and find("inbox-target-"+markdown_id))
+        assert not find("inbox-create") and not find("inbox-undo")
+        if screenshot:
+            capture("handoff-targets")
+        tap("inbox-target-"+target)
+        wait(lambda: (header := find("inbox-app")) and target in header[1])
+
+    def create_markdown(preview, existing=()):
+        assert not list(markdown.glob("*.md"))
+        assert check_inbox_draft(existing) == preview
+        assert find("inbox-path") and not find("inbox-undo")
+        tap("inbox-create")
+        wait(lambda: find("inbox-undo") and find("已创建 Markdown 清单"))
+        path, = markdown.glob("*.md")
+        assert path.resolve() == path and path.stat().st_nlink == 1
+        assert path.read_bytes() == markdown_bytes(*preview)
+        assert rows() == list(existing)
+        return path
+
+    def markdown_roundtrip():
+        preview = check_inbox_draft()
+        assert not markdown.exists()
+        switch(markdown_id, screenshot=True)
+        assert check_inbox_draft() == preview and not markdown.exists()
+        capture("handoff-markdown-review")
+        tap("inbox-close")
+        assert not markdown.exists() and not rows()
+        tap("wish-inbox")
+        assert check_inbox_draft() == preview and inbox_id in find("inbox-app")[1]
+        switch(markdown_id)
+        path = create_markdown(preview)
+        capture("handoff-markdown-created")
+        stat = path.stat()
+        tap("inbox-close")
+        tap("wish-inbox")
+        assert check_inbox_draft() == preview
+        switch(markdown_id)
+        wait(lambda: find("inbox-undo") and find("已创建 Markdown 清单"))
+        assert not find("inbox-create") and not rows()
+        assert list(markdown.glob("*.md")) == [path]
+        assert (path.stat().st_ino, path.stat().st_mtime_ns) == (stat.st_ino, stat.st_mtime_ns)
+        tap("inbox-undo")
+        wait(lambda: find("Markdown 清单已归档"))
+        archived = markdown/"archive"/path.name
+        assert not path.exists() and archived.read_bytes() == markdown_bytes(*preview)
+        assert not find("inbox-create") and not find("inbox-undo") and not rows()
+        capture("handoff-markdown-archived")
+        switch(inbox_id)
+        assert check_inbox_draft() == preview
+        print("PASS provider selection, cancel, Markdown creation, reopen and independent archive", flush=True)
+        return archived
 
     def resume():
         request("resume", "继续上次任务")
@@ -49,9 +118,9 @@ def check_handoff(run, tap, find, wait, capture, start, stop, inbox):
         assert find("task-open-list") and find("task-open-note")
         assert not find("task-authorize") and not find("inbox-create")
 
-    def read():
+    def read(existing=()):
         wait(lambda: find("task-authorize"))
-        assert not find("task-item-0") and not rows()
+        assert not find("task-item-0") and rows() == list(existing)
         tap("task-authorize")
         wait(lambda: find("task-item-0"), 15)
         assert find("task-item-1") and not find("task-item-2")
@@ -125,10 +194,14 @@ def check_handoff(run, tap, find, wait, capture, start, stop, inbox):
     check_inbox_draft()
     assert run()["active"] == current
     print("PASS Inbox plans require an explicit choice and separate image or checklist approval", flush=True)
+    archived_file = markdown_roundtrip()
+    original_bytes = archived_file.read_bytes()
     tap("inbox-create")
     wait(lambda: find("已创建 2 项待办"))
     row, = rows()
     assert row["status"] == "created" and row["count"] == 2
+    assert archived_file.name == row["op_id"]+".md"
+    assert original_bytes == markdown_bytes(row["title"], row["items"])
     assert all("/" not in label and "报销" not in label for label in row["items"])
     tap("inbox-close")
     request("inbox", "把当前清单的未完成项加入本机待办")
@@ -148,4 +221,31 @@ def check_handoff(run, tap, find, wait, capture, start, stop, inbox):
     tap("task-finish")
     archived, = rows()
     assert archived["status"] == "undone" and archived["op_id"] == row["op_id"]
+    assert archived_file.read_bytes() == original_bytes
     print("PASS handoff plan, independent confirmation, restart, current list, original ID and reverse actions", flush=True)
+
+    # A second operation leaves the first pair of archived copies intact.
+    assistant()
+    run("text", text="把差旅报销截图加入本机待办")
+    tap("local-assistant-submit")
+    tap("local-goal-inbox")
+    read([archived])
+    assert find("确认保存清单")
+    tap("task-save")
+    wait(lambda: find("task-review-inbox"), 15)
+    tap("task-review-inbox")
+    preview = check_inbox_draft([archived])
+    switch(markdown_id)
+    edited = create_markdown(preview, [archived])
+    assert edited.name != archived_file.name
+    addition = "\n用户追加的核对说明\n".encode()
+    with edited.open("ab") as f:
+        f.write(addition)
+    tap("inbox-recheck")
+    wait(lambda: find("Markdown 文件已修改，无法撤销"))
+    assert not find("inbox-create") and not find("inbox-undo")
+    capture("handoff-markdown-edited")
+    tap("inbox-close")
+    assert edited.read_bytes() == markdown_bytes(*preview)+addition
+    assert archived_file.read_bytes() == original_bytes and rows() == [archived]
+    print("PASS manual Markdown changes protected, archived copies unchanged", flush=True)

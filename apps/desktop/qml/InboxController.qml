@@ -14,23 +14,64 @@ Item {
     property int count:0
     property string error:""
     property string version:""
+    readonly property string inboxId:"org.example.Inbox"
+    readonly property string markdownId:"org.tandem.Markdown"
+    readonly property var defaultApp:({id:inboxId,name:"本机待办"})
+    property var selectedApp:defaultApp
+    readonly property string targetId:selectedApp.id
+    readonly property string targetName:selectedApp.name
+    property string checkedTarget:""
+    property var apps:[]
+    readonly property bool markdown:targetId===markdownId
+    readonly property bool thirdParty:!markdown && targetId!==inboxId
+    readonly property string filePath:markdown && operation && channel && typeof channel.markdownPath==="function" ?
+        channel.markdownPath(operation,phase==="undone"):""
     readonly property var channel:typeof inboxSession!=="undefined"?inboxSession:null
     readonly property bool available:!!channel && channel.available
+    readonly property bool canSwitch:available && typeof channel.discoverApps==="function" &&
+        typeof channel.checkTarget==="function"
     readonly property bool foreground:desk.panel==="inbox" && desk.inboxEnabled && !!Window.window &&
         Window.window.active && !!desk.active && desk.active.appId===listId &&
-        !desk.active.closing && !desk.active.minimized && desk.active.visible
+        !desk.active.closing && !desk.active.minimized && desk.active.visible &&
+        !desk.active.parked && desk.active.space===desk.spaceIndex
 
-    function reset(){
+    function appName(app){
+        if(app.id===inboxId)return defaultApp.name
+        if(app.id===markdownId)return "Markdown 清单"
+        return app.name
+    }
+    function releaseRequest(){
+        phase="idle";checkedTarget="";operation="";title="";items=[];version="";count=0;error="";apps=[]
         if(channel)channel.stop()
-        phase="idle";listId="";operation="";title="";items=[];version="";count=0;error=""
+    }
+    function reset(){
+        releaseRequest()
+        listId="";selectedApp=defaultApp
     }
     function fail(message){
-        if(channel)channel.stop()
-        phase="error";error=message;title="";items=[]
+        releaseRequest()
+        error=message;phase="error"
     }
     function begin(id){
         if(!available || desk.panel!=="inbox")return
+        reset()
         listId=id
+        refresh()
+    }
+    function switchApps(){
+        if(!foreground || !canSwitch ||
+           ["draft","created","changed","undone","empty","error"].indexOf(phase)<0)return
+        // Discovery has no document payload and cannot continue a prior approval.
+        releaseRequest()
+        phase="discovering"
+        channel.discoverApps()
+    }
+    function chooseApp(id){
+        if(!foreground || phase!=="choosing")return
+        var selected=apps.find(function(app){return app.id===id})
+        if(!selected)return
+        selectedApp=selected
+        phase="idle"
         refresh()
     }
     function snapshot(){
@@ -50,23 +91,26 @@ Item {
         return {id:doc.taskId,title:doc.title,items:todo,modified:doc.modified}
     }
     function refresh(){
-        if(!foreground || ["creating","undoing","checking"].indexOf(phase)>=0)return
-        channel.stop()
+        if(!foreground || ["creating","undoing","checking","discovering","choosing"].indexOf(phase)>=0)return
+        releaseRequest()
         var doc=snapshot()
         if(!doc)return fail("原清单已变化或正在编辑。请关闭面板，检查清单后再试。")
         operation=doc.id;title=doc.title;items=doc.items;version=JSON.stringify(doc)
-        phase="checking";error="";count=0
-        channel.check(operation,title,items)
+        if(markdown && !filePath)return fail("无法确认 Markdown 文件位置，请重新核对。")
+        checkedTarget=targetId;phase="checking"
+        if(typeof channel.checkTarget==="function")channel.checkTarget(operation,title,items,targetId)
+        else if(targetId===inboxId)channel.check(operation,title,items)
+        else fail("当前应用不可用，请重新选择。")
     }
     function create(){
-        if(!foreground || phase!=="draft")return
+        if(!foreground || phase!=="draft" || checkedTarget!==targetId)return
         if(!items.length || JSON.stringify(snapshot())!==version)
             return fail("原清单已变化，请重新核对。")
         phase="creating"
         channel.confirm(operation,"create")
     }
     function undo(){
-        if(!foreground || phase!=="created")return
+        if(!foreground || phase!=="created" || checkedTarget!==targetId)return
         phase="undoing"
         channel.confirm(operation,"undo")
     }
@@ -76,13 +120,39 @@ Item {
     }
     Connections {
         target:control.channel
+        ignoreUnknownSignals:true
+        function onDiscovered(rows){
+            if(!control.foreground || control.phase!=="discovering")return
+            // Keep the displayed label with the selected ID. Only the ID
+            // determines which action and which confirmation text to use.
+            var found=[]
+            for(var i=0;rows && i<rows.length;i++){
+                var row=rows[i]
+                if(!row || typeof row.id!=="string" || !row.id ||
+                   typeof row.name!=="string" || !row.name.trim())continue
+                if(found.some(function(app){return app.id===row.id}))continue
+                found.push({id:row.id,name:control.appName(row)})
+            }
+            if(!found.length)return control.fail("没有找到可用的应用，请稍后重新切换。")
+            control.apps=found
+            control.phase="choosing"
+        }
         function onResult(status,total){
             if(!control.foreground)return
+            if(control.phase==="discovering"){
+                if(status==="error")control.fail("未能读取可用应用，请稍后重新切换。")
+                return
+            }
+            if(control.checkedTarget!==control.targetId)return
             if(status==="error")return control.fail("连接已结束或确认已过期。请重新核对原任务，系统不会自动重试。")
+            if(["checking","creating","undoing"].indexOf(control.phase)<0)return
+            if((status==="draft" && control.phase!=="checking") ||
+               (status==="created" && control.phase==="undoing"))
+                return control.fail("应用返回的状态不符合本次请求，请重新核对。")
             if(status==="draft" && JSON.stringify(control.snapshot())!==control.version)
                 return control.fail("原清单已变化，请重新核对。")
             control.count=total;control.phase=status
-            if(status!=="draft"){control.title="";control.items=[]}
+            if(status!=="draft"){control.title="";control.items=[];control.version=""}
         }
     }
     Connections {

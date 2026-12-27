@@ -82,11 +82,13 @@
 
 在任务中心回执中点「打开清单」，然后在清单窗口点「本机待办」。桌面通过 ACI 查询这个操作编号的状态。首次连接会初始化独立的 SQLite 数据库，预览期间不创建待办。检查标题和逐条内容，点「确认创建」后才会写入。若只想查看，请点「取消」。勾选过的项目会被排除。
 
-每份清单只对应一次创建。重新打开面板或重启桌面时，系统查询原编号。待办保存的是上次确认的副本，不随本地清单后续变化而更新。点「撤销本次创建」会归档该副本。如果已在待办应用内手动编辑，原撤销请求会失效。任务中心里手记和清单的撤销与这个操作分开。先归档待办，再撤销源清单。如已撤销源清单，可在许愿画室恢复后再次核对待办。
+每份清单在每个应用内只对应一次创建。重新打开面板或重启桌面时，系统查询原编号。待办保存的是上次确认的副本，不随本地清单后续变化而更新。点「撤销本次创建」会归档该副本。如果已在待办应用内手动编辑，原撤销请求会失效。任务中心里手记和清单的撤销与这个操作分开。先归档待办，再撤销源清单。如已撤销源清单，可在许愿画室恢复后再次核对待办。
 
-[前台宿主](../apps/desktop/tools/inbox_host.py)仅允许随包提供的 [org.example.Inbox](../services/aci/sdk/python/INBOX.md)。它在临时目录启动独立的 Rust 管理器和 Python 提供方，检查动作契约与登记代次。写入前核对清单快照及待办版本，写入后再次查询。关闭窗口、锁屏、切换工作区或失焦均会结束当前授权。若请求已发出，结束会话不能保证撤回已经落盘的操作。请重新打开面板核对结果。没有自动重放或自动更新。
+要保存一份可直接编辑的文件，在复核页点「切换应用 → Markdown 清单」。核对标题、未完成项和完整路径后，点「确认保存」。系统将 UTF-8 文件写入 `$HOME/Documents/Tandem/<任务编号>.md`。预览或取消不会创建文件。重开默认显示本机待办，切回 Markdown 即可核对原文件。若选「撤销并归档」，未改动的文件会移到同目录下的 `archive/`。应用一旦观察到手动编辑、替换或移走文件，就会在私有回执中记住接管状态，保留你的修改。请避免在归档过程中同时编辑。详见 [Markdown 清单](../services/aci/sdk/python/MARKDOWN_TASKS.md)。
 
-待办副本包含标题、项目文字、操作编号和回执，存放在 `${XDG_DATA_HOME:-$HOME/.local/share}/tandem-inbox/inbox.sqlite3`。内容为本机明文，归档后仍然保留。请注意标题和手工添加的文字本身也可能包含敏感信息。该功能依赖 Linux、Python 3.11 以上、标准库 SQLite、支持原子发布的本机文件系统和可执行的私有临时目录。在 `--fresh` 演练窗口里不开放。测试版独立应用提供 [命令行查看与手动编辑](../services/aci/sdk/python/INBOX.md)，通用外部应用和任意自定义脚本无法通过此入口接入。
+[前台宿主](../apps/desktop/tools/inbox_host.py)还支持管理员预装的[第三方清单应用](CHECKLIST-APPS.md)。点「切换应用」会终止旧确认，并在没有清单内容的临时目录中启动受信任的候选程序。安装意味着允许该程序以用户身份运行。请核对应用编号和名称。选择后宿主在临时目录启动独立的 Rust 管理器和 Python 提供方，检查动作契约与登记代次。写入前核对清单快照及待办版本，写入后再次查询。关闭窗口、锁屏、切换工作区或失焦均会结束当前授权。若请求已发出，结束会话不能保证撤回已经落盘的操作。请重新打开面板核对结果。没有自动重放或自动更新。
+
+待办副本包含标题、项目文字、操作编号和回执，存放在 `${XDG_DATA_HOME:-$HOME/.local/share}/tandem-inbox/inbox.sqlite3`。内容为本机明文，归档后仍然保留。请注意标题和手工添加的文字本身也可能包含敏感信息。该功能依赖 Linux、Python 3.11 以上、标准库 SQLite、支持原子发布的本机文件系统和可执行的私有临时目录。在 `--fresh` 演练窗口里不开放。测试版独立应用提供 [命令行查看与手动编辑](../services/aci/sdk/python/INBOX.md)，助手输入不能指定程序路径。
 
 ## 一次任务的边界
 
@@ -106,6 +108,8 @@ node apps/desktop/tests/task-plan.mjs
 node apps/desktop/tests/task-intent.mjs
 node apps/desktop/tests/task-goal.mjs
 python3 -IB services/aci/sdk/python/check_inbox.py apps/desktop
+python3 -IB services/aci/sdk/python/test_markdown_tasks.py
+python3 -IB apps/desktop/tests/test_checklist_apps.py
 python3 -B services/task-actions/test.py apps/desktop
 for suite in wishlists taskstores; do
     QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software qmltestrunner -input "apps/desktop/tests/tst_${suite}.qml"

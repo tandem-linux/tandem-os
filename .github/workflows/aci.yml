@@ -64,6 +64,7 @@ jobs:
           ./services/file-actions/test.sh
           python3 -IB services/file-actions/test_store.py
           python3 -IB services/file-actions/test_host.py
+          python3 -IB apps/desktop/tests/test_checklist_apps.py
           node workers/wish-model/frames.test.mjs
           for mode in launcher light dark live album; do
             ./apps/desktop/tests/window-actions.sh "$mode"
