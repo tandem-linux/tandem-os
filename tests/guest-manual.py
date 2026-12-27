@@ -151,6 +151,29 @@ PY
         finally:
             send([{"type":"key","data":{"down":False,"key":{"type":"qcode","data":"ctrl"}}}])
         capture("02-selected")
+        if os.environ.get("TANDEM_QA_PICK_BOTH") == "1":
+            # Check the actual suggestion in both the compact assistant and
+            # the version with the extra window-management row.
+            chord("ctrl", "shift", "k")
+            capture("02-assistant", 1)
+            click(508, 244 if os.environ.get("TANDEM_QA_NO_MODELS") == "1" else 282)
+            time.sleep(.4)
+            chord("ctrl", "a")
+            chord("ctrl", "c")
+            capture("02-prompt")
+            run('test "$(timeout 3 wl-paste --no-newline)" = "把选中的图片整理成手记和核对清单"')
+            chord("ret")
+            capture("02-review", 1)
+            verify_text("393,316 295x34", "2张图片", "chi_sim", 7)
+            check("empty")
+            click(*button((860, 505, 1060, 570)))
+            wait("02-verified", lambda p:
+                 all(matches(p, 404, 358, 108, 242, c)>200 for c in (red, green))
+                 and matches(p, 404, 358, 108, 242, excluded)<10)
+            chord("ctrl", "w")
+            time.sleep(.8)
+            check("empty")
+            print("PASS paired suggestion only read the two selected photos without an index", flush=True)
         review("03")
         chord("ctrl", "w")
         capture("04-cancelled")

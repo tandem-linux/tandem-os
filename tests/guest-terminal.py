@@ -114,6 +114,17 @@ def exercise(vm, frame, save, click, chord):
         until(frame, terminal_frame, "full-screen terminal frame")
         time.sleep(.65)
         save("terminal-"+name+"-foot", frame())
+        if os.environ.get("TANDEM_QA_WORKSPACES")=="1":
+            if inspect() != opened:
+                raise RuntimeError("Terminal lost focus before workspace switch")
+            chord("ctrl","alt","pgup")
+            hidden = dict(original,foot=dict(opened["foot"],focused=False))
+            until(inspect,lambda s:s==hidden,"original desktop while terminal stays open")
+            save("terminal-"+name+"-switch",until(frame,lambda p:not terminal_frame(p),"desktop"))
+            chord("ctrl","alt","pgdn")
+            until(inspect,lambda s:s==opened,"same terminal after returning")
+            until(frame,terminal_frame,"same terminal frame")
+            print("PASS workspace switch preserved terminal and desktop PIDs", flush=True)
         if inspect() != opened:
             raise RuntimeError("Terminal lost focus before Ctrl+D")
         chord("ctrl", "d")

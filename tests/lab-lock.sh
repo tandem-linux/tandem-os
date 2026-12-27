@@ -52,6 +52,11 @@ if [[ $image == /mnt/h/tandem-linux/vm-login/* ]]; then
     export TANDEM_VM_LOGIN=sddm
     if [[ $TANDEM_VM_GPU == 1 ]]; then kind=login-gpu; fi
 fi
+case ${TANDEM_QA_NO_MODELS:-0} in
+    0) ;;
+    1) [[ $TANDEM_VM_LOGIN == sddm ]] || { echo 'Expected a login image.' >&2; exit 2; } ;;
+    *) echo 'TANDEM_QA_NO_MODELS must be 0 or 1' >&2; exit 2 ;;
+esac
 case ${TANDEM_QA_USB:-0} in
     0) ;;
     1|multi) ;;
@@ -497,7 +502,7 @@ def sign_in(label):
         test "$(loginctl show-session "$session" -p Remote --value)" = no
         test "$(loginctl show-seat seat0 -p ActiveSession --value)" = "$session"
         pid=$(pgrep -xu tandem tandem-os)
-        for field in TANDEM_INDEX_MODE=service TANDEM_AGENT_MODEL_DIR=/opt/tandem-ai/tandem-qwen3 QT_IM_MODULE=fcitx; do
+        for field in TANDEM_INDEX_MODE=service QT_IM_MODULE=fcitx; do
             grep -zFxq "$field" "/proc/$pid/environ"
         done
         systemctl is-active --quiet NetworkManager.service
@@ -507,9 +512,22 @@ def sign_in(label):
         systemctl --user is-active --quiet pipewire.service
         systemctl --user is-active --quiet tandem-indexd.service
         test -S "$XDG_RUNTIME_DIR/tandem/index.sock"
-        test -x /opt/tandem-ai/semantic/semantic-worker
+        test -x /opt/tandem/tandem-tasks
     """])
     require(rc==0,"missing user services after login")
+    if os.environ.get("TANDEM_QA_NO_MODELS") == "1":
+        guest(r"""
+            test ! -e /etc/tandem-ai.env && test ! -e /opt/tandem-ai || exit 1
+            pid=$(pgrep -xu tandem tandem-os)
+            if grep -zq '^TANDEM_AGENT_MODEL_DIR=' "/proc/$pid/environ"; then exit 1; fi
+        """)
+        print("PASS no model bundles or model overrides, ACI task service present",flush=True)
+    else:
+        guest(r"""
+            pid=$(pgrep -xu tandem tandem-os)
+            grep -zFxq TANDEM_AGENT_MODEL_DIR=/opt/tandem-ai/tandem-qwen3 "/proc/$pid/environ"
+            test -x /opt/tandem-ai/semantic/semantic-worker
+        """)
     check_renderer(label+"-desktop","tandem")
     time.sleep(1.4)
     print("PASS authenticated SDDM Wayland user, input method, audio, network and private index",flush=True)
@@ -574,6 +592,17 @@ def login_again(previous,*,menu=False):
                 ps -C tandem-display -o user,pid,comm || :
                 journalctl -b -u tandem-login-display.service -n 12 --no-pager -o cat
                 journalctl -b -u sddm.service -n 12 --no-pager -o cat
+                # Print only known error categories, never arbitrary messages
+                # from the desktop, environment or PAM conversation.
+                for owner in sddm tandem; do
+                    echo "Display diagnostics for $owner"
+                    journalctl -b _UID="$(id -u "$owner")" --no-pager -o cat |
+                        grep -Eio 'failed to (open|start|create|acquire|initialize) (drm|backend|renderer|seat|display|EGL|session)|device or resource busy|permission denied|timed out|out of memory|core dumped|no DRM backend|no GPUs found|cannot open display|session is not active|could not take control|could not find socket' |
+                        sort | uniq -c || :
+                done
+                journalctl -k -b --no-pager -o cat |
+                    grep -Eio 'segfault|GPU hang|oom-kill|out of memory|GPU reset|DRM timeout' |
+                    sort | uniq -c || :
             """,optional=True),flush=True)
         raise SystemExit("FAIL logout did not return to the Wayland greeter")
     if gpu and os.environ.get("TANDEM_QA_WAIT_LOGOUT")=="1":
@@ -671,22 +700,27 @@ if suite:
                 require(expected==session(),"unlock replaced the current session")
             exercise(vm,frame,save,click,chord,guest,session,locker,logout_pending,
                      lambda:type_keys(fixture),rotate,unlock,lambda:login_again(original,menu=True))
-        elif suite=="files":
-            def while_locked(probe):
-                chord("ctrl","alt","l")
-                wait_frame("files-09-lock",lambda p:empty(p) and not alert(p),12)
-                require(locker() and original==session(),"expected a locked file manager")
-                probe()
-                require(locker() and original==session(),"file manager interrupted the lock")
+        elif suite=="files" or (suite=="browser" and os.environ.get("TANDEM_QA_WORKSPACES")=="1"):
+            def while_locked(probe=None):
+                if suite=="browser":
+                    chord("ctrl","alt","shift","l")
+                else:
+                    chord("ctrl","alt","l")
+                wait_frame(suite+"-09-lock",lambda p:empty(p) and not alert(p),12)
+                locked_pid=locker()
+                require(locked_pid and original==session(),"expected native lock in "+suite)
+                if probe:
+                    probe()
+                require(locked_pid==locker() and original==session(),"native lock changed in "+suite)
                 type_keys(fixture)
-                wait_frame("files-masked",lambda p:dots(p,len(fixture)),keep=False)
+                wait_frame(suite+"-masked",lambda p:dots(p,len(fixture)),keep=False)
                 chord("ret")
                 deadline=time.monotonic()+15
                 while locker():
-                    require(time.monotonic()<deadline,"file manager desktop did not unlock")
+                    require(time.monotonic()<deadline,suite+" did not unlock")
                     time.sleep(.2)
                 time.sleep(1.4)
-                require(original==session(),"file manager session changed")
+                require(original==session(),suite+" session changed")
             exercise(vm,frame,save,click,chord,while_locked)
         elif suite=="refresh":
             exercise(vm,frame,save,click,chord,viewer)

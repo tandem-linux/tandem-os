@@ -2,6 +2,8 @@
 
 TANDEM_QA_DESKTOP=browser tests search and blank startup. Add
 TANDEM_QA_BROWSER_RSS=1 to start Firefox by clicking a synthetic feed article instead.
+TANDEM_QA_WORKSPACES=1 also locks the browser and switches to the desktop and back.
+TANDEM_QA_BROWSER_MEDIA=1 checks the guest's real MPRIS controls on test PCM sent to a null sink.
 """
 
 import json
@@ -105,6 +107,7 @@ from pathlib import Path
 if not os.geteuid() or os.listdir("/sys/class/net")!=["lo"]:
     raise SystemExit(1)
 rss=sys.argv[1]=="rss"
+media=sys.argv[1]=="media"
 feed=(b'<?xml version="1.0"?><rss version="2.0"><channel><title>LOCAL</title>'
       b'<item><title>MAPLE</title><link>/maple</link></item></channel></rss>')
 body=b"""<!doctype html><html><head><meta charset=utf-8><title>TANDEM MAPLE</title>
@@ -112,6 +115,19 @@ body=b"""<!doctype html><html><head><meta charset=utf-8><title>TANDEM MAPLE</tit
 place-items:center;height:100vh;text-align:center}strong{color:#75e3c2;font-size:68px;
 letter-spacing:.04em}p{letter-spacing:.12em}</style></head>
 <body><main><strong>TANDEM MAPLE</strong><p>FIREFOX ESR &middot; LOCAL TEST</p></main></body></html>"""
+if media:
+    # A single embedded PCM file. No network audio or JavaScript. There is
+    # no host audio device in this test, only the guest PipeWire dummy sink.
+    import base64, io, wave
+    buf=io.BytesIO()
+    with wave.open(buf,"wb") as wav:
+        wav.setparams((1,1,8000,0,"NONE","not compressed"))
+        # Firefox may ignore completely silent streams for media controls.
+        import random
+        rng=random.Random(42)
+        wav.writeframes(bytes(rng.randrange(126,131) for _ in range(8000))*90)
+    body=body.replace(b"</main>",b'<audio controls loop preload="auto" src="data:audio/wav;base64,'+
+                      base64.b64encode(buf.getvalue())+b'"></audio></main>')
 class Page(BaseHTTPRequestHandler):
     timeout=2
     def log_message(self,*args):
@@ -128,7 +144,8 @@ class Page(BaseHTTPRequestHandler):
         self.send_response_only(200)
         self.send_header("Content-Type",mime+"; charset=utf-8")
         self.send_header("Cache-Control","no-store")
-        self.send_header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'")
+        self.send_header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'"+
+                         ("; media-src data:" if media else ""))
         self.send_header("Content-Length",str(len(data)))
         self.send_header("Connection","close")
         self.end_headers()
@@ -145,12 +162,15 @@ with socketserver.TCPServer(("127.0.0.1",0),Page) as server:
 '''
 
 
-def exercise(vm, frame, save, click, chord):
+def exercise(vm, frame, save, click, chord, lock_external=None):
     require_fixture(vm)
     run, capture, verify_text, _, _ = runpy.run_path("tests/guest-review.py")["desktop_checks"](
         vm, frame, save, click, chord, "browser")
 
     rss = os.environ.get("TANDEM_QA_BROWSER_RSS")=="1"
+    media = os.environ.get("TANDEM_QA_BROWSER_MEDIA")=="1"
+    if media and (rss or os.environ.get("TANDEM_VM_AUDIO")!="none"):
+        raise RuntimeError("Media check requires a dedicated guest without host audio")
     target = "about:blank"
 
     def inspect():
@@ -219,7 +239,7 @@ print((min(hits)+max(hits))//2)
 PY
         """))
 
-    def pin_news():
+    def pin_card():
         # 1440x900, fresh login fixture, no preexisting subscription or layout.
         run(r"""
             test -x /usr/bin/curl
@@ -243,7 +263,16 @@ PY
             check(original)
             click(x,y)
             time.sleep(.55)
-        capture("rss-01-catalogue")
+        capture("media-01-catalogue" if media else "rss-01-catalogue")
+        if media:
+            verify_text("467,348 150x40","正在播放","chi_sim",7)
+            check(original)
+            click(690,367)
+            time.sleep(.5)
+            chord("esc")
+            capture("media-02-pinned")
+            check(original)
+            return
         # Row 8, right column of the two-column editor. A fresh news card
         # occupies the third row below weather and calendar/clock.
         verify_text("727,540 147x40","新闻订阅","chi_sim",7)
@@ -258,8 +287,10 @@ PY
         return rss_button()
 
     if rss:
-        subscribe_y=pin_news()
+        subscribe_y=pin_card()
     else:
+        if media:
+            pin_card()
         chord("ctrl","k")
         time.sleep(.55)
         for letter in "firefox":
@@ -284,7 +315,7 @@ PY
         systemd-run --user --quiet --collect --unit="$1" --service-type=exec \
             -p "RuntimeDirectory=$1" -p RuntimeDirectoryMode=0700 -p "RuntimeMaxSec=$4" \
             /usr/bin/python3 -IBc "$2" "$3"
-    """,unit,SERVER,"rss" if rss else "blank","75" if rss else "45")
+    """,unit,SERVER,"rss" if rss else "media" if media else "blank","75" if rss else "45")
     try:
         port = run(r"""
             path="$XDG_RUNTIME_DIR/$1/port"
@@ -335,6 +366,25 @@ PY
             print("PASS RSS MAPLE click opened the resolved loopback article in dedicated Firefox ESR",flush=True)
         else:
             print("PASS TANDEM MAPLE loaded in the same focused Firefox window from loopback",flush=True)
+        if media:
+            runpy.run_path("tests/guest-media.py")["check_media"](
+                run, capture, click, chord, verify_text, inspect, wait, check, loaded, desk)
+        if os.environ.get("TANDEM_QA_WORKSPACES")=="1":
+            if lock_external is None:
+                raise RuntimeError("Expected native workspace lock check")
+            lock_external()
+            wait(inspect,lambda s:s==loaded,"unchanged Firefox after unlock")
+            wait(frame,rendered,"same local article after unlock")
+            chord("ctrl","alt","pgup")
+            hidden=dict(loaded,desk=desk,browser=dict(loaded["browser"],focused=False))
+            wait(inspect,lambda s:s==hidden,"original desktop with Firefox still open")
+            save("browser-switch",wait(frame,lambda p:not rendered(p),"visible desktop"))
+            check(hidden)
+            chord("ctrl","alt","pgdn")
+            wait(inspect,lambda s:s==loaded,"same browser after returning")
+            save("browser-restored",wait(frame,rendered,"same rendered article"))
+            check(loaded)
+            print("PASS locked Firefox, unlocked, switched to the desktop and back to the same article",flush=True)
         chord("ctrl","w")
         wait(inspect,lambda snapshot:snapshot==original,"return to original desktop con_id and workspace")
         time.sleep(.6)
