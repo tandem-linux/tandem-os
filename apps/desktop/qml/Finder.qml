@@ -5,6 +5,17 @@ FocusScope {
     id: finder
     anchors.fill:parent
     readonly property bool launcher:desk.panel==="launcher"
+    readonly property var login:desk.loginDesktop && typeof loginPreferences!=="undefined"?loginPreferences:null
+    function openTerminal(){
+        if(login && login.hasTerminal && visible && activeFocus && desk.ready && !desk.inWelcome &&
+           !desk.requestedPower && !systemServices.locked)login.openTerminal(finder)
+    }
+    onActiveFocusChanged:if(!activeFocus && login)login.cancelTerminal()
+    Connections {
+        target:finder.login
+        function onTerminalOpening(){desk.dismiss()}
+        function onTerminalUnavailable(){desk.toast("无法打开终端，请检查登录会话和终端安装。")}
+    }
     property int selected:-1
     readonly property var apps:[
         {key:"files",title:"文件",words:"files finder 文件夹 目录 个人空间 文件管理"},
@@ -37,7 +48,7 @@ FocusScope {
             finder.diskMatches=entries.slice(0,15)
             if(finder.openWhenReady===finder.seq){
                 finder.openWhenReady=-1
-                if(!error&&entries.length)finder.pick(0)
+                if(!error&&entries.length && finder.matches.length && !finder.matches[0].terminal)finder.pick(0)
             }
         }
         function onRefreshed(){if(finder.visible)finder.queueDisk()}
@@ -51,6 +62,9 @@ FocusScope {
             var a=apps[i]
             if(includes(a.title+" "+a.words))found.push({appId:a.key,arg:"",category:"应用",icon:desk.art(a.key),title:a.title})
         }
+        // This local action never goes through showApp, session restore or search results from disk.
+        if(login && login.hasTerminal && includes("终端 terminal foot 命令行"))
+            found.splice(4,0,{appId:"terminal",terminal:true,title:"终端",category:"应用 · Ctrl+D 退出",icon:"window"})
         var docs=desk.wishes?desk.wishes.documents:[]
         docs.forEach(function(doc){if(includes(doc.title))found.push({appId:doc.id,arg:"",category:"生成窗口",icon:"studio",title:doc.title})})
         if(!launcher){
@@ -79,6 +93,7 @@ FocusScope {
     function pick(index){
         if(index<0||index>=matches.length)return
         var hit=matches[index]
+        if(hit.terminal)return openTerminal()
         desk.dismiss();desk.showApp(hit.appId,hit.arg)
     }
     function move(step){
@@ -127,18 +142,21 @@ FocusScope {
             x:22;y:headAndField.y+headAndField.height+9;width:parent.width-44;height:Math.max(0,parent.height-y-14);clip:true;spacing:1
             model:finder.launcher?[]:finder.matches;ScrollBar.vertical:ScrollBar{}
             delegate:Rectangle{
-                id:row;objectName:String(modelData.arg||"").startsWith("show:")?"finder-file-"+modelData.title:"";width:results.width;height:50;radius:10
+                id:row;objectName:modelData.terminal?"finder-terminal":String(modelData.arg||"").startsWith("show:")?"finder-file-"+modelData.title:""
+                width:results.width;height:50;radius:10
                 color:finder.selected===index||rowArea.containsMouse?(desk.dark?"#4b617d":"#dbe8f8"):"transparent"
                 Image{
                     readonly property var photo:modelData.photo||null
                     objectName:photo&&status===Image.Ready?"finder-photo-"+modelData.title:""
                     x:10;anchors.verticalCenter:parent.verticalCenter;width:34;height:34
+                    visible:!modelData.terminal
                     source:photo?(finder.activeGrant && finder.visible?
                         fileSupport.image(photo.path,photo.modified||0):""):desk.icon(modelData.icon)
                     sourceSize:photo?Qt.size(96,96):Qt.size(-1,-1)
                     asynchronous:!!photo;cache:!photo
                     fillMode:Image.PreserveAspectFit;mipmap:true
                 }
+                TerminalIcon{x:10;anchors.verticalCenter:parent.verticalCenter;width:34;visible:!!modelData.terminal}
                 Caption{x:57;anchors.verticalCenter:parent.verticalCenter;width:Math.max(10,meta.x-x-12);text:modelData.title;px:14}
                 Caption{id:meta;anchors.right:parent.right;anchors.rightMargin:12;anchors.verticalCenter:parent.verticalCenter;width:Math.min(implicitWidth,parent.width*.37);text:modelData.category;color:desk.muted;px:12}
                 Accessible.name:modelData.title+"，"+modelData.category;Accessible.role:Accessible.Button;Accessible.onPressAction:finder.pick(index)
@@ -151,6 +169,7 @@ FocusScope {
             apps:finder.launcher?finder.matches:[]
             filtering:!!field.text.trim()
             onReturnFocus:field.forceActiveFocus()
+            onTerminalRequested:finder.openTerminal()
         }
         Caption{
             objectName:"finder-status";visible:finder.matches.length===0

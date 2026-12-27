@@ -5,6 +5,7 @@ Item {
     property var apps:[]
     property bool filtering:false
     signal returnFocus()
+    signal terminalRequested()
     property var folders: {
         var data=desk.stored("launcherFolders",[])
         return Array.isArray(data)?data.filter(function(f){return f&&f.id&&f.title&&Array.isArray(f.ids)}):[]
@@ -63,7 +64,8 @@ Item {
             folderName.text=tile.title
             returnFocus()
             if(!reduceMotion)zoom.restart()
-        }else desk.showApp(tile.appId,tile.arg)
+        }else if(tile.terminal)terminalRequested()
+        else desk.showApp(tile.appId,tile.arg)
     }
     function rename(name){
         if(!folder)return
@@ -172,7 +174,8 @@ Item {
                         scale:tile.target?1.10:area.pressed?.93:tile.over?1.05:1
                         Behavior on scale {enabled:!reduceMotion;NumberAnimation{duration:137}}
                         Image {anchors.fill:parent;source:tile.hit.icon?desk.icon(tile.hit.icon):"";mipmap:true
-                            visible:tile.hit.icon!=="settings"||tile.hit.appId==="settings"}
+                            visible:!tile.hit.terminal && (tile.hit.icon!=="settings"||tile.hit.appId==="settings")}
+                        TerminalIcon {width:parent.width;visible:!!tile.hit.terminal}
                         Rectangle {
                             anchors.fill:parent;radius:width*.24;color:desk.dark?"#465c78":"#d3e2f6"
                             visible:tile.hit.icon==="settings"&&tile.hit.appId!=="settings"
