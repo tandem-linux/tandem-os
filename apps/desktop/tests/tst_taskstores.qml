@@ -132,6 +132,42 @@ Item {
         function resolve(link){
             return Receipts.resolve(library,wishes,widgets,link)
         }
+        function test_history_search_identity(){
+            var id=uuid(1),source=wishes.createTaskList(id,"报销 2026 Q4",["专属清单正文"],true,provider())
+            verify(!!source)
+            wait(6)
+            for(var n=2;n<=22;n++)verify(!!wishes.createTaskList(uuid(n),"日常 "+n,["报销 2026 Q4"]))
+            reload()
+            var ctl=createTemporaryObject(receiptController,desk),writes=bridge.attempts
+            compare(ctl.history.length,20)
+            compare(ctl.allReceipts.length,22)
+            verify(!receipt(id))
+            var current=ctl.recent.taskId,rows=Receipts.matching(ctl.allReceipts,"  q4   报销 ")
+            compare(rows.length,1)
+            compare(rows[0].listId,source)
+            var label=Receipts.dateLabel(rows[0])
+            verify(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(label))
+            compare(Receipts.matching(ctl.allReceipts,label+" Q4").length,1)
+            compare(Receipts.matching(ctl.allReceipts,"专属清单正文").length,0)
+            compare(Receipts.matching(ctl.allReceipts,"旅行").length,0)
+            compare(Receipts.matching(ctl.allReceipts,"  ").length,22)
+            ctl.resumeReceipt(rows[0].taskId)
+            compare(ctl.recent.taskId,id)
+            compare(ctl.recent.listId,source)
+            compare(ctl.history[0].taskId,current)
+            compare(bridge.attempts,writes)
+            compare(taskSession.calls,0)
+            verify(wishes.renameTaskList(source,"本机已接管"))
+            compare(Receipts.matching(ctl.allReceipts,"Q4").length,0)
+            compare(ctl.recent.name,"本机已接管")
+            verify(!ctl.canUndo)
+            ctl.cancel()
+            compare(ctl.recent.taskId,current)
+            ctl.selectReceipt(id)
+            compare(ctl.recent.listId,source)
+            ctl.undo()
+            compare(taskSession.calls,0)
+        }
         function test_linked_receipt_shape_and_identity(){
             var id=uuid(1), ids=createPair(id)
             var link={taskId:id,id:ids.note,listId:ids.list}

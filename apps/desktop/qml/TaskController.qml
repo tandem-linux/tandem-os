@@ -41,9 +41,10 @@ Item {
     property var linkedReceipt: null
     property string noteBody: ""
     property var labels: []
-    readonly property var history: Receipts.collect(desk.library,desk.wishes,desk.widgets)
+    readonly property var allReceipts: Receipts.ordered(desk.library,desk.wishes,desk.widgets)
+    readonly property var history: allReceipts.slice(0,20)
     readonly property var recent: linkedReceipt ? Receipts.resolve(desk.library,desk.wishes,desk.widgets,linkedReceipt) :
-        receiptId ? history.find(function(item){return item.taskId===receiptId}) || null : history[0] || null
+        receiptId ? allReceipts.find(function(item){return item.taskId===receiptId}) || null : history[0] || null
     onRecentChanged: if(linkedReceipt && phase==="saved" && !recent)
         fail("关联的任务结果已变化，请从历史记录重新选择")
     readonly property bool canUndo: !!recent && !recent.modified
@@ -208,7 +209,7 @@ Item {
         }
     }
     function selectReceipt(id){
-        if(!foreground || busy || !history.some(function(row){return row.taskId===id}))return
+        if(!foreground || busy || !allReceipts.some(function(row){return row.taskId===id}))return
         if(phase==="saved")phase="idle"
         receiptId=id;linkedReceipt=null
     }
@@ -231,7 +232,7 @@ Item {
         // Resume at the receipt. A persisted intent never restores an index
         // grant or starts the Inbox provider, even on a partially saved pair.
         if(!foreground || busy || !id)return
-        var entry=history.find(function(row){return row.taskId===id})
+        var entry=allReceipts.find(function(row){return row.taskId===id})
         if(!entry)return fail("上次任务已变化，请从历史记录重新选择")
         cancel()
         selection=[];selectedInbox=false;selectedTarget=null

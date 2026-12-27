@@ -1,6 +1,7 @@
 import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Window 2.15
+import "TaskReceipts.js" as Receipts
 
 Glass {
     id: sheet
@@ -39,6 +40,8 @@ Glass {
     readonly property bool choosing: (drafting || picking && desk.height>=370) && !task.searchOnly && !task.resuming && !previewing
     property string undoOutput:"note"
     property bool historyOpen:false
+    readonly property var historyRows:historyOpen?Receipts.matching(task.allReceipts,historySearch.text):[]
+    onHistoryOpenChanged:if(!historyOpen)historySearch.clear()
     readonly property bool configured: task.manualSelection ? !!desk.taskOrigin && desk.taskSelectionValid :
         fileIndex.online && !!fileIndex.root && !!fileIndex.grantId
     readonly property int boundCount: task.selection.length
@@ -50,7 +53,7 @@ Glass {
     width: Math.min(696,desk.width-24)
     readonly property int preferredHeight: {
         if(deliveryOpen)return Math.min(565,176+delivered.length*90)
-        if(historyOpen)return Math.min(565,165+task.history.length*68)
+        if(historyOpen)return Math.min(565,181+task.allReceipts.length*68)
         if(inputStage)return (!planning?245:compact?308:334)+(showReceipt?receipt.height+14:0)+(task.error?42:0)-(boundCount?50:0)
         if(previewing)return 570
         if(picking){
@@ -77,7 +80,7 @@ Glass {
     function initialFocus() {
         if(!visible)return
         if(deliveryOpen){deliveryList.forceActiveFocus();return}
-        if(historyOpen){historyList.forceActiveFocus();return}
+        if(historyOpen){historySearch.forceActiveFocus();return}
         if(inputStage && !planning){
             if(showReceipt)(hasNote?openNote:openList).forceActiveFocus()
             else planningSettings.forceActiveFocus()
@@ -113,13 +116,13 @@ Glass {
     }
     function showHistory(){
         historyOpen=true
-        var selected=recent?task.history.findIndex(function(r){return r.taskId===sheet.recent.taskId}):0
+        var selected=recent?historyRows.findIndex(function(r){return r.taskId===sheet.recent.taskId}):0
         historyList.currentIndex=Math.max(0,selected)
         historyList.positionViewAtIndex(historyList.currentIndex,ListView.Contain)
-        historyList.forceActiveFocus()
+        historySearch.forceActiveFocus()
     }
     function pickReceipt(index){
-        var item=task.history[index]
+        var item=historyRows[index]
         if(!historyOpen || !item)return
         if(phase==="error")task.cancel()
         if(item.inboxRequested)task.resumeReceipt(item.taskId)
@@ -328,30 +331,67 @@ Glass {
             }
         }
     }
+    TextField {
+        id:historySearch;objectName:"task-history-search"
+        visible:sheet.historyOpen;enabled:visible
+        anchors.left:header.left;anchors.right:header.right
+        anchors.top:steps.bottom;anchors.topMargin:sheet.compact?6:12
+        height:sheet.compact?32:38;leftPadding:12;rightPadding:countLabel.width+22
+        maximumLength:100;font.pixelSize:14;selectByMouse:true;color:desk.ink
+        placeholderText:sheet.compact?"搜索标题或日期":"搜索保存的标题或日期，例如 2026-12-28"
+        placeholderTextColor:desk.muted;Accessible.name:"搜索保存记录的标题或日期"
+        background:Rectangle{radius:10;color:sheet.field;border.color:historySearch.activeFocus?desk.accent:desk.line}
+        Caption {
+            id:countLabel;anchors.right:parent.right;anchors.rightMargin:11;anchors.verticalCenter:parent.verticalCenter
+            color:desk.muted;px:12;text:sheet.historyRows.length+" 项"
+        }
+        onTextChanged:if(visible){
+            historyList.currentIndex=sheet.historyRows.length?0:-1
+            historyList.positionViewAtBeginning()
+        }
+        Keys.onPressed:{
+            if(inputMethodComposing || (event.key!==Qt.Key_Down && event.key!==Qt.Key_Up))return
+            historyList.forceActiveFocus()
+            if(historyList.count)historyList.currentIndex=event.key===Qt.Key_Up?historyList.count-1:0
+            event.accepted=true
+        }
+        onAccepted:if(sheet.historyRows.length)sheet.pickReceipt(Math.max(0,historyList.currentIndex))
+    }
+    Caption {
+        visible:sheet.historyOpen && !sheet.historyRows.length
+        anchors.centerIn:historyList;width:historyList.width;horizontalAlignment:Text.AlignHCenter
+        color:desk.muted;text:"没有匹配的保存记录"
+    }
     ListView {
         id:historyList;objectName:"task-history-list"
         visible:sheet.historyOpen;enabled:visible
         anchors.left:header.left;anchors.right:header.right
-        anchors.top:steps.bottom;anchors.topMargin:12
+        anchors.top:historySearch.bottom;anchors.topMargin:9
         anchors.bottom:parent.bottom;anchors.bottomMargin:sheet.inset
         clip:true;spacing:7;boundsBehavior:Flickable.StopAtBounds
-        model:visible?sheet.task.history:[]
+        model:sheet.historyRows
         ScrollBar.vertical:ScrollBar{}
         activeFocusOnTab:true;keyNavigationEnabled:true
-        Keys.onReturnPressed:sheet.pickReceipt(currentIndex)
-        Keys.onEnterPressed:sheet.pickReceipt(currentIndex)
-        Keys.onSpacePressed:sheet.pickReceipt(currentIndex)
+        Keys.onReturnPressed:if(!event.isAutoRepeat)sheet.pickReceipt(currentIndex)
+        Keys.onEnterPressed:if(!event.isAutoRepeat)sheet.pickReceipt(currentIndex)
+        Keys.onSpacePressed:if(!event.isAutoRepeat)sheet.pickReceipt(currentIndex)
         delegate:Rectangle {
             objectName:"task-history-entry-"+index
             width:historyList.width-7;height:60;radius:11
             color:historyHit.containsMouse?desk.hover:sheet.field
             border.color:ListView.isCurrentItem?desk.accent:desk.line
-            Accessible.name:modelData.name+"，"+sheet.receiptState(modelData)
+            readonly property string dateText:Receipts.dateLabel(modelData)
+            Accessible.name:modelData.name+"，"+dateText+"，"+sheet.receiptState(modelData)
             Accessible.role:Accessible.Button
             Accessible.onPressAction:sheet.pickReceipt(index)
             Column {
                 x:13;width:parent.width-58;spacing:2;anchors.verticalCenter:parent.verticalCenter
-                Caption {text:modelData.name;strong:true;width:parent.width}
+                Item {
+                    width:parent.width;height:22
+                    Caption {text:modelData.name;strong:true;width:parent.width-whenSaved.width-6;height:parent.height}
+                    Caption {id:whenSaved;anchors.right:parent.right;height:parent.height
+                             text:sheet.compact?dateText.slice(5):dateText;color:desk.muted;px:12}
+                }
                 Caption {text:sheet.receiptState(modelData);color:desk.muted;px:12;width:parent.width}
             }
             Mark {name:"fm-next";anchors.right:parent.right;anchors.rightMargin:12;anchors.verticalCenter:parent.verticalCenter}
