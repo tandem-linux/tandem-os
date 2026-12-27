@@ -18,6 +18,7 @@ from task_rename import check_rename
 from task_move import check_move
 from task_handoff import check_handoff
 from task_review_copy import review_bundle
+from task_reminder import check_reminders
 
 BASE = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
@@ -154,6 +155,8 @@ def sleep_fixture(on):
 
 
 def exercise():
+    if env.get("TANDEM_WINDOW_TEST")=="isolated" and env.get("TANDEM_TEST_REMINDERS_ONLY")=="1":
+        return check_reminders(run, tap, find, wait, capture, start, stop, sleep_fixture)
     tap("task-center-launch")
     tap("task-configure")
     time.sleep(.45)

@@ -75,6 +75,26 @@ public:
         if (k == "tandem.files.v1" || k == "tandem.native.wishes.v1") data.sync();
         return data.status() == QSettings::NoError;
     }
+    // A reminder and its delivery/undo state share one atomic settings entry.
+    // Sync only the calendar transactions, not each edit to the sticky note.
+    Q_INVOKABLE bool commitWidgets(const QString &expected,const QString &next) {
+        const QString key="widgets";
+        const auto doc=QJsonDocument::fromJson(next.toUtf8());
+        if (system.blockPointerPress() || !doc.isObject() || !doc.object().value("tasks").isArray())
+            return false;
+        if (isolated) return transient.value(key)==expected && write(key,next);
+        if (data.status()!=QSettings::NoError || !data.isAtomicSyncRequired()) return false;
+        data.sync();
+        const auto previous=data.value(key);
+        if (data.status()!=QSettings::NoError || previous.toString()!=expected ||
+            (!expected.isEmpty() && !QJsonDocument::fromJson(expected.toUtf8()).isObject())) return false;
+        data.setValue(key,next);
+        data.sync();
+        if (data.status()==QSettings::NoError && data.value(key).toString()==next) return true;
+        if (previous.isValid()) data.setValue(key,previous);
+        else data.remove(key);
+        return false;
+    }
     Q_INVOKABLE bool saveDesktop(const QString &names,int space,const QString &session) {
         if (isolated || !data.contains(SessionLayout::key)) {
             return write("spaceNames",names) && write("spaceIndex",QString::number(space))
@@ -316,6 +336,9 @@ int main(int argc,char **argv){
     actions.indexScopeChanged(index.online()?index.grantId():QString());
     auto taskImages=new TaskImages;
     TaskSession taskSession(index,*taskImages);
+    TaskSession calendarSession(index,*taskImages,&system,
+        !args.contains("--fresh") && !args.contains("--aci-windows") && !args.contains("--agent-workspace")
+        && (!inspect || isolated) && QGuiApplication::platformName().startsWith("wayland"));
     InboxSession inboxSession(!args.contains("--fresh") && !args.contains("--aci-windows")
                               && (!inspect || isolated));
     RenameSession renameSession(system,!args.contains("--fresh") && !args.contains("--aci-windows")
@@ -331,6 +354,7 @@ int main(int argc,char **argv){
     Host &host=*service;
     auto ctx=view.rootContext();
     ctx->setContextProperty("taskSession",&taskSession);
+    ctx->setContextProperty("calendarSession",&calendarSession);
     ctx->setContextProperty("inboxSession",&inboxSession);
     ctx->setContextProperty("renameSession",&renameSession);
     ctx->setContextProperty("windowActions",&actions);

@@ -10,7 +10,24 @@ pub const INDEX: &str = "org.tandem.Index";
 pub const REVIEW: &str = "org.tandem.Review";
 pub const NOTES: &str = "org.tandem.Notes";
 pub const LISTS: &str = "org.tandem.Lists";
-pub const APPS: [&str; 4] = [INDEX, REVIEW, NOTES, LISTS];
+const CALENDAR: &str = "org.tandem.Calendar";
+
+/// Select both the manager policy and its resident providers before starting
+/// the session. A pipe command can never change the selected catalog.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Mode {
+    Tasks,
+    Calendar,
+}
+
+impl Mode {
+    pub fn apps(self) -> &'static [&'static str] {
+        match self {
+            Self::Tasks => &[INDEX, REVIEW, NOTES, LISTS],
+            Self::Calendar => &[CALENDAR],
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Step {
@@ -22,10 +39,14 @@ pub enum Step {
     CreateList,
     ListStatus,
     UndoList,
+    PreviewReminder,
+    CreateReminder,
+    ReminderStatus,
+    UndoReminder,
 }
 
 impl Step {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 12] = [
         Self::Search,
         Self::Review,
         Self::Create,
@@ -34,6 +55,10 @@ impl Step {
         Self::CreateList,
         Self::ListStatus,
         Self::UndoList,
+        Self::PreviewReminder,
+        Self::CreateReminder,
+        Self::ReminderStatus,
+        Self::UndoReminder,
     ];
 
     pub fn contract(self) -> (&'static str, &'static str, Effect) {
@@ -46,6 +71,20 @@ impl Step {
             Self::CreateList => (LISTS, "create", Effect::Write),
             Self::ListStatus => (LISTS, "get_status", Effect::Read),
             Self::UndoList => (LISTS, "undo", Effect::Write),
+            Self::PreviewReminder => (CALENDAR, "preview_reminder", Effect::Read),
+            Self::CreateReminder => (CALENDAR, "create_reminder", Effect::Write),
+            Self::ReminderStatus => (CALENDAR, "get_status", Effect::Read),
+            Self::UndoReminder => (CALENDAR, "undo_reminder", Effect::Write),
+        }
+    }
+
+    fn description(self) -> &'static str {
+        match self {
+            Self::PreviewReminder => "核对桌面上的本机日历提醒草稿，不写入日历。",
+            Self::CreateReminder => "用户确认后，按已核对的任务编号和版本创建一条本机提醒。",
+            Self::ReminderStatus => "只核对指定任务的提醒状态，不读取其他日历项。",
+            Self::UndoReminder => "用户确认后，撤销指定任务创建且未被接管的提醒。",
+            _ => "",
         }
     }
 
@@ -60,12 +99,13 @@ impl Step {
 }
 
 pub fn manifest(app: &str) -> Result<Manifest> {
+    let maximum = if app == CALENDAR { 1 } else { u32::MAX };
     let actions = Step::ALL
         .into_iter()
         .filter_map(|step| {
             let (provider, id, effect) = step.contract();
             (provider == app).then(|| json!({
-            "id": id, "name": step.wire(), "version": 1, "effect": effect,
+            "id": id, "name": step.wire(), "description": step.description(), "version": 1, "effect": effect,
             "input": {
                 "type":"object","additionalProperties":false,"required":["task","revision"],
                 "properties":{"task":{"type":"string"},"revision":{"type":"string"}}
@@ -75,7 +115,7 @@ pub fn manifest(app: &str) -> Result<Manifest> {
                 "properties":{
                     "status":{"type":"string","enum":["ok","empty","stale","denied","cancelled",
                             "failed","created","undone","missing","changed","unknown"]},
-                    "count":{"type":"integer","minimum":0,"maximum":4294967295_u32}
+                    "count":{"type":"integer","minimum":0,"maximum":maximum}
                 }
             }
         }))
@@ -88,13 +128,14 @@ pub fn manifest(app: &str) -> Result<Manifest> {
 
 /// Resolve a closed set of actions once. Each later request is bound to the
 /// discovered generation, so an application restart requires a fresh session.
-pub async fn discover(client: &Client) -> Result<HashMap<Step, ActionDetail>> {
+pub async fn discover(client: &Client, mode: Mode) -> Result<HashMap<Step, ActionDetail>> {
+    let apps = mode.apps();
     let grant = client.access().await?;
     ensure!(grant.can_read && grant.can_write && grant.source == "executable");
     loop {
         let visible = client.search_apps("").await?;
-        ensure!(visible.iter().all(|app| APPS.contains(&app.id.as_str())));
-        if visible.len() == APPS.len() {
+        ensure!(visible.iter().all(|app| apps.contains(&app.id.as_str())));
+        if visible.len() == apps.len() {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(15)).await;
@@ -102,10 +143,24 @@ pub async fn discover(client: &Client) -> Result<HashMap<Step, ActionDetail>> {
     let mut catalog = HashMap::new();
     for step in Step::ALL {
         let (app, id, effect) = step.contract();
+        if !apps.contains(&app) {
+            continue;
+        }
         let detail = client.describe_action(app, id).await?;
         ensure!(detail.app_id == app && detail.action_id == id && detail.version == 1);
         ensure!(detail.scope == Scope::Global && detail.effect == effect);
         catalog.insert(step, detail);
+    }
+    if mode == Mode::Calendar {
+        let expected = manifest(CALENDAR)?;
+        ensure!(client.list_actions(CALENDAR).await?.len() == expected.actions.len());
+        let generation = &catalog[&Step::ReminderStatus].generation;
+        for action in expected.actions {
+            let found = catalog.values().find(|d| d.action_id == action.id);
+            ensure!(found.is_some_and(|d| &d.generation == generation
+                && d.input == action.input
+                && d.output == action.output));
+        }
     }
     Ok(catalog)
 }
@@ -116,7 +171,7 @@ mod tests {
     #[test]
     fn contracts_expose_only_typed_task_references() -> Result<()> {
         let mut total = 0;
-        for app in APPS {
+        for &app in Mode::Tasks.apps() {
             let m = manifest(app)?;
             for a in &m.actions {
                 total += 1;
@@ -132,6 +187,28 @@ mod tests {
             }
         }
         assert_eq!(total, 8);
+        Ok(())
+    }
+
+    #[test]
+    fn calendar_exposes_no_schedule_or_task_content() -> Result<()> {
+        assert_eq!(Mode::Calendar.apps(), [CALENDAR]);
+        assert!(!Mode::Tasks.apps().contains(&CALENDAR));
+        let m = manifest(CALENDAR)?;
+        assert_eq!(m.actions.len(), 4);
+        for a in &m.actions {
+            assert!(!a.description.is_empty());
+            m.check_value(&a.input, &json!({"task":"t","revision":"r"}))?;
+            for key in ["text", "date", "time", "approved"] {
+                let mut extra = json!({"task":"t","revision":"r"});
+                extra[key] = json!("x");
+                assert!(m.check_value(&a.input, &extra).is_err());
+            }
+            assert!(
+                m.check_value(&a.output, &json!({"status":"created","count":2}))
+                    .is_err()
+            );
+        }
         Ok(())
     }
 }

@@ -1,4 +1,4 @@
-//! One private desktop task controller, invoked with no command-line options.
+//! One private desktop task controller. --calendar selects a disjoint catalog.
 mod bridge;
 mod catalog;
 mod session;
@@ -6,6 +6,7 @@ mod task;
 
 use anyhow::{Result, ensure};
 use bridge::{Bridge, emit};
+use catalog::Mode;
 use serde_json::json;
 use session::Session;
 use std::{process::ExitCode, time::Duration};
@@ -30,7 +31,7 @@ async fn run(mut session: Session) -> Result<()> {
         let cmd = Command::parse(&line)?;
         let completed = tokio::select! {
             _ = stop.recv() => break,
-            result = timeout(Duration::from_secs(32), task.execute(&mut bus, &cmd)) => result,
+            result = timeout(Duration::from_secs(32), task.execute(&mut bus, &cmd, session.mode)) => result,
         };
         match completed {
             Ok(Ok(outcome)) => emit(cmd.result(outcome))?,
@@ -44,6 +45,9 @@ async fn run(mut session: Session) -> Result<()> {
                         | Op::ResumeList
                         | Op::UndoList
                         | Op::UndoBoth
+                        | Op::CreateReminder
+                        | Op::UndoReminder
+                        | Op::ReminderStatus
                 ) {
                     Status::Unknown
                 } else {
@@ -58,8 +62,13 @@ async fn run(mut session: Session) -> Result<()> {
 }
 
 fn start() -> Result<()> {
-    ensure!(std::env::args_os().len() == 1);
-    let session = Session::start()?;
+    let mut args = std::env::args_os().skip(1);
+    let mode = match args.next() {
+        None => Mode::Tasks,
+        Some(arg) if arg == "--calendar" && args.next().is_none() => Mode::Calendar,
+        _ => anyhow::bail!("unexpected arguments"),
+    };
+    let session = Session::start(mode)?;
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?

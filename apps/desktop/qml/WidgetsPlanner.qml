@@ -11,15 +11,30 @@ Column {
     readonly property string key: Data.key(chosen)
     property bool timed: false
     property string message: ""
+    property string selectedReminder: ""
     visible: !widgets.remindersHidden
-    onKeyChanged: message=""
+    onKeyChanged: { message="";selectedReminder="" }
     // ListView creates its own value wrappers. Preserve the original index so
     // two identical reminders on the same date can still be edited separately.
     readonly property var entries: widgets.remindersHidden?[]:widgets.tasks.map(function(t,i) {
         return {date:t.date, text:t.text, done:t.done, sourceIndex:i,
+                assistantId:t.assistantId||"", assistantRevision:t.assistantRevision||"",
                 time:Reminders.validTime(t.time)?t.time:"", notified:!!t.notified}
     }).filter(function(t){return t.date===planner.key})
     spacing: 12
+    function revealReminder(task) {
+        var parts=task.date.split("-")
+        chosen=new Date(+parts[0],+parts[1]-1,+parts[2],12)
+        var index=entries.findIndex(function(t){
+            return t.assistantId===task.assistantId && t.assistantRevision===task.assistantRevision
+        })
+        if(index<0)return false
+        selectedReminder=task.assistantId
+        Qt.callLater(function(){
+            if(selectedReminder===task.assistantId)list.positionViewAtIndex(index,ListView.Center)
+        })
+        return true
+    }
     function add() {
         var text = field.text.trim()
         if (!text.length) { field.forceActiveFocus(); return }
@@ -42,10 +57,16 @@ Column {
     }
     function change(item,remove) {
         var tasks=widgets.tasks.slice(), idx=item.sourceIndex
-        if(idx<0||idx>=tasks.length)return
+        var original=tasks[idx]
+        if(!original || original.date!==item.date || original.text!==item.text || original.done!==item.done ||
+                (original.time||"")!==item.time || (original.assistantId||"")!==item.assistantId ||
+                (original.assistantRevision||"")!==item.assistantRevision)return
         if(remove) tasks.splice(idx,1)
-        else tasks[idx]=Object.assign({},tasks[idx],{done:!item.done})
-        message=widgets.saveTasks(tasks)?"":"未能保存提醒，请稍后重试"
+        else {
+            tasks[idx]=Object.assign({},original,{done:!item.done})
+            if(original.assistantId)tasks[idx].assistantChanged=true
+        }
+        message=widgets.saveTasks(tasks,remove?original:null)?"":"未能保存提醒，请稍后重试"
     }
     Item {
         width: parent.width; height: 30; visible: planner.full
@@ -119,6 +140,11 @@ Column {
             id: row
             property var entry: modelData
             width: list.width; height:34
+            Rectangle {
+                visible:!!planner.selectedReminder && row.entry.assistantId===planner.selectedReminder
+                objectName:visible?"widgetReminderTarget":""
+                anchors.fill:parent;radius:9;color:desk.accent;opacity:desk.dark ? .28 : .13
+            }
             Rectangle {
                 anchors.verticalCenter: parent.verticalCenter; x:2
                 width:17; height:17; radius:8.5; border.color: desk.accent; color: row.entry.done?desk.accent:"transparent"

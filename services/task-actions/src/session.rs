@@ -1,6 +1,6 @@
 //! Private Linux UDS manager for one tandem-tasks process. No connection to
 //! the desktop's MCP/window session, no reusable credentials and no DBus.
-use crate::catalog::APPS;
+use crate::catalog::Mode;
 use aci_sdk::{Client, file_sha256, uds};
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -12,13 +12,14 @@ use std::{
 use tempfile::TempDir;
 
 pub struct Session {
+    pub mode: Mode,
     manager: Child,
     _runtime: TempDir,
 }
 
 impl Session {
     /// Called synchronously by main, before starting any runtime or reader.
-    pub fn start() -> Result<Self> {
+    pub fn start(mode: Mode) -> Result<Self> {
         let exe = env::current_exe()?;
         let verified = file_sha256(&mut fs::File::open("/proc/self/exe")?)?;
         let base = uds::runtime_dir()?;
@@ -34,7 +35,7 @@ impl Session {
         let rule = format!("executable={path}\nsha256=\"{verified}\"\n");
         let mut policy =
             format!("[[clients]]\nname=\"tasks\"\naccess=[\"read\",\"write\"]\n{rule}");
-        for app in APPS {
+        for app in mode.apps() {
             policy.push_str(&format!("[[providers]]\nid=\"{app}\"\n{rule}"));
         }
         fs::write(config.join("config.toml"), policy)?;
@@ -64,6 +65,7 @@ impl Session {
             });
         }
         Ok(Self {
+            mode,
             manager: cmd.spawn()?,
             _runtime: runtime,
         })

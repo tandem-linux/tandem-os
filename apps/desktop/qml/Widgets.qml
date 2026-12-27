@@ -2,6 +2,7 @@ import QtQuick 2.15
 import QtQuick.Controls 2.15
 import "WidgetData.js" as Data
 import "ReminderSchedule.js" as Reminders
+import "ReminderStore.js" as Store
 
 Item {
     id: widgets
@@ -19,6 +20,8 @@ Item {
     property var positions: ({})
     property var stacks: []
     property var tasks: []
+    property string savedWidgets: ""
+    property bool storageValid: false
     property string checkedMinute: ""
     onTasksChanged: checkedMinute=""
     readonly property bool remindersHidden: systemServices.locked || desk.inWelcome || !!desk.requestedPower
@@ -168,15 +171,93 @@ Item {
         sheet.open()
         scroller.contentY=0
     }
-    function persist(updatedTasks) {
-        if(!ready)return false
-        return bridge.write("widgets",JSON.stringify({showDesktopCards:showDesktopCards,shown:shown,positions:positions,tasks:updatedTasks||tasks,note:note,zone:zone,city:weatherData.city,
+    function currentSettings() {
+        if(!ready || !storageValid || bridge.read("widgets","")!==savedWidgets)return null
+        return savedWidgets ? JSON.parse(savedWidgets) : {}
+    }
+    function persist() {
+        // Ordinary edits (e.g. typing in a note) do not need synchronous I/O.
+        // Keep the stored calendar intact, including its deletion receipts.
+        var state=currentSettings()
+        if(!state)return false
+        var next=JSON.stringify(Object.assign(state,{showDesktopCards:showDesktopCards,shown:shown,positions:positions,tasks:state.tasks||[],note:note,zone:zone,city:weatherData.city,
             stacks:stacks,world:world,folder:widgetBackend.folder,albumQuery:albumQuery,albumScope:albumScope,albumGrantId:albumGrantId,slides:slides,feed:feed,actions:actions,
             focusMinutes:focusMinutes,focusEnd:focusEnd,pausedTime:pausedTime}))
+        if(!bridge.write("widgets",next))return false
+        savedWidgets=next
+        return true
     }
-    function saveTasks(next) {
-        if(!persist(next))return false
+    function calendarSettings() {
+        if(!desk.ready || remindersHidden)return null
+        var state=currentSettings()
+        return state && JSON.stringify(state.tasks||[])===JSON.stringify(tasks) ? state : null
+    }
+    function saveTasks(next,removed) {
+        var state=calendarSettings()
+        if(!state)return false
+        state.tasks=next
+        if(removed && removed.assistantId) {
+            state.reminderReceipts=(state.reminderReceipts||[]).concat([{
+                id:removed.assistantId,revision:removed.assistantRevision
+            }]).slice(-64)
+        }
+        if(!Store.valid(state))return false
+        var payload=JSON.stringify(state)
+        if(!bridge.commitWidgets(savedWidgets,payload))return false
+        savedWidgets=payload
         tasks=next
+        return true
+    }
+    function reminderStatus(id,rev) {
+        if(!Store.uuid(id)||!Store.uuid(rev))return "stale"
+        var state=calendarSettings()
+        if(!state)return "stale"
+        var task=tasks.find(function(t){return t.assistantId===id})
+        if(task)return task.assistantRevision===rev ? Store.status(task) : "stale"
+        var removed=(state.reminderReceipts||[]).find(function(r){return r.id===id})
+        return !removed?"missing":removed.revision===rev?"undone":"stale"
+    }
+    function createReminder(id,rev,record) {
+        if(!Store.validRecord(record))return "stale"
+        var status=reminderStatus(id,rev)
+        if(status==="created"||status==="changed") {
+            var old=tasks.find(function(t){return t.assistantId===id})
+            return old.date===record.date && old.time===record.time && old.text===record.text ? status : "stale"
+        }
+        if(status!=="missing")return status
+        if(!Store.future(record))return "stale"
+        var task={date:record.date,time:record.time,text:record.text,done:false,assistantId:id,assistantRevision:rev}
+        task.assistantDigest=Store.digest(task)
+        return saveTasks(tasks.concat([task]))?"created":"stale"
+    }
+    function undoReminder(id,rev) {
+        var status=reminderStatus(id,rev)
+        if(status!=="created")return status
+        var index=tasks.findIndex(function(t){return t.assistantId===id && t.assistantRevision===rev})
+        var next=tasks.slice()
+        if(index<0)return "stale"
+        var removed=next.splice(index,1)[0]
+        return saveTasks(next,removed)?"undone":"stale"
+    }
+    function latestReminder() {
+        if(!calendarSettings())return null
+        for(var i=tasks.length-1;i>=0;--i) {
+            var t=tasks[i]
+            if(t.assistantId)return {id:t.assistantId,revision:t.assistantRevision,date:t.date,
+                                    time:t.time,text:t.text,status:Store.status(t)}
+        }
+        return null
+    }
+    function openReminder(id,rev) {
+        var status=reminderStatus(id,rev)
+        if(status!=="created" && status!=="changed")return false
+        var task=tasks.find(function(t){return t.assistantId===id})
+        calendar()
+        var planner=sheetLoader.item && sheetLoader.item.item
+        if(!planner || !planner.revealReminder(task))return false
+        Qt.callLater(function(){
+            if(section==="calendar" && sheet.visible)scroller.contentY=Math.max(0,scroller.contentHeight-scroller.height)
+        })
         return true
     }
     function checkReminders(at) {
@@ -368,7 +449,11 @@ Item {
     onRowsChanged: Qt.callLater(arrange)
     Component.onCompleted: {
         var state
-        try {state=JSON.parse(bridge.read("widgets","{}"))} catch(e){}
+        savedWidgets=bridge.read("widgets","")
+        try {
+            state=savedWidgets ? JSON.parse(savedWidgets) : {}
+            storageValid=Store.valid(state)
+        } catch(e){}
         if(state) {
             if(Array.isArray(state.shown)) shown=state.shown.filter(function(k,i){return typeof k==="string"&&(types.indexOf(k)>=0||generated(k))&&state.shown.indexOf(k)===i})
             // Older profiles stored a pin list and always displayed it.
@@ -602,6 +687,7 @@ Item {
                     }
                 }
                 Loader {
+                    id:sheetLoader
                     width:parent.width
                     active:widgets.section!==""
                     sourceComponent:["edit","context","stackEdit","stackPicker"].indexOf(widgets.section)>=0?editor:panel

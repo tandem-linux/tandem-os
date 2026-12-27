@@ -1,6 +1,7 @@
 #pragma once
 #include "FileIndex.h"
 #include "IndexClient.h"
+#include "SystemServices.h"
 #include <QCoreApplication>
 #include <QFileInfo>
 #include <QImageReader>
@@ -61,6 +62,8 @@ class TaskSession final : public QObject {
     Q_PROPERTY(bool available READ available CONSTANT)
     IndexClient &index;
     TaskImages &images;
+    SystemServices *const calendar;
+    const bool enabled;
     QProcess *process=nullptr;
     const QString program=QCoreApplication::applicationDirPath()+"/tandem-tasks";
     QTimer deadline;
@@ -96,7 +99,19 @@ class TaskSession final : public QObject {
                 pending=msg["seq"].toInt();
                 if(pending<=last)return fail();
                 last=pending;
-                emit action(msg["action"].toString(),operation);
+                const QString name=msg["action"].toString();
+                if(calendar && (name=="calendar.create_reminder" || name=="calendar.undo_reminder")){
+                    // Recheck login1 after confirmation. Revoking the panel
+                    // detaches the child, even if a second request follows.
+                    QPointer<TaskSession> self(this);
+                    QPointer<QProcess> broker(process);
+                    const int seq=pending;
+                    calendar->checkWindowSession([self,broker,seq,name](bool active){
+                        if(!self || !broker || self->process!=broker || self->pending!=seq)return;
+                        if(!active)return self->fail();
+                        emit self->action(name,self->operation);
+                    });
+                }else emit action(name,operation);
             }else if(type=="result" && msg["op"]==operation){
                 deadline.stop();
                 const auto op=operation;
@@ -107,7 +122,8 @@ class TaskSession final : public QObject {
         if(process && process->bytesAvailable()>4096)fail();
     }
 public:
-    TaskSession(IndexClient &idx,TaskImages &loader):index(idx),images(loader) {
+    TaskSession(IndexClient &idx,TaskImages &loader,SystemServices *calendarOnly=nullptr,bool allow=true)
+        :index(idx),images(loader),calendar(calendarOnly),enabled(allow) {
         deadline.setSingleShot(true);
         connect(&deadline,&QTimer::timeout,this,&TaskSession::fail);
     }
@@ -123,18 +139,18 @@ public:
         }
     }
     bool available() const {
-        return QFileInfo(program).isExecutable() &&
+        return enabled && QFileInfo(program).isExecutable() &&
                QFileInfo(QCoreApplication::applicationDirPath()+"/aci-manager").isExecutable();
     }
     Q_INVOKABLE QString newId() const {return QUuid::createUuid().toString(QUuid::WithoutBraces);}
     Q_INVOKABLE bool valid(const QVariantMap &source) const {
-        return index.online() && !index.grantId().isEmpty() && index.root()==source.value("root").toString()
+        return !calendar && index.online() && !index.grantId().isEmpty() && index.root()==source.value("root").toString()
             && FileIndex::checkSource(source);
     }
     Q_INVOKABLE QString thumbnail(const QVariantMap &source) {
         return valid(source)?images.add(source):QString();
     }
-    Q_INVOKABLE void clearImages(){images.clear();}
+    Q_INVOKABLE void clearImages(){if(!calendar)images.clear();}
     Q_INVOKABLE void stop(){
         deadline.stop();
         operation.clear();task.clear();revision.clear();
@@ -154,6 +170,9 @@ public:
         }
     }
     Q_INVOKABLE void request(QString op,QString id,QString rev) {
+        const bool reminder=op=="preview_reminder" || op=="create_reminder" ||
+                            op=="reminder_status" || op=="undo_reminder";
+        if(bool(calendar)!=reminder || (calendar && !calendar->windowSessionActive()))return fail();
         if(!available() || !operation.isEmpty() || id.isEmpty() || rev.isEmpty() ||
             (process && (id!=task || rev!=revision)))return fail();
         operation=op;task=id;revision=rev;
@@ -172,7 +191,7 @@ public:
             if(!operation.isEmpty())fail();else stop();
         });
         connect(process,&QProcess::readyReadStandardOutput,this,&TaskSession::readFrames);
-        process->start(program,QStringList());
+        process->start(program,calendar ? QStringList{"--calendar"} : QStringList());
     }
     Q_INVOKABLE void answer(QString status,int count) {
         if(!pending)return fail();

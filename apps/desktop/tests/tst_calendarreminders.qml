@@ -2,6 +2,7 @@ import QtQuick 2.15
 import QtTest 1.2
 import "../qml"
 import "../qml/ReminderSchedule.js" as Schedule
+import "../qml/ReminderStore.js" as Store
 
 // Real calendar, scheduler and timer. Simulate session state and settings
 // locally; no account, desktop notification service or network is used.
@@ -37,7 +38,14 @@ Rectangle {
     property QtObject bridge:QtObject {
         property string data:'{"shown":[]}'
         property bool writable:true
+        property string race:""
+        property int commits:0
         function read(k,def){return k==="widgets"?data:def}
+        function commitWidgets(expected,next){
+            ++commits
+            if(race){data=race;race=""}
+            return expected===data && write("widgets",next)
+        }
         function write(k,v){
             if(k!=="widgets" || !writable)return false
             data=v
@@ -86,6 +94,8 @@ Rectangle {
             systemServices.locked=false
             desk.notifications=[]
             bridge.writable=true
+            bridge.commits=0
+            bridge.race=""
             bridge.data='{"shown":[]}'
             restart()
             form.item.chosen=new Date(2098,9,25,12)
@@ -105,6 +115,191 @@ Rectangle {
         }
         function row(time){
             return {date:"2098-10-25",time:time,text:"报销 <原件>",done:false}
+        }
+        readonly property string op:"00000000-0000-4000-8000-000000000001"
+        readonly property string second:"00000000-0000-4000-8000-000000000002"
+        readonly property string rev:"00000000-0000-4000-a000-000000000003"
+        function record(){return {date:"2098-10-25",time:"10:00",text:"报销 <原件>"}}
+        function test_assistant_identity_and_restart(){
+            bridge.data=JSON.stringify({shown:[],other:{flag:true},note:"原速记",tasks:[row("10:00")]})
+            restart()
+            compare(desk.widgets.reminderStatus(op,rev),"missing")
+            compare(desk.widgets.latestReminder(),null)
+            compare(desk.widgets.createReminder(op,rev,record()),"created")
+            compare(desk.widgets.createReminder(op,rev,record()),"created")
+            compare(desk.widgets.createReminder(op,rev,Object.assign(record(),{text:"换正文"})),"stale")
+            compare(desk.widgets.createReminder(op,second,record()),"stale")
+            compare(desk.widgets.undoReminder(op,second),"stale")
+            compare(bridge.commits,1)
+            compare(JSON.parse(bridge.data).note,"原速记")
+            var latest=desk.widgets.latestReminder()
+            compare(latest.status,"created")
+            compare(latest.revision,rev)
+            latest.text="副本"
+            compare(desk.widgets.latestReminder().text,record().text)
+            compare(desk.widgets.createReminder(second,rev,record()),"created")
+            restart()
+            compare(desk.widgets.latestReminder().id,second)
+            compare(desk.widgets.undoReminder(second,rev),"undone")
+            compare(desk.widgets.latestReminder().id,op)
+            desk.widgets.note="更新速记"
+            verify(desk.widgets.persist())
+            compare(bridge.commits,3)
+            restart()
+            compare(desk.widgets.undoReminder(second,rev),"undone")
+            compare(desk.widgets.createReminder(second,rev,record()),"undone")
+            compare(desk.widgets.undoReminder(op,rev),"undone")
+            compare(bridge.commits,4)
+            var state=JSON.parse(bridge.data)
+            verify(state.other.flag)
+            compare(state.note,"更新速记")
+            compare(state.tasks.length,1)
+            compare(JSON.stringify(state.tasks[0]),JSON.stringify(row("10:00")))
+            compare(desk.widgets.latestReminder(),null)
+            compare(state.reminderReceipts.length,2)
+            compare(Object.keys(state.reminderReceipts[0]).sort().join(","),"id,revision")
+        }
+        function test_assistant_manual_takeover_and_delete(){
+            compare(desk.widgets.createReminder(op,rev,record()),"created")
+            wait(30)
+            mouseClick(control("Done-0"))
+            verify(desk.widgets.tasks[0].done)
+            wait(30)
+            mouseClick(control("Done-0"))
+            verify(!desk.widgets.tasks[0].done)
+            restart()
+            form.item.chosen=new Date(2098,9,25,12)
+            compare(desk.widgets.reminderStatus(op,rev),"changed")
+            compare(desk.widgets.undoReminder(op,rev),"changed")
+            compare(desk.widgets.latestReminder().status,"changed")
+            wait(30)
+            mouseClick(control("Delete-0"))
+            restart()
+            compare(desk.widgets.reminderStatus(op,rev),"undone")
+            compare(desk.widgets.createReminder(op,rev,record()),"undone")
+            verify(bridge.data.indexOf(record().text)<0)
+            compare(desk.widgets.latestReminder(),null)
+        }
+        function test_assistant_protect_edits_and_delivery(){
+            compare(desk.widgets.createReminder(op,rev,record()),"created")
+            var state=JSON.parse(bridge.data)
+            state.tasks[0].text="日历修改"
+            bridge.data=JSON.stringify(state)
+            compare(desk.widgets.undoReminder(op,rev),"stale")
+            verify(!desk.widgets.persist())
+            restart()
+            compare(desk.widgets.undoReminder(op,rev),"changed")
+            compare(desk.widgets.latestReminder().text,"日历修改")
+            compare(desk.widgets.createReminder(second,rev,record()),"created")
+            desk.widgets.checkReminders(new Date(2098,9,25,10,0))
+            compare(desk.notifications.length,2)
+            restart()
+            compare(desk.widgets.undoReminder(second,rev),"changed")
+            desk.widgets.checkReminders(new Date(2098,9,25,10,1))
+            compare(desk.notifications.length,2)
+        }
+        function test_assistant_due_before_delivery(){
+            compare(desk.widgets.createReminder(op,rev,record()),"created")
+            var state=JSON.parse(bridge.data)
+            var task=state.tasks[0]
+            task.date="2001-01-01"
+            task.assistantDigest=Store.digest(task)
+            bridge.data=JSON.stringify(state)
+            restart()
+            compare(desk.widgets.undoReminder(op,rev),"changed")
+            verify(!desk.widgets.tasks[0].notified)
+            desk.widgets.checkReminders(new Date())
+            compare(desk.notifications.length,1)
+        }
+        function test_bounded_receipts(){
+            var receipts=[]
+            for(var i=0;i<64;++i)receipts.push({id:"11111111-0000-4000-8000-"+(100000000000+i),revision:rev})
+            bridge.data=JSON.stringify({shown:[],reminderReceipts:receipts})
+            restart()
+            compare(desk.widgets.createReminder(op,rev,record()),"created")
+            compare(desk.widgets.undoReminder(op,rev),"undone")
+            var kept=JSON.parse(bridge.data).reminderReceipts
+            compare(kept.length,64)
+            compare(kept[0].id,receipts[1].id)
+            compare(kept[63].id,op)
+            verify(bridge.data.indexOf(record().text)<0)
+        }
+        function test_assistant_lock_and_conflict(){
+            var wrong=op.replace("-4000-","-5000-")
+            compare(desk.widgets.createReminder(wrong,rev,record()),"stale")
+            compare(desk.widgets.createReminder(op,rev.toUpperCase(),record()),"stale")
+            var now=Schedule.minute(new Date())
+            compare(desk.widgets.createReminder(op,rev,{date:"2098-10-25",text:"无时间"}),"stale")
+            var invalid=[{time:"26:00"}, {date:"2098-02-29"}, {date:now.slice(0,10),time:now.slice(-5)},
+                         {text:"正文\n换行"}, {text:" "}, {done:false}]
+            invalid.forEach(function(fields){
+                compare(desk.widgets.createReminder(op,rev,Object.assign(record(),fields)),"stale")
+            })
+            compare(bridge.commits,0)
+            bridge.data=""
+            restart()
+            compare(desk.widgets.createReminder(op,rev,record()),"created")
+            systemServices.locked=true
+            compare(desk.widgets.reminderStatus(op,rev),"stale")
+            compare(desk.widgets.latestReminder(),null)
+            verify(!desk.widgets.openReminder(op,rev))
+            compare(desk.widgets.createReminder(second,rev,record()),"stale")
+            compare(desk.widgets.undoReminder(op,rev),"stale")
+            verify(!desk.widgets.saveTasks([]))
+            systemServices.locked=false
+            bridge.writable=false
+            compare(desk.widgets.undoReminder(op,rev),"stale")
+            compare(desk.widgets.reminderStatus(op,rev),"created")
+            bridge.writable=true
+            var concurrent=JSON.parse(bridge.data)
+            concurrent.tasks.push(row("12:00"))
+            bridge.race=JSON.stringify(concurrent)
+            compare(desk.widgets.undoReminder(op,rev),"stale")
+            compare(desk.widgets.tasks.length,1)
+            verify(!desk.widgets.persist())
+            desk.widgets.checkReminders(new Date(2098,9,25,13,0))
+            compare(desk.notifications.length,0)
+            compare(bridge.data,JSON.stringify(concurrent))
+            restart()
+            compare(desk.widgets.tasks.length,2)
+        }
+        function test_assistant_corrupt_storage(){
+            compare(desk.widgets.createReminder(op,rev,record()),"created")
+            var task=JSON.parse(bridge.data).tasks[0]
+            var broken=['{', 'null','[]','{"note":{}}','{"tasks":{}}','{"tasks":[null]}',
+                        JSON.stringify({shown:[],tasks:[task,task]}),
+                        JSON.stringify({shown:[],tasks:[task],reminderReceipts:[{id:op,revision:rev}]})]
+            broken.forEach(function(raw){
+                bridge.data=raw
+                restart()
+                compare(desk.widgets.reminderStatus(op,rev),"stale")
+                compare(desk.widgets.createReminder(second,rev,record()),"stale")
+                verify(!desk.widgets.persist())
+                verify(!desk.widgets.saveTasks([]))
+                compare(bridge.data,raw)
+            })
+        }
+        function test_assistant_open_exact_row(){
+            var duplicates=[]
+            for(var i=0;i<9;++i)duplicates.push(row("10:00"))
+            verify(desk.widgets.saveTasks(duplicates))
+            compare(desk.widgets.createReminder(op,rev,record()),"created")
+            restart()
+            verify(!desk.widgets.openReminder(op,second))
+            verify(desk.widgets.openReminder(op,rev))
+            tryCompare(desk.widgets,"modalOpen",true)
+            compare(desk.widgets.section,"calendar")
+            var sheet=findChild(desk.widgets,"widgetsSheet")
+            verify(!!sheet)
+            tryVerify(function(){
+                var row=findChild(sheet.contentItem,"widgetReminderTarget")
+                if(!row || !row.visible || row.parent.entry.sourceIndex!==9)return false
+                var p=row.mapToItem(sheet.contentItem,0,0)
+                var list=row.parent.ListView.view
+                var y=row.mapToItem(list,0,0).y
+                return y>=0 && y+row.height<=list.height && p.y>=0 && p.y+row.height<=sheet.contentItem.height
+            })
+            desk.widgets.dismiss()
         }
         function test_local_wall_clock(){
             compare(Schedule.minute(new Date(2098,0,8,0,3)),"2098-01-08 00:03")

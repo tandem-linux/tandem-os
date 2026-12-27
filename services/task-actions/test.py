@@ -12,6 +12,8 @@ BINDIR = Path(sys.argv[1]).resolve()
 SEARCH, SHOW = "index.search", "review.show"
 CREATE, CHECK, UNDO = "notes.create_draft", "notes.get_status", "notes.undo"
 LIST_CREATE, LIST_CHECK, LIST_UNDO = "lists.create", "lists.get_status", "lists.undo"
+PREVIEW, ADD = "calendar.preview_reminder", "calendar.create_reminder"
+VERIFY, REMOVE = "calendar.get_status", "calendar.undo_reminder"
 
 REVIEW = ((SEARCH, "ok", 5), (SHOW, "ok"))
 NOTE = ((CREATE, "created", 2), (CHECK, "created", 2))
@@ -65,27 +67,39 @@ class Desktop:
         self.proc.stdin.close()
         assert self.read() == {"type": "result", "op": op, "status": "unknown", "count": 0, **ids}
 
-    def verify_log(self):
+    def verify_log(self, calendar):
         # The manager must account for every completed callback, in the same order.
         logs = sorted(self.runtime.glob("td-*/aci/logs/*.jsonl"))
         events = [json.loads(line) for log in logs for line in log.read_text().splitlines()]
+        providers = {"Calendar": 4} if calendar else {"Index": 1, "Review": 1, "Notes": 3, "Lists": 3}
+        expected = {"org.tandem." + app: count for app, count in providers.items()}
+        policy, = self.runtime.glob("td-*/aci/config.toml")
+        assert sorted(json.loads(s[3:]) for s in policy.read_text().splitlines()
+                      if s.startswith("id=")) == sorted(expected)
+        registrations = [e for e in events if e["event"] == "provider.register"]
+        assert len(registrations) == len(expected)
+        assert {e["app"]: e["actions_count"] for e in registrations if e["allowed"]} == expected
         invocations = [e for e in events if e["event"] == "capability.invoke"]
         assert [e["app"].split(".")[-1].lower() + "." + e["action"] for e in invocations] == self.calls
         assert all(e["ok"] and e["client"] == "tasks" and e["transport"] == "uds" for e in invocations)
+        if calendar:
+            assert all(e["effect"] == ("read" if action in (PREVIEW, VERIFY) else "write")
+                       for e, action in zip(invocations, self.calls))
 
 
 @contextmanager
-def session(success=True):
+def session(success=True, *, calendar=False):
     with tempfile.TemporaryDirectory(prefix="td-test-") as runtime:
         env = {"XDG_RUNTIME_DIR": runtime}
-        with subprocess.Popen([BINDIR / "tandem-tasks"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        command = [BINDIR / "tandem-tasks"] + (["--calendar"] if calendar else [])
+        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, env=env, bufsize=0) as proc:
             try:
                 desktop = Desktop(proc, runtime)
                 assert not list(Path(runtime).rglob("manager.sock"))
                 yield desktop
                 if success:
-                    desktop.verify_log()
+                    desktop.verify_log(calendar)
             finally:
                 proc.stdin.close()
                 try:
@@ -285,6 +299,82 @@ def list_interruptions():
     print("PASS interrupted writes report unknown, partial undo requires a separate confirmation")
 
 
+def calendar_tasks():
+    with session() as d:
+        d.run("search", "ok", *REVIEW)
+        for op in ("preview_reminder", "create_reminder", "reminder_status", "undo_reminder"):
+            d.run(op, "stale")
+    with session(calendar=True) as d:
+        for op in ("search", "review", "create", "status", "undo", "create_list", "list_status",
+                   "undo_list", "create_both", "undo_both", "resume_list", "create_reminder", "undo_reminder"):
+            assert d.run(op, "stale") == 0
+        assert d.run("preview_reminder", "ok", (PREVIEW, "ok", 1)) == 1
+        d.run("create_reminder", "stale", task="t2")
+        d.run("create_reminder", "stale", revision="r2")
+        d.run("undo_reminder", "stale")
+        assert d.run("create_reminder", "created", (ADD, "created", 1), (VERIFY, "created", 1)) == 1
+        d.run("create_reminder", "stale")
+        d.run("preview_reminder", "stale")
+        d.run("undo_reminder", "stale", revision="r2")
+        d.run("undo_reminder", "stale", task="t2")
+        assert d.run("undo_reminder", "undone", (REMOVE, "undone"), (VERIFY, "undone")) == 0
+        d.run("undo_reminder", "stale")
+    with session(calendar=True) as d:
+        for state, count in (("missing", 0), ("changed", 1), ("undone", 0)):
+            assert d.run("reminder_status", state, (VERIFY, state, count)) == count
+            d.run("undo_reminder", "stale")
+        d.run("reminder_status", "created", (VERIFY, "created", 1))
+        d.run("create_reminder", "stale")
+        d.run("undo_reminder", "undone", (REMOVE, "undone"), (VERIFY, "undone"))
+    print("PASS separate calendar policy, registrations, action effects, review, write checks and restart")
+
+
+def calendar_interruptions():
+    with session(calendar=True) as d:
+        for state in ("denied", "stale"):
+            d.run("preview_reminder", state, (PREVIEW, state), task="preview-" + state)
+            d.run("create_reminder", "stale", task="preview-" + state)
+            d.run("preview_reminder", "ok", (PREVIEW, "ok", 1), task=state)
+            d.run("create_reminder", state, (ADD, state), task=state)
+            d.run("create_reminder", "stale", task=state)
+            d.run("reminder_status", "created", (VERIFY, "created", 1))
+            d.run("undo_reminder", state, (REMOVE, state))
+            d.run("undo_reminder", "stale")
+    with session(calendar=True) as d:
+        d.run("preview_reminder", "unknown", (PREVIEW, "ok"))
+        d.run("create_reminder", "stale")
+        d.run("reminder_status", "unknown", (VERIFY, "created"))
+        d.run("undo_reminder", "stale")
+        d.run("preview_reminder", "ok", (PREVIEW, "ok", 1), task="new")
+        assert d.run("create_reminder", "changed", (ADD, "created", 1),
+                     (VERIFY, "changed", 1), task="new") == 1
+        d.run("undo_reminder", "stale", task="new")
+        d.run("reminder_status", "created", (VERIFY, "created", 1))
+        assert d.run("undo_reminder", "unknown", (REMOVE, "undone"), (VERIFY, "created", 1)) == 0
+        d.run("undo_reminder", "stale")
+    for outcome in (("missing", 0), ("undone", 0), ("created", 0), ("unknown", 0)):
+        with session(calendar=True) as d:
+            d.run("preview_reminder", "ok", (PREVIEW, "ok", 1))
+            assert d.run("create_reminder", "unknown", (ADD, "created", 1), (VERIFY, *outcome)) == 0
+            d.run("create_reminder", "stale")
+            d.run("undo_reminder", "stale")
+    with session(calendar=True) as d:
+        d.run("preview_reminder", "ok", (PREVIEW, "ok", 1))
+        d.run("create_reminder", "created", (ADD, "unknown"), (VERIFY, "created", 1))
+        d.run("undo_reminder", "changed", (REMOVE, "changed", 1))
+        d.run("undo_reminder", "stale")
+    with session(False, calendar=True) as d:
+        d.run("preview_reminder", "ok", (PREVIEW, "ok", 1))
+        d.disconnect("create_reminder", ADD)
+    with session(False, calendar=True) as d:
+        d.run("preview_reminder", "ok", (PREVIEW, "ok", 1))
+        d.disconnect("create_reminder", VERIFY, (ADD, "created", 1))
+    with session(False, calendar=True) as d:
+        d.run("reminder_status", "created", (VERIFY, "created", 1))
+        d.disconnect("undo_reminder", VERIFY, (REMOVE, "undone"))
+    print("PASS reminder refusal, takeover, inconsistent confirmations and interrupted writes without replay")
+
+
 if __name__ == "__main__":
     if not __debug__:
         sys.exit("This test needs assertions")
@@ -296,3 +386,5 @@ if __name__ == "__main__":
     partial_failure()
     undo_takeover()
     list_interruptions()
+    calendar_tasks()
+    calendar_interruptions()

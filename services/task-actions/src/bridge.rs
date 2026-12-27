@@ -1,7 +1,7 @@
 //! The desktop owns both pipes. A Qt call can be emitted only when the SDK
 //! delivers the pending action back from the private manager.
 use crate::{
-    catalog::{self, APPS, Step},
+    catalog::{self, Step},
     session::Session,
     task::{Command, Outcome, Status},
 };
@@ -75,7 +75,7 @@ impl Bridge {
     pub async fn connect(session: &mut Session) -> Result<Self> {
         let client = session.connect().await?;
         let (tx, callbacks) = channel::channel(1);
-        for app in APPS {
+        for app in session.mode.apps() {
             let tx = tx.clone();
             let provider =
                 Provider::with_cancellation(catalog::manifest(app)?, move |request, cancel| {
@@ -89,7 +89,7 @@ impl Bridge {
                 });
             tokio::spawn(provider.serve_uds());
         }
-        let catalog = catalog::discover(&client).await?;
+        let catalog = catalog::discover(&client, session.mode).await?;
         session.seal()?;
         Ok(Self {
             client,
@@ -101,7 +101,10 @@ impl Bridge {
     }
 
     pub async fn call(&mut self, step: Step, cmd: &Command) -> Result<Outcome> {
-        let detail = &self.catalog[&step];
+        let detail = self
+            .catalog
+            .get(&step)
+            .context("action outside this session")?;
         let args = json!({"task":cmd.task, "revision":cmd.revision});
         let req = Client::request_action(detail, args, None)?;
         let invocation = self.client.invoke(&req);

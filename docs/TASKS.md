@@ -29,6 +29,16 @@
 
 从已有清单直接发起的请求不会生成新的任务回执。可以再次打开该清单，向助手指定相同的应用，或从「本机待办 → 切换应用」进入。首次核对列出标题、所有未完成项和 Markdown 完整路径。只有点「确认保存」后，文稿目录中才会出现文件。
 
+## 让助手添加日历提醒
+
+按 **Ctrl+Shift+K**，试试「明天早上九点提醒我交报销单」「提醒我后天下午三点半开会」或「10 分钟后提醒我喝水」。点击「定时提醒」可填入第一句。无需选择图片、打开文件窗口、安装模型或授权索引。
+
+1. 在预览中核对本地日期、24 小时时刻和内容。时间精确到分钟。需要修改时点「修改」，按 Esc 可以放弃。关闭、失焦、锁屏、切换虚拟桌面或等待两分钟会使原确认失效。
+2. 点「确认添加」才会创建提醒。点「查看日历」直接定位到新事项。按本地钟面时间触发，详见[桌面提醒](SERVICES.md#登录桌面上的设备与提醒)。
+3. 重新登录后，可以输入「查看上次提醒」或「撤销上次提醒」。助手只核对最近一条尚在日历中的助手提醒。要移除它仍需点「确认撤销」。手动勾选过、内容发生变化或已到期的提醒只能查看。可以打开日历手动处理。
+
+只支持单次提醒，需要明确的日期和时刻或相对时长。过去、夏令时跳过或出现两次的时间、同时要求其他操作的指令都不能直接提交。预览由本机规则解析。独立的 [ACI 日历会话](../services/task-actions/CALENDAR.md) 只接收任务和版本编号，内容留在桌面。删除时仅保留最近 64 条编号与版本用于查重。连接中断后先在日历核对，系统不会自动重试写入。
+
 ## 一句话整理报销并核对待办
 
 按 **Ctrl+Shift+K** 打开本机助手。首次使用可从任务中心的「搜索与索引」选择图片目录、启用「图片文字」，等待本地索引完成。以下请求由本机解析，图片和识别文字不会交给语言模型。
@@ -130,16 +140,18 @@ node apps/desktop/tests/task-plan.mjs
 node apps/desktop/tests/task-intent.mjs
 node apps/desktop/tests/task-goal.mjs
 node apps/desktop/tests/checklist-diff.mjs
+node apps/desktop/tests/reminder-intent.mjs
 python3 -IB services/aci/sdk/python/check_inbox.py apps/desktop
 python3 -IB services/aci/sdk/python/test_markdown_tasks.py
 python3 -IB services/aci/sdk/python/test_reviewable_inbox.py apps/desktop
 python3 -IB apps/desktop/tests/test_checklist_apps.py
 python3 -B services/task-actions/test.py apps/desktop
-for suite in wishlists taskstores checklisttarget
+for suite in wishlists taskstores checklisttarget calendarreminders
 do
     QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software qmltestrunner -input "apps/desktop/tests/tst_${suite}.qml"
 done
 TANDEM_TASK_CAPTURES="$HOME/task-captures" ./apps/desktop/tests/window-actions.sh tasks
+TANDEM_TEST_REMINDERS_ONLY=1 TANDEM_TASK_CAPTURES="$HOME/reminder-captures" ./apps/desktop/tests/window-actions.sh tasks
 TANDEM_TEST_HANDOFF_ONLY=1 TANDEM_TASK_CAPTURES="$HOME/handoff-captures" ./apps/desktop/tests/window-actions.sh tasks
 ~~~
 

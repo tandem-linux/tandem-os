@@ -1,4 +1,7 @@
-use crate::{bridge::Bridge, catalog::Step};
+use crate::{
+    bridge::Bridge,
+    catalog::{Mode, Step},
+};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -17,6 +20,10 @@ pub enum Op {
     ListStatus,
     UndoList,
     UndoBoth,
+    PreviewReminder,
+    CreateReminder,
+    ReminderStatus,
+    UndoReminder,
     Cancel,
 }
 
@@ -81,6 +88,7 @@ enum Phase {
     #[default]
     Idle,
     Reviewed(u32),
+    ReminderPreview,
     // The next permitted operation for a possible write is observation.
     Check,
     Created(Step),
@@ -156,7 +164,77 @@ impl Task {
         }
     }
 
-    pub async fn execute(&mut self, bus: &mut Bridge, cmd: &Command) -> Result<Outcome> {
+    async fn reminder_status(&mut self, bus: &mut Bridge, cmd: &Command) -> Result<Outcome> {
+        self.bind(cmd);
+        self.phase = Phase::Check;
+        let row = bus.call(Step::ReminderStatus, cmd).await?;
+        match (row.status, row.count) {
+            (Status::Created, 1) => self.phase = Phase::Created(Step::ReminderStatus),
+            (Status::Changed, 1)
+            | (Status::Missing | Status::Undone | Status::Denied | Status::Stale, 0) => {}
+            _ => return Ok(Status::Unknown.into()),
+        }
+        Ok(row)
+    }
+
+    /// The calendar has no index, selection, or note/list compensation path.
+    /// A preview binds the reference. Only Qt can grant the actual write.
+    async fn calendar(&mut self, bus: &mut Bridge, cmd: &Command) -> Result<Outcome> {
+        let (step, expected) = match cmd.op {
+            Op::ReminderStatus => return self.reminder_status(bus, cmd).await,
+            Op::PreviewReminder => {
+                if self.matches(cmd) && matches!(self.phase, Phase::Check | Phase::Created(_)) {
+                    return Ok(Status::Stale.into());
+                }
+                self.bind(cmd);
+                let reply = bus.call(Step::PreviewReminder, cmd).await?;
+                match (reply.status, reply.count) {
+                    (Status::Ok, 1) => self.phase = Phase::ReminderPreview,
+                    (Status::Denied | Status::Stale | Status::Cancelled | Status::Failed, 0) => {}
+                    _ => return Ok(Status::Unknown.into()),
+                }
+                return Ok(reply);
+            }
+            _ if !self.matches(cmd) => return Ok(Status::Stale.into()),
+            Op::CreateReminder if self.phase == Phase::ReminderPreview => {
+                (Step::CreateReminder, (Status::Created, 1))
+            }
+            Op::UndoReminder if self.phase == Phase::Created(Step::ReminderStatus) => {
+                (Step::UndoReminder, (Status::Undone, 0))
+            }
+            _ => return Ok(Status::Stale.into()),
+        };
+
+        self.phase = Phase::Check;
+        let answer = bus.call(step, cmd).await?;
+        let reported = (answer.status, answer.count);
+        match reported {
+            (Status::Denied | Status::Stale | Status::Cancelled | Status::Failed, 0)
+            | (Status::Changed, 1) => return Ok(answer),
+            _ => {}
+        }
+        // Never replay an uncertain write. Verify it on the same command and
+        // discard undo eligibility if the two answers contradict one another.
+        let observed = self.reminder_status(bus, cmd).await?;
+        let actual = (observed.status, observed.count);
+        if (reported == expected || reported == (Status::Unknown, 0))
+            && (actual == expected || actual == (Status::Changed, 1))
+        {
+            return Ok(observed);
+        }
+        self.phase = Phase::Check;
+        Ok(Status::Unknown.into())
+    }
+
+    pub async fn execute(
+        &mut self,
+        bus: &mut Bridge,
+        cmd: &Command,
+        mode: Mode,
+    ) -> Result<Outcome> {
+        if mode == Mode::Calendar {
+            return self.calendar(bus, cmd).await;
+        }
         match cmd.op {
             Op::Status => return self.check(bus, cmd, Step::Status).await,
             Op::ListStatus => return self.check(bus, cmd, Step::ListStatus).await,
