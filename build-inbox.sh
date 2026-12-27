@@ -20,7 +20,15 @@ export TANDEM_VM_LOGIN=auto
 if [[ ${1:-inbox} == login ]]; then export TANDEM_VM_LOGIN=sddm; fi
 export TANDEM_PINYIN=1 TANDEM_GL_TOOLS=1 TANDEM_INPUT_CHECKS=1
 : "${TANDEM_EXTRAS:?Run stage-agent.sh first}"
-: "${TANDEM_AI_DIR:?Set the Debian offline model bundle directory}"
+case ${TANDEM_LOGIN_NO_MODELS:-0} in
+    0) : "${TANDEM_AI_DIR:?Set the Debian offline model bundle directory}" ;;
+    1)
+        [[ ${1:-inbox} == login && -z ${TANDEM_AI_DIR:-}${TANDEM_BGE_ARCHIVE:-}${TANDEM_CLIP_DIR:-} ]] ||
+            { echo 'Use TANDEM_LOGIN_NO_MODELS=1 only with login and no model paths.' >&2; exit 2; }
+        echo 'Building the login desktop with ACI and without Qwen3, BGE or CLIP.' >&2
+        ;;
+    *) echo 'TANDEM_LOGIN_NO_MODELS must be 0 or 1.' >&2; exit 2 ;;
+esac
 app=$TANDEM_BUILD_DIR/root/build/tandem-os/apps/desktop
 [[ -f $app/InboxSession.h && -x $app/tandem-os ]] ||
     { echo "First build the native desktop with bash tests/lab-native.sh ${1:-inbox}." >&2; exit 2; }
