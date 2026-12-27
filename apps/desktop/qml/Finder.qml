@@ -55,7 +55,9 @@ FocusScope {
         docs.forEach(function(doc){if(includes(doc.title))found.push({appId:doc.id,arg:"",category:"生成窗口",icon:"studio",title:doc.title})})
         if(!launcher){
             if(q)diskMatches.forEach(function(f){
-                found.push({appId:"files",arg:"show:"+f.path,category:f.reason+" · "+fileOps.parent(f.path),icon:f.kind==="folder"?"desktop-folder":"files",title:f.name})
+                found.push({appId:"files",arg:"show:"+f.path,category:f.reason+" · "+fileOps.parent(f.path),
+                            icon:f.kind==="folder"?"desktop-folder":"files",title:f.name,
+                            photo:f.kind==="photo"&&!f.link?f:null})
             })
             if(q && desk.library){
                 var rev=desk.library.revision
@@ -127,7 +129,16 @@ FocusScope {
             delegate:Rectangle{
                 id:row;objectName:String(modelData.arg||"").startsWith("show:")?"finder-file-"+modelData.title:"";width:results.width;height:50;radius:10
                 color:finder.selected===index||rowArea.containsMouse?(desk.dark?"#4b617d":"#dbe8f8"):"transparent"
-                Image{x:10;anchors.verticalCenter:parent.verticalCenter;width:34;height:34;source:desk.icon(modelData.icon);fillMode:Image.PreserveAspectFit;mipmap:true}
+                Image{
+                    readonly property var photo:modelData.photo||null
+                    objectName:photo&&status===Image.Ready?"finder-photo-"+modelData.title:""
+                    x:10;anchors.verticalCenter:parent.verticalCenter;width:34;height:34
+                    source:photo?(finder.activeGrant && finder.visible?
+                        fileSupport.image(photo.path,photo.modified||0):""):desk.icon(modelData.icon)
+                    sourceSize:photo?Qt.size(96,96):Qt.size(-1,-1)
+                    asynchronous:!!photo;cache:!photo
+                    fillMode:Image.PreserveAspectFit;mipmap:true
+                }
                 Caption{x:57;anchors.verticalCenter:parent.verticalCenter;width:Math.max(10,meta.x-x-12);text:modelData.title;px:14}
                 Caption{id:meta;anchors.right:parent.right;anchors.rightMargin:12;anchors.verticalCenter:parent.verticalCenter;width:Math.min(implicitWidth,parent.width*.37);text:modelData.category;color:desk.muted;px:12}
                 Accessible.name:modelData.title+"，"+modelData.category;Accessible.role:Accessible.Button;Accessible.onPressAction:finder.pick(index)

@@ -30,12 +30,16 @@ Item {
     readonly property var photoList:albumQuery?albumPhotos:widgetBackend.photos
     readonly property string indexScope:fileIndex.grantId+":"+fileIndex.root
     readonly property bool indexOnline:fileIndex.online
+    readonly property string indexIssue:!indexOnline?fileIndex.status:
+        fileIndex.root&&!fileIndex.grantId?"请重新授权索引目录":""
+    property string albumNotice:""
+    readonly property string albumStatus:albumQuery?(indexIssue||albumNotice||"暂无匹配的图片"):""
     function albumAuthorized(){
         return !!albumGrantId&&albumGrantId===fileIndex.grantId&&!!albumScope&&albumScope===fileIndex.root
     }
     function clearIndexResults(){
-        ++recentSerial;diskRecent=[]
-        ++albumSerial;albumPhotos=[]
+        ++recentSerial;diskRecent=[];recentNotice=""
+        ++albumSerial;albumPhotos=[];albumNotice=""
         if(albumQuery)photo=0
     }
     // A disconnected service may still have the same grant. Keep the query
@@ -55,8 +59,10 @@ Item {
         return true
     }
     function loadAlbum(){
-        if(albumQuery&&fileIndex.online&&albumAuthorized())
+        if(albumQuery&&fileIndex.online&&albumAuthorized()){
+            albumNotice="正在查找图片…"
             fileIndex.search("album-"+(++albumSerial),albumQuery,"","")
+        }
     }
     property bool slides: true
     property string feed: ""
@@ -71,11 +77,15 @@ Item {
         text:countdown,progress:Math.max(0,1-remaining/(focusMinutes*60))}) : null
     property var diskRecent:[]
     property int recentSerial:0
+    property string recentNotice:""
+    readonly property string recentStatus:(fileIndex.root&&(indexIssue||recentNotice))||"暂无最近文件"
     readonly property var recent: {desk.library.revision;return fileIndex.root?diskRecent:desk.library.children("recent","").slice(0,10)}
     readonly property bool wantRecent: isPinned("recent")||!!desk.lookup("card:recent")
     function latest(){
-        if(wantRecent&&fileIndex.online&&fileIndex.root&&fileIndex.grantId)
+        if(wantRecent&&fileIndex.online&&fileIndex.root&&fileIndex.grantId){
+            recentNotice="正在读取最近文件…"
             fileIndex.search("widget-recent-"+(++recentSerial),"","","")
+        }
     }
     onWantRecentChanged:if(ready)latest()
     Connections {
@@ -84,13 +94,16 @@ Item {
         function onResults(tag,entries,err){
             if(!fileIndex.online||!fileIndex.root||!fileIndex.grantId)return
             if(tag==="album-"+widgets.albumSerial&&widgets.albumQuery&&widgets.albumAuthorized()){
-                widgets.albumPhotos=entries.filter(function(r){
+                widgets.albumNotice=err||""
+                widgets.albumPhotos=err?[]:entries.filter(function(r){
                     return r.kind==="photo"&&!r.link&&/\.(jpe?g|png|bmp|gif|webp)$/i.test(r.name)
                 }).map(function(r){return fileSupport.image(r.path,r.modified)})
                 if(widgets.photo>=widgets.albumPhotos.length)widgets.photo=0
             }
-            if(tag==="widget-recent-"+widgets.recentSerial)
-                widgets.diskRecent=entries.filter(function(e){return e.kind!=="folder"}).slice(0,10)
+            if(tag==="widget-recent-"+widgets.recentSerial){
+                widgets.recentNotice=err||""
+                widgets.diskRecent=err?[]:entries.filter(function(e){return e.kind!=="folder"}).slice(0,10)
+            }
         }
     }
     property date now: new Date()

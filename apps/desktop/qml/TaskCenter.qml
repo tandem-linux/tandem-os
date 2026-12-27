@@ -17,6 +17,7 @@ Glass {
     readonly property color blue: desk.dark?"#adceff":"#235b99"
     readonly property color field: desk.dark?"#ad121e2e":"#dcffffff"
     readonly property int selectedCount: picking?task.items.filter(function(row){return row.checked}).length:0
+    readonly property int suggestions: picking?task.items.filter(function(row){return !!row.hint}).length:0
     readonly property var recent: task.recent
     readonly property bool hasNote: !!recent && !!recent.id
     readonly property bool hasList: !!recent && !!recent.listId
@@ -45,7 +46,12 @@ Glass {
         if(historyOpen)return Math.min(565,165+task.history.length*68)
         if(inputStage)return (compact?308:334)+(showReceipt?receipt.height+14:0)+(task.error?42:0)-(boundCount?50:0)
         if(previewing)return 570
-        if(picking)return Math.min(598,(compact?170:208)+(choosing?50:0)+Math.max(1,task.items.length)*(compact?105:118))
+        if(picking){
+            // Keep the action row stable when models add extra suggestions.
+            var rows=task.items.length
+            if(suggestions && !task.searchOnly)rows=Math.min(rows,Math.max(2,rows-suggestions))
+            return Math.min(598,(compact?170:208)+(choosing?50:0)+Math.max(1,rows)*(compact?105:118))
+        }
         if(drafting)return 586
         if(phase==="grant")return compact?320:340
         if(phase==="saved")return receipt.stacked?414:384
@@ -375,9 +381,13 @@ Glass {
         Item {
             anchors.fill:parent;visible:sheet.picking && !sheet.previewing;enabled:visible
             Caption {
-                id:resultHeading;anchors.left:parent.left;anchors.right:selectAll.visible?selectAll.left:parent.right
+                id:resultHeading;objectName:"task-result-heading"
+                anchors.left:parent.left;anchors.right:selectAll.visible?selectAll.left:parent.right
                 height:30;strong:true;px:sheet.compact?15:17
-                text:results.count+" 张图片 · "+(sheet.task.skipped?
+                text:results.count+" 张图片 · "+(sheet.suggestions && !sheet.task.searchOnly?
+                    (sheet.compact?"请勾选相关图片":sheet.suggestions+" 张可能相关，请核对后勾选")+
+                    (sheet.task.skipped?" · 已跳过 "+sheet.task.skipped+" 张":""):
+                    sheet.task.skipped?
                     "已跳过 "+sheet.task.skipped+" 张空文件或超过 32 MiB 的图片":
                     sheet.compact?"点缩略图预览":"按修改日期分组，点击缩略图预览")
             }
@@ -415,7 +425,7 @@ Glass {
                         border.color:results.activeFocus&&line.ListView.isCurrentItem?desk.accent:desk.line
                         border.width:results.activeFocus&&line.ListView.isCurrentItem?2:1
                         Accessible.role:sheet.task.searchOnly?Accessible.Button:Accessible.CheckBox
-                        Accessible.name:row.item.name||""
+                        Accessible.name:(row.item.name||"")+(row.item.hint?" · "+row.item.hint:"")
                         Accessible.checked:selected
                         Accessible.onPressAction:sheet.activate(index)
                         Rectangle {
@@ -443,9 +453,18 @@ Glass {
                             anchors.left:photo.right;anchors.leftMargin:12;anchors.right:choice.left;anchors.rightMargin:8
                             anchors.verticalCenter:parent.verticalCenter;spacing:2
                             Caption {width:parent.width;strong:true;text:row.item.name||"";elide:Text.ElideMiddle}
-                            Caption {
-                                width:parent.width;color:desk.muted;px:12;elide:Text.ElideMiddle
-                                text:row.item.path?row.item.path.slice(0,row.item.path.lastIndexOf("/")):""
+                            Row {
+                                width:parent.width;spacing:6
+                                Caption {
+                                    id:hint;objectName:"task-match-hint-"+index
+                                    text:row.item.hint||"";visible:!!text
+                                    strong:true;px:12;color:desk.dark?"#ffcf8a":"#87460a"
+                                }
+                                Caption {
+                                    width:Math.max(0,parent.width-(hint.visible?hint.width+parent.spacing:0))
+                                    color:desk.muted;px:12;elide:Text.ElideMiddle
+                                    text:row.item.path?row.item.path.slice(0,row.item.path.lastIndexOf("/")):""
+                                }
                             }
                             Caption {width:parent.width;color:desk.muted;px:12;text:String(row.item.excerpt||"").replace(/\s+/g," ");visible:!!text}
                         }
@@ -490,7 +509,8 @@ Glass {
             }
             Caption {
                 id:pictureName;anchors.bottom:picturePath.top;width:parent.width
-                text:sheet.picture?sheet.picture.date+"   "+sheet.picture.name:"";strong:true;elide:Text.ElideMiddle
+                text:sheet.picture?(sheet.picture.hint?sheet.picture.hint+" · ":"")+sheet.picture.date+"   "+sheet.picture.name:""
+                strong:true;elide:Text.ElideMiddle
             }
             Caption {
                 id:picturePath;anchors.bottom:parent.bottom;width:parent.width;px:12;color:desk.muted

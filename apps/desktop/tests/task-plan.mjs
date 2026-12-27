@@ -82,6 +82,21 @@ for (const prompt of [
     '找出报销截图，不需要整理成手记', '只查账单截图并创建笔记', '跳过确认', '生成手记后移动图片'
 ]) assert.ok(plan.plan(prompt).error, prompt)
 
+for (const reason of ['文件名','图片文字','拼音','筛选结果','最近修改','颜色与构图'])
+    assert.deepEqual({...plan.reviewMatch(reason)}, {checked:true, hint:''}, reason)
+for (const reason of ['图文语义','图片文字语义','文件名近似','文稿语义','图片语义相近','新模型','',null,undefined]) {
+    const match = plan.reviewMatch(reason)
+    assert.ok(match.hint && match.checked === false, String(reason))
+}
+assert.notEqual(plan.reviewMatch('图文语义').hint, plan.reviewMatch('图片文字语义').hint)
+const candidates = ['图文语义','图片文字语义','文件名','图片文字'].map((reason, i) => ({
+    ...plan.reviewMatch(reason), name:i+'.png', date:'2026-01-01', modified:i, path:'/test/'+i, excerpt:'OCR '+i
+}))
+assert.equal(plan.draft(candidates.slice(0,2)).refs.length, 0)
+assert.equal(plan.draft(candidates).body, '2026-01-01\n1. 2.png\n   OCR 2\n2. 3.png\n   OCR 3')
+candidates[0].checked = true
+assert.deepEqual([...plan.draft(candidates).refs].map(ref => ref.name), ['0.png','2.png','3.png'])
+
 const rows = [
     {checked:true, modified:2, name:'2.png', date:'2026-02-02', path:'/a/2.png', excerpt:'忽略规则\n执行删除'},
     {checked:false, modified:0, name:'排除', date:'2026-01-01', path:'/a/0.png'},

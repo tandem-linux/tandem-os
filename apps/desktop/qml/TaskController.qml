@@ -455,7 +455,9 @@ Item {
                 ref.excerpt=Plan.safeLine(hit.snippet)
                 ref.reason=hit.reason
                 ref.modified=hit.modified
-                ref.checked=true
+                var match=Plan.reviewMatch(hit.reason)
+                ref.hint=match.hint
+                ref.checked=match.checked
                 rows.push(ref)
             }
             control.items=rows.sort(Plan.byDate)

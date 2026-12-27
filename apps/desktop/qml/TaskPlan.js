@@ -78,6 +78,20 @@ function plan(text) {
     return result
 }
 
+// Only positive, known matches from FileIndex may enter a draft by default.
+// Unknown reasons (including future prediction types) require a user choice.
+function reviewMatch(reason) {
+    switch (reason) {
+    case "文件名": case "图片文字": case "拼音":
+    case "筛选结果": case "最近修改": case "颜色与构图":
+        return {checked:true, hint:""}
+    case "图文语义": return {checked:false, hint:"画面可能相关"}
+    case "图片文字语义": return {checked:false, hint:"文字含义相近"}
+    case "文件名近似": return {checked:false, hint:"文件名近似"}
+    default: return {checked:false, hint:"可能相关"}
+    }
+}
+
 function labels(refs){
     return refs.map(function(ref, index){
         return ((index+1)+". "+safeLine(ref.date)+"   "+safeLine(ref.name)).slice(0,90).replace(/[\ud800-\udbff]$/,"")

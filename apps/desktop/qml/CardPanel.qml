@@ -110,7 +110,7 @@ Loader {
                 width:parent.width;height:228;visible:panel.store.photoList.length>0;asynchronous:true;autoTransform:true
                 source:panel.store.photoList[panel.store.photo]||"";sourceSize.width:900;sourceSize.height:540;fillMode:Image.PreserveAspectFit
             }
-            CardText {visible:!!(widgetBackend.folder||panel.store.albumQuery)&&!panel.store.photoList.length;text:panel.store.albumQuery?"没有符合条件的图片。":"未找到可读取的 JPG、PNG 或 WebP 照片。";width:parent.width;wrapMode:Text.Wrap}
+            CardText {objectName:"panel-photo-status";visible:!!(widgetBackend.folder||panel.store.albumQuery)&&!panel.store.photoList.length;text:panel.store.albumStatus||"未找到可读取的 JPG、PNG 或 WebP 照片。";width:parent.width;wrapMode:Text.Wrap}
             Row {
                 spacing:10;visible:panel.store.photoList.length>0
                 WidgetsButton {text:"‹";size:20;width:35;onClicked:panel.store.nextPhoto(-1)}
@@ -121,7 +121,7 @@ Loader {
             Row {
                 spacing:10
                 WidgetsButton {objectName:"choosePhotos";text:"选择文件夹";primary:true;onClicked:widgetBackend.choosePhotos()}
-                WidgetsButton {text:"重新读取";visible:!!widgetBackend.folder||!!panel.store.albumQuery;onClicked:if(panel.store.albumQuery)panel.store.loadAlbum();else widgetBackend.loadPhotos(widgetBackend.folder)}
+                WidgetsButton {text:"重新读取";visible:panel.store.albumQuery?panel.store.indexOnline:!!widgetBackend.folder;onClicked:if(panel.store.albumQuery)panel.store.loadAlbum();else widgetBackend.loadPhotos(widgetBackend.folder)}
                 WidgetsButton {text:"移除";visible:!!widgetBackend.folder||!!panel.store.albumQuery;onClicked:{panel.store.useAlbum("");widgetBackend.loadPhotos("")}}
             }
         }
@@ -236,7 +236,7 @@ Loader {
         id:recent
         Column {
             spacing:6
-            CardText {visible:!panel.store.recent.length;color:desk.muted;text:"暂无最近文件"}
+            CardText {objectName:"panel-recent-status";visible:!panel.store.recent.length;width:parent.width;color:desk.muted;text:panel.store.recentStatus}
             Repeater {
                 model:panel.store.recent
                 WidgetsButton {

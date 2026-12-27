@@ -332,6 +332,7 @@ class IndexWorker final : public QObject {
         QString path,reason;
         bool literal=false;
         float screenSimilarity=-1;
+        float photoSimilarity=-1;
         bool operator<(const Result &r)const{return score>r.score;}
     };
     FileIndex *ui;
@@ -858,8 +859,10 @@ class IndexWorker final : public QObject {
             if(embed.hasImage()&&!paused)feature=embed.image(image);
         }
         if(!q.key.isEmpty()&&!paused){
-            if(embed.hasText()&&(sample.isEmpty()||embedOcr()))word=embed.text(q.key,true);
-            if(embed.hasImage())imageWords=embed.imageQuery(q.key);
+            const bool photos=q.kind.isEmpty()||q.kind=="photo";
+            const bool docs=sample.isEmpty()&&(q.kind.isEmpty()||q.kind=="doc");
+            if(embed.hasText()&&(docs||(photos&&embedOcr())))word=embed.text(q.key,true);
+            if(photos&&embed.hasImage())imageWords=embed.imageQuery(q.key);
         }
         if(abort())return;
         const QString query=ftsQuery(q.key);
@@ -918,7 +921,7 @@ class IndexWorker final : public QObject {
                 }
             }
             double score=0;
-            float screenSimilarity=-1;
+            float screenSimilarity=-1,photoSimilarity=-1;
             QString why;
             bool literal=false;
             if(!basename.isEmpty()){score=100;why="文件名";}
@@ -932,12 +935,18 @@ class IndexWorker final : public QObject {
             else if(!word.isEmpty()||!imageWords.isEmpty()){
                 data.bind(1,id);
                 if(data.row()){
-                    float sim=Embedding::similarity(data.bytes(1),kind=="photo"?imageWords:word);
-                    if(sim>(kind=="photo"?.16f:.45f)){score=55.*sim;why=kind=="photo"?"图文语义":"文稿语义";}
+                    const float sim=Embedding::similarity(data.bytes(1),kind=="photo"?imageWords:word);
+                    // Chinese-CLIP often scores unrelated scenes above 0.30.
+                    // Keep a floor even when there is only one indexed image.
+                    if(kind=="photo" && sim>.39f){
+                        score=55.*sim;why="图文语义";photoSimilarity=sim;
+                    }else if(kind!="photo" && sim>.45f){
+                        score=55.*sim;why="文稿语义";
+                    }
                     if(kind=="photo"&&embedOcr()&&!word.isEmpty()){
                         const float textSim=Embedding::similarity(data.bytes(2),word);
                         if(textSim>.45f && 55.*textSim>score){
-                            score=55.*textSim;why="图片文字语义";screenSimilarity=textSim;
+                            score=55.*textSim;why="图片文字语义";screenSimilarity=textSim;photoSimilarity=-1;
                         }
                     }
                 }
@@ -949,19 +958,20 @@ class IndexWorker final : public QObject {
                 score+=.5*(1.+visualRank);
                 why+=" · 按图排序";
             }
-            if(score>0)push({score+mtime*1e-14,id,path,why,literal,screenSimilarity});
+            if(score>0)push({score+mtime*1e-14,id,path,why,literal,screenSimilarity,photoSimilarity});
             if(q.key.isEmpty()&&best.size()>=240)break;
         }
         QList<Result> ordered;
         while(!best.empty()){ordered.prepend(best.top());best.pop();}
         QVariantList entries;
-        float bestScreen=-1;
+        float bestScreen=-1,bestPhoto=-1;
         Statement verify(db,"select kind,dev,ino,size,mtime,ctime,case when ?2 then body else substr(body,1,110) end from files where id=?1");
         for(const auto &hit:ordered){
             if(abort()||entries.size()>=150)break;
-            // Compare only semantic OCR candidates in the same vector
-            // space. Stale and inaccessible files cannot set the cutoff.
+            // Compare candidates within each encoder's own vector space.
+            // Stale and inaccessible files cannot set the cutoff.
             if(hit.screenSimilarity>=0 && hit.screenSimilarity<bestScreen*.95f)continue;
+            if(hit.photoSimilarity>=0 && hit.photoSimilarity<bestPhoto*.95f)continue;
             // Every hit must still refer to a readable, unchanged file.
             struct stat st{};
             verify.bind(1,hit.id);verify.bind(2,hit.literal);
@@ -970,6 +980,7 @@ class IndexWorker final : public QObject {
             Fd fd(openIndexed(hit.path,directory));
             if(Stamp::read(verify,1).valid(fd.value,directory,st)){
                 bestScreen=qMax(bestScreen,hit.screenSimilarity);
+                bestPhoto=qMax(bestPhoto,hit.photoSimilarity);
                 QString snippet;
                 if(hit.literal){
                     const auto body=verify.text(6);
