@@ -54,14 +54,18 @@ with tempfile.TemporaryDirectory(prefix="td-vms-") as tmp:
     live = root/"tandem-vm-preview"
     gone = root/"tandem-vm-rename"
     demo = root/"tandem-vm-demo"
-    for directory in (dev, live, gone, demo):
+    login = root/"tandem-vm-login"
+    accelerated = root/"tandem-vm-login-gpu"
+    for directory in (dev, live, gone, demo, login, accelerated):
         directory.mkdir(parents=True)
         (directory/"path").write_text("/synthetic/run-abc\n")
     (root/"tandem-vm-inbox").symlink_to(dev)
     with socket.socket(socket.AF_UNIX) as stale:
         stale.bind(str(gone/"qmp.sock"))
     (demo/"path").write_text("/synthetic/run-demo\n")
-    markers = [d/"path" for d in (dev, live, gone, demo)]
+    (login/"path").write_text("/synthetic/run-login\n")
+    (accelerated/"path").write_text("/synthetic/run-login-gpu\n")
+    markers = [d/"path" for d in (dev, live, gone, demo, login, accelerated)]
     originals = snapshot(markers)
     with socket.socket(socket.AF_UNIX) as listener:
         listener.bind(str(live/"qmp.sock"))
@@ -74,10 +78,12 @@ with tempfile.TemporaryDirectory(prefix="td-vms-") as tmp:
             thread.join(2)
             assert not thread.is_alive()
             assert requests == ["qmp_capabilities", "query-status", "query-kvm"], requests
-            assert set(rows) == {"gpu", "preview", "rename", "demo"}, rows
+            assert set(rows) == {"gpu", "preview", "rename", "demo", "login", "login-gpu"}, rows
             missing = ["-", "-"] if action == "load" else []
             assert rows["gpu"] == ["no", "socket", "-", "-", *missing, "run-abc"], rows
             assert rows["demo"] == ["no", "socket", "-", "-", *missing, "run-demo"], rows
+            for edition in ("login", "login-gpu"):
+                assert rows[edition] == ["no", "socket", "-", "-", *missing, "run-"+edition], rows
             assert rows["rename"] == ["unavailable", "-", "-", *missing, "run-abc"], rows
             status, kvm, rss, *extra, session = rows["preview"]
             assert (status, kvm, session) == ("running", "yes", "run-abc") and int(rss) > 0

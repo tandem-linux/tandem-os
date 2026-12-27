@@ -147,8 +147,52 @@ echo 'SDDM Wayland login screen active. Waiting for the local user.'
 """
 
 
+GPU_HEALTH = r"""
+set -eu
+test -c /dev/virtio-ports/org.tandem.login.0
+test ! -e /dev/virtio-ports/org.tandem.display.0
+session=$(loginctl show-seat seat0 -p ActiveSession --value)
+test -n "$session"
+user=$(loginctl show-session "$session" -p Name --value)
+case "$user" in
+    sddm) client='^/usr/bin/sddm-greeter-qt6( |$)' ;;
+    tandem) client='^/opt/tandem/tandem-os( |$)' ;;
+    *) exit 1 ;;
+esac
+test "$(loginctl show-session "$session" -p Type --value)" = wayland
+for name in sddm tandem; do
+    runuser -u "$name" -- test ! -w /dev/virtio-ports/org.tandem.login.0
+    runuser -u "$name" -- test ! -w /dev/virtio-ports/org.qemu.guest_agent.0
+done
+pid=$(pgrep -xu "$user" sway)
+grep -zFxq WLR_RENDERER=gles2 "/proc/$pid/environ"
+client_pid=$(pgrep -u "$user" -f "$client")
+for process in "$pid" "$client_pid"; do
+    # A working GL probe alone doesn't prove that the actual applications
+    # opened the GPU. Check the compositor and the current Qt process too.
+    for _ in {1..50}; do
+        if readlink /proc/"$process"/fd/* 2>/dev/null | grep -q '^/dev/dri/renderD[0-9]\+$'; then
+            break
+        fi
+        sleep .1
+    done
+    node=$(readlink /proc/"$process"/fd/* 2>/dev/null | grep -m1 '^/dev/dri/renderD[0-9]\+$')
+    test -n "$node"
+    printf '%s uses %s\n' "$(basename "$(readlink "/proc/$process/exe")")" "$node"
+done
+runtime=/run/user/$(id -u "$user")
+display=$(find "$runtime" -maxdepth 1 -type s -name 'wayland-*' -printf '%f\n' | head -1)
+test -n "$display"
+gl=$(runuser -u "$user" -- env XDG_RUNTIME_DIR="$runtime" WAYLAND_DISPLAY="$display" \
+    QT_QPA_PLATFORM=wayland /usr/local/bin/tandem-gl-probe)
+printf 'Seat=%s account=%s WLR_RENDERER=gles2\n%s\n' "$session" "$user" "$gl"
+grep -q '^GL_RENDERER=virgl' <<<"$gl"
+if grep -Eqi 'llvmpipe|softpipe|Microsoft Basic Render' <<<"$gl"; then exit 1; fi
+"""
+
+
 def is_login_edition():
-    return state.name == "tandem-vm-login" or os.environ.get("TANDEM_VM_LOGIN") == "sddm"
+    return state.name in ("tandem-vm-login", "tandem-vm-login-gpu") or os.environ.get("TANDEM_VM_LOGIN") == "sddm"
 
 
 def check():
@@ -172,7 +216,8 @@ def check():
             last = str(e)
         time.sleep(1)
     if is_login_edition():
-        sys.exit(f"No active SDDM greeter or Tandem desktop. {last}\nCheck this login VM's serial.log and '.\\login.ps1 logs'.")
+        edition = "gpu " if os.environ.get("TANDEM_VM_GPU") == "1" else ""
+        sys.exit(f"No active SDDM greeter or Tandem desktop. {last}\nCheck this login VM's serial.log and '.\\login.ps1 {edition}logs'.")
     sys.exit(f"No active Tandem desktop. {last}\nCheck serial.log and 'bash vm.sh logs'.")
 
 
@@ -363,11 +408,15 @@ def stream_gpu():
     import threading
     lock = (state / "viewer.lock").open("w")
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    unit = "tandem-local-display.service"
+    login = is_login_edition()
+    unit = "tandem-login-display.service" if login else "tandem-local-display.service"
     port = "/dev/virtio-ports/org.tandem.display.0"
 
     def stop():
-        execute(["systemctl", "--user", "stop", unit])
+        if login:
+            execute(["/usr/bin/systemctl", "stop", unit], user=False)
+        else:
+            execute(["systemctl", "--user", "stop", unit])
 
     def read_batches():
         # Do not hold a buffered stdin lock while the other thread exits on
@@ -397,18 +446,32 @@ def stream_gpu():
         finally:
             closed.set()
 
+    if login:
+        # The Windows viewer may attach as early as firmware boot.
+        deadline = time.monotonic() + int(os.environ.get("TANDEM_BOOT_TIMEOUT", "100"))
+        while True:
+            try:
+                Channel("qga", 2).call("guest-ping")
+                break
+            except (OSError, RuntimeError):
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("Guest agent unavailable before login")
+                time.sleep(.4)
     stop()
     closed = threading.Event()
     with socket.socket(socket.AF_UNIX) as video:
         video.connect(str(state / "video.sock"))
-        rc, _, err = execute(["bash", "-ec",
-            'test -w "$2"; exec systemd-run --user --collect --unit="$1" '
-            '-E WAYLAND_DISPLAY="$WAYLAND_DISPLAY" -E XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" '
-            '/bin/sh -c \'exec /usr/local/bin/tandem-display > "$1"\' -- "$2"', "--", unit, port])
+        if login:
+            rc, _, err = execute(["/usr/bin/systemctl", "start", unit], user=False)
+        else:
+            rc, _, err = execute(["bash", "-ec",
+                'test -w "$2"; exec systemd-run --user --collect --unit="$1" '
+                '-E WAYLAND_DISPLAY="$WAYLAND_DISPLAY" -E XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" '
+                '/bin/sh -c \'exec /usr/local/bin/tandem-display > "$1"\' -- "$2"', "--", unit, port])
         if rc:
             raise RuntimeError(err.decode(errors="replace"))
         threading.Thread(target=input_worker, daemon=True).start()
-        first = time.monotonic() + 12
+        first = time.monotonic() + (60 if login else 12)
         try:
             while not closed.is_set():
                 if not select.select([video], [], [], .3)[0]:
@@ -480,7 +543,7 @@ def sessions(load=False):
     base = Path.home()/".local/state"
     names = {"cpu": "", "gl-lab": "-gl", "dev-cpu": "-dev", "gpu": "-gpu",
              "inbox": "-inbox", "rename": "-rename", "preview": "-preview", "demo": "-demo",
-             "login": "-login"}
+             "login": "-login", "login-gpu": "-login-gpu"}
     extra = f'{"CPU %":>7}  {"Display":13}  ' if load else ""
     print(f'{"Edition":10} {"QEMU":15} {"KVM":4} {"RSS MiB":>8}  {extra}Session')
     rows = []
@@ -574,10 +637,13 @@ def main():
         report(execute(args))
     if action == "logs":
         unit = "sddm.service" if is_login_edition() else "tandem-vm.service"
+        extra = ["+", "_SYSTEMD_UNIT=tandem-login-display.service"] if is_login_edition() else []
         report(execute(["/usr/bin/journalctl", "-b", "--no-pager", "-n", "100",
-                        "_SYSTEMD_UNIT="+unit, "+", "_UID=1000"], user=False))
+                        "_SYSTEMD_UNIT="+unit, "+", "_UID=1000", *extra], user=False))
     if action == "check":
         check()
+    if action == "login-renderer" and is_login_edition():
+        report(execute(["/bin/bash", "-c", GPU_HEALTH], user=False))
     qmp = Channel("qmp")
     if action == "ping":
         qmp.call("query-status")

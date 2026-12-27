@@ -12,6 +12,9 @@ def read_patch(pipe):
     if len(header) != 20:
         raise EOFError()
     size, w, h, x, y = struct.unpack("<5I", header)
+    if (size, w, h, x, y) == (0, 1440, 900, 0, 0):
+        # Drop the last user frame while SDDM switches Wayland sessions.
+        return (w, h), (0, 0, w, h), Image.new("RGB", (w, h), "#122439"), 0
     if not (0 < size <= 32*1024*1024 and 0 < w <= 4096 and 0 < h <= 4096 and x < w and y < h):
         raise ValueError("Invalid display frame")
     payload = pipe.read(size)

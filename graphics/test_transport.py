@@ -16,6 +16,15 @@ def jpeg(size, color, pos=(0, 0), surface=(10, 10)):
 
 
 class Transport(unittest.TestCase):
+    def test_logout_clears_the_whole_desktop(self):
+        previous = Image.new("RGB", (1440, 900), "white")
+        clear = struct.pack("<5I", 0, 1440, 900, 0, 0)
+        scene, length = read_update(io.BytesIO(clear), previous)
+        self.assertEqual(length, 0)
+        self.assertEqual(scene.getcolors(), [(1440*900, (18, 36, 57))])
+        with self.assertRaises(ValueError):
+            read_update(io.BytesIO(struct.pack("<5I", 0, 1440, 900, 1, 0)), scene)
+
     def test_compose(self):
         pipe = io.BytesIO(jpeg((10, 10), "black") + jpeg((2, 3), "white", (2, 4))
                           + jpeg((2, 3), "white", (8, 7)))

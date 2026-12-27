@@ -25,6 +25,10 @@ ctl() {
     if [[ ${TANDEM_VM_GPU:-0} == 1 && $1 == check ]]; then
         python3 vm.py "$state" check || return 1
         [[ -S $state/video.sock ]] || return 1
+        if [[ ${TANDEM_VM_LOGIN:-auto} == sddm ]]; then
+            python3 vm.py "$state" login-renderer
+            return
+        fi
         python3 vm.py "$state" exec bash -ec '
             test -x /usr/local/bin/tandem-display
             test -w /dev/virtio-ports/org.tandem.display.0
@@ -87,7 +91,7 @@ boot() {
             echo "VM not confirmed stopped. Check $state/$marker." >&2; return 2
         fi
     done
-    local base out accel display card network
+    local base out accel display card network port
     local -a extra=()
     if [[ ${2:-} == resume ]]; then
         if [[ -e $state/upgrades.json || -L $state/upgrades.json ]]; then
@@ -111,8 +115,12 @@ boot() {
         export MESA_D3D12_DEFAULT_ADAPTER_NAME=${MESA_D3D12_DEFAULT_ADAPTER_NAME:-NVIDIA}
         display=sdl,gl=on
         card=virtio-vga-gl
+        port=org.tandem.display.0
+        if [[ ${TANDEM_VM_LOGIN:-auto} == sddm ]]; then
+            port=org.tandem.login.0
+        fi
         extra=(-chardev "socket,id=tvideo,path=$state/video.sock,server=on,wait=off"
-             -device virtserialport,id=tvideoport,chardev=tvideo,name=org.tandem.display.0)
+             -device "virtserialport,id=tvideoport,chardev=tvideo,name=$port")
     fi
     vm_devices
     if [[ ${2:-} != resume ]]; then

@@ -5,9 +5,9 @@ set +x
 umask 077
 ulimit -c 0
 cd -- "$(dirname -- "$0")/.."
-if [[ $# != 2 || ! $1 =~ ^/mnt/h/tandem-linux/vm-(preview|login)/debian13-[A-Za-z0-9_-]+/tandem\.qcow2$ ||
-      ! $2 =~ ^[0-9A-Fa-f]{64}$ ]]; then
-    echo 'Usage: bash tests/lab-lock.sh /mnt/h/tandem-linux/vm-{preview,login}/debian13-.../tandem.qcow2 EXPECTED_SHA256' >&2
+if [[ ( $# != 2 && $# != 3 ) || ! $1 =~ ^/mnt/h/tandem-linux/vm-(preview|login)/debian13-[A-Za-z0-9_-]+/tandem\.qcow2$ ||
+      ! $2 =~ ^[0-9A-Fa-f]{64}$ || ( $# == 3 && ( $3 != gpu || $1 != /mnt/h/tandem-linux/vm-login/* ) ) ]]; then
+    echo 'Usage: bash tests/lab-lock.sh /mnt/h/tandem-linux/vm-{preview,login}/debian13-.../tandem.qcow2 EXPECTED_SHA256 [gpu (login only)]' >&2
     exit 2
 fi
 if (( EUID == 0 )); then
@@ -24,7 +24,13 @@ mountpoint -q /mnt/h
 image=$1
 expected=${2,,}
 [[ -f $image && $(realpath -e "$image") == "$image" ]]
-export PYTHONDONTWRITEBYTECODE=1
+export PYTHONDONTWRITEBYTECODE=1 TANDEM_VM_GPU=0
+if [[ $# == 3 ]]; then
+    marker=${image%/*}/login-gpu.sha256
+    [[ -f $marker && -s $marker && ! -L $marker ]] || { echo 'Missing login-gpu.sha256' >&2; exit 2; }
+    python3 -IB -c 'import sys; from PIL import Image, features; features.check("jpg") or sys.exit("Pillow JPEG support required")'
+    export TANDEM_VM_GPU=1
+fi
 verify_image() {
     local sum
     sum=$(sha256sum < "$image")
@@ -44,6 +50,7 @@ export TANDEM_VM_LOGIN=auto TANDEM_VM_NETWORK=none TANDEM_VM_AUDIO=none
 if [[ $image == /mnt/h/tandem-linux/vm-login/* ]]; then
     kind=login
     export TANDEM_VM_LOGIN=sddm
+    if [[ $TANDEM_VM_GPU == 1 ]]; then kind=login-gpu; fi
 fi
 out=$(mktemp -d "$lab/$kind-$(date +%Y%m%d-%H%M%S)-XXXXXXXX")
 state=$(mktemp -d /tmp/tandem-qa-lock-XXXXXXXX)
@@ -51,7 +58,7 @@ run="$state/run"
 mkdir "$run"
 printf '%s\n' "$run" >"$state/path"
 export TANDEM_IMAGE="$image" TANDEM_VM_STATE_DIR="$state" TANDEM_BUILD_DIR="$state" TANDEM_VM_DIR="$run"
-export TANDEM_VM_GPU=0 TANDEM_TCG=0 TANDEM_VM_RAM=3072 TANDEM_BOOT_TIMEOUT=150 TANDEM_EXEC_TIMEOUT=15
+export TANDEM_TCG=0 TANDEM_VM_RAM=3072 TANDEM_BOOT_TIMEOUT=150 TANDEM_EXEC_TIMEOUT=15
 exec > >(tee "$out/lab.log") 2>&1
 printf 'Evidence: %s\nPrivate run: %s\nVerified base: %s  %s\n' "$out" "$state" "$expected" "$image"
 private_state() {
@@ -65,14 +72,14 @@ finish() {
     trap - EXIT
     trap '' INT TERM HUP
     private_state || exit 2
-    if [[ -e $state/qemu.pid || -S $state/qmp.sock || -S $state/qga.sock ]]; then
+    if [[ -e $state/qemu.pid || -S $state/qmp.sock || -S $state/qga.sock || -S $state/video.sock ]]; then
         if ! ctl stop; then
             echo "Private VM did not confirm shutdown. Preserving only this run at $state" >&2
             exit 1
         fi
     fi
-    [[ ! -e $state/qemu.pid && ! -e $state/qmp.sock && ! -e $state/qga.sock ]] || exit 1
-    for file in "$run/session.qcow2" "$run/serial.log" "$state/frame.ppm" "$state/path"; do
+    [[ ! -e $state/qemu.pid && ! -e $state/qmp.sock && ! -e $state/qga.sock && ! -e $state/video.sock ]] || exit 1
+    for file in "$run/session.qcow2" "$run/serial.log" "$state/frame.ppm" "$state/viewer.lock" "$state/path"; do
         if [[ -f $file && ! -L $file ]]; then unlink "$file"; fi
     done
     rmdir "$run" "$state"
@@ -104,6 +111,7 @@ import zlib
 
 state,out,base=map(Path,sys.argv[1:])
 manual = os.environ["TANDEM_VM_LOGIN"] == "sddm"
+gpu = os.environ["TANDEM_VM_GPU"] == "1"
 def require(ok,msg):
     if not ok:
         raise SystemExit("FAIL "+msg)
@@ -113,7 +121,8 @@ require(re.fullmatch(r"/tmp/tandem-qa-lock-[A-Za-z0-9]{8}",str(state)) and state
         and state.stat().st_uid==os.geteuid() and stat.S_IMODE(state.stat().st_mode)==0o700
         and disk.resolve(strict=True)==disk and disk.is_file() and disk.stat().st_nlink==1
         and (state/"path").read_text()==str(disk.parent)+"\n","private state mismatch")
-for sock in (state/"qmp.sock",state/"qga.sock"):
+require(not gpu or manual,"GPU acceptance requires SDDM")
+for sock in [state/"qmp.sock",state/"qga.sock"]+([state/"video.sock"] if gpu else []):
     require(sock.is_socket() and not sock.is_symlink() and sock.stat().st_uid==os.geteuid(),"socket mismatch")
 sys.argv=["vm.py",str(state),"qa-lock-only"]
 vm=runpy.run_path("vm.py")
@@ -123,6 +132,11 @@ drives=[d["inserted"] for d in qmp.call("query-block") if d.get("inserted",{}).g
 require(len(drives)==1 and drives[0]["file"]==str(disk) and not drives[0]["ro"]
         and drives[0]["image"].get("backing-filename")==str(base)
         and qmp.call("query-kvm")["enabled"],"QMP did not identify this exact disposable overlay")
+if gpu:
+    # The viewer opens its own short QMP connections for input.
+    qmp.f.close()
+    qmp.s.close()
+    del qmp
 
 def guest(program, *args, optional=False):
     rc,stdout,_=vm["execute"](["/bin/bash","-euc",program,"--",*args],user=False)
@@ -130,6 +144,13 @@ def guest(program, *args, optional=False):
         return ""
     require(rc==0,"guest health, packaged locker or test-account check failed")
     return stdout.decode().strip()
+
+def check_renderer(stage,account):
+    if gpu:
+        gl=guest(vm["GPU_HEALTH"])
+        print(stage,gl,flush=True)
+        require("account="+account in gl.split() and "GL_RENDERER=virgl" in gl
+                and "llvmpipe" not in gl.lower(),"unexpected GPU seat or renderer")
 
 # Only the synthetic account of this new overlay is used.
 guest(r"""
@@ -195,20 +216,111 @@ def setup_once():
             time.sleep(.1)
     raise SystemExit("FAIL account setup timeout")
 
+W,H=1440,900
+if gpu:
+    import atexit
+    import json
+    import subprocess
+    import threading
+    sys.path.insert(0,str(Path("graphics").resolve(strict=True)))
+    from transport import read_update
+
+    class Viewer:
+        """Keep consuming damage even while guest health checks are blocking."""
+        def __init__(self):
+            self.ready=threading.Condition()
+            self.pixels=self.error=None
+            self.frames=self.clears=0
+            self.proc=subprocess.Popen([sys.executable,"-B","vm.py",str(state),"gpu-display"],
+                                       env=os.environ.copy(),stdin=subprocess.PIPE,stdout=subprocess.PIPE)
+            self.worker=threading.Thread(target=self.receive,daemon=True)
+            self.worker.start()
+            atexit.register(self.close)
+
+        def receive(self):
+            scene=None
+            try:
+                while True:
+                    scene,length=read_update(self.proc.stdout,scene)
+                    # Only the reader mutates the PIL scene. Never hand a live
+                    # buffer to the assertions, or reuse pixels across a reset.
+                    rgb=None
+                    if scene is not None:
+                        if scene.size!=(W,H):
+                            raise ValueError("unexpected GPU resolution")
+                        rgb=scene.convert("RGB").tobytes() if scene.mode!="RGB" else scene.tobytes()
+                    with self.ready:
+                        self.pixels=rgb
+                        self.frames+=1
+                        if length==0:
+                            self.clears+=1
+                        self.ready.notify_all()
+            except Exception as exc:
+                with self.ready:
+                    self.error=type(exc).__name__
+                    self.ready.notify_all()
+
+        def frame(self):
+            with self.ready:
+                self.ready.wait_for(lambda:self.pixels is not None or self.error,timeout=16)
+                require(not self.error and self.proc.poll() is None,"GPU viewer stopped: "+str(self.error))
+                require(self.pixels is not None,"no GPU frame")
+                return self.pixels
+
+        def send(self,events):
+            require(not self.error and self.proc.poll() is None,"GPU input stream closed")
+            self.proc.stdin.write(json.dumps(events,separators=(",",":")).encode()+b"\n")
+            self.proc.stdin.flush()
+
+        def close(self):
+            atexit.unregister(self.close)
+            try:
+                self.proc.stdin.close()
+            except BrokenPipeError:
+                pass
+            try:
+                rc=self.proc.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait()
+                raise
+            finally:
+                self.worker.join(timeout=3)
+                self.proc.stdout.close()
+            require(rc==0 and not self.worker.is_alive(),"viewer failed to close cleanly")
+            print("GPU viewer closed after",self.frames,"updates and",self.clears,"session clears",flush=True)
+
+def check_copier(account):
+    if gpu:
+        guest(r"""
+            systemctl is-active --quiet tandem-login-display.service
+            pid=$(pgrep -xu "$1" tandem-display)
+            test "$pid" = "$(pgrep -x tandem-display)"
+            grep -Eq '^CapEff:[[:space:]]+0+$' "/proc/$pid/status"
+            grep -Eq '^NoNewPrivs:[[:space:]]+1$' "/proc/$pid/status"
+        """,account)
+
+def send(events):
+    if gpu:
+        viewer.send(events)
+    else:
+        qmp.call("input-send-event",events=events)
+
 def chord(*keys):
     def event(code,down):
         return {"type":"key","data":{"down":down,"key":{"type":"qcode","data":code}}}
     events=[event(k,True) for k in keys]+[event(k,False) for k in reversed(keys)]
-    qmp.call("input-send-event",events=events)
+    send(events)
 
 def type_keys(text):
     for key in text:
         chord(key)
         time.sleep(.065)
 
-W,H=1440,900
 X,Y=W//2,round(.873*H)
 def frame():
+    if gpu:
+        return viewer.frame()
     path=state/"frame.ppm"
     qmp.call("screendump",filename=str(path),format="ppm")
     raw=path.read_bytes()
@@ -256,8 +368,9 @@ def dots(pixels,count):
         white(pixels,round(-89+9.5*i)-2,-2,4,4)>=10 for i in range(count))
 
 def empty(pixels):
-    # The placeholder is translucent over a light or dark photograph.
-    return (caret(pixels,0) and white(pixels,-87,-13,78,26)>48
+    # JPEG compression dims the fine strokes of the translucent placeholder
+    # on the dark background. Still require the caret, empty tail and hint.
+    return (caret(pixels,0) and white(pixels,-87,-13,78,26)>(30 if gpu else 48)
             and white(pixels,0,-13,90,26)<25 and sum(hint(pixels))>70)
 
 def wait_frame(name,condition,seconds=6,*,keep=True):
@@ -269,25 +382,37 @@ def wait_frame(name,condition,seconds=6,*,keep=True):
         time.sleep(.07)
     if keep:
         save("unexpected-"+name,pixels)
+        if gpu:
+            print("Viewer updates",viewer.frames,flush=True)
+            print(guest(r"""
+                loginctl list-sessions --no-legend
+                ps -C sway,tandem-os,tandem-display -o user,pid,comm || :
+                journalctl -b -u tandem-login-display.service -n 16 --no-pager -o cat
+            """,optional=True),flush=True)
     raise SystemExit("FAIL missing display state "+name)
 
 def click(x, y):
-    qmp.call("input-send-event",events=[
+    send([
        {"type":"abs","data":{"axis":"x","value":round(x*32767/1439)}},
        {"type":"abs","data":{"axis":"y","value":round(y*32767/899)}}])
     time.sleep(.18)
     for down in [True,False]:
-        qmp.call("input-send-event",events=[{"type":"btn","data":{"button":"left","down":down}}])
+        send([{"type":"btn","data":{"button":"left","down":down}}])
         time.sleep(.08)
     time.sleep(.68)
 
 def sign_in(label):
     guest(vm["GREETER_HEALTH"])
+    check_renderer(label+"-greeter","sddm")
     require(not guest("pgrep -xu tandem tandem-os",optional=True),"desktop running before login")
     # Wait for the actual themed form, not just greeter process startup.
-    ready=wait_frame(label+"-greeter",lambda p: white(p,-94,-14,93,28)>75
-                     and white(p,-78,-70,156,35)>115 and sum(hint(p))>65,15)
+    # Qt 6's OpenGL text is antialiased differently from the software scene
+    # graph. Count the translucent placeholder separately from the white name.
+    ready=wait_frame(label+"-greeter",lambda p:
+                     sum(min(c)>180 for c in region(p,-94,-14,93,28))>85
+                     and white(p,-78,-70,156,35)>250 and sum(hint(p))>120,15)
     require(white(ready,10,-14,72,28)<35,"unexpected password field contents")
+    check_copier("sddm")
     if label=="a":
         click(1375,30)
         alternate=wait_frame("a-appearance",lambda p:
@@ -328,13 +453,29 @@ def sign_in(label):
         test -x /opt/tandem-ai/semantic/semantic-worker
     """])
     require(rc==0,"missing user services after login")
+    check_renderer(label+"-desktop","tandem")
     time.sleep(1.4)
     print("PASS authenticated SDDM Wayland user, input method, audio, network and private index",flush=True)
     return session()
 
+def desktop_frame(name):
+    if not gpu:
+        return save(name,frame())
+    # Wait for actual Dock icons on both themes. The guest can already
+    # report a live desktop while the stream is switching away from SDDM.
+    def dock(p):
+        return (sum(r>185 and r-g>45 and b<155 for r,g,b in region(p,-336,20,48,46))>200 and
+                sum(b>165 and b-r>55 for r,g,b in region(p,-253,20,48,46))>200)
+    result=wait_frame(name,dock,16)
+    check_copier("tandem")
+    return result
+
 fixture=setup_once()
+if gpu:
+    viewer=Viewer()
+    viewer.frame()  # Let the child finish guest-agent setup before the next health query.
 original=sign_in("a") if manual else session()
-before=save("00-desktop",frame())
+before=desktop_frame("00-desktop")
 require(not empty(before),"desktop was not ready before the shortcut")
 chord("ctrl","alt","l")
 idle=wait_frame("01-lock",lambda p: empty(p) and not alert(p),12)
@@ -415,12 +556,37 @@ if manual:
             break
         time.sleep(.5)
     else:
+        if gpu:
+            print(guest(r"""
+                loginctl list-sessions --no-legend
+                ps -C sway,tandem-os,tandem-display -o user,pid,comm || :
+                journalctl -b -u tandem-login-display.service -n 12 --no-pager -o cat
+                journalctl -b -u sddm.service -n 12 --no-pager -o cat
+            """,optional=True),flush=True)
         raise SystemExit("FAIL logout did not return to the Wayland greeter")
+    if gpu and os.environ.get("TANDEM_QA_WAIT_LOGOUT")=="1":
+        # Also cover a new systemd user manager after logind's exit delay.
+        deadline=time.monotonic()+25
+        while guest("systemctl show user@1000.service -p ActiveState --value")!="inactive":
+            require(time.monotonic()<deadline,"user manager still active after logout")
+            time.sleep(.5)
+        print("PASS prior user manager fully exited",flush=True)
     fresh=sign_in("b")
     require(all(old!=new for old,new in zip(original.split(),fresh.split())),
             "expected a fresh login, compositor and desktop after logout")
     guest("grep -Fxq 'appearance=dark' /home/tandem/.config/tandem/desktop.ini")
-    save("15-returned",frame())
+    desktop_frame("15-returned")
     print("PASS logout, second interactive login and persisted desktop preference",flush=True)
 del fixture
+if gpu:
+    viewer.close()
+    require(viewer.clears>=3,"missing clear between Wayland sessions")
+    guest("systemctl is-active --quiet tandem-login-display.service && exit 1; ! pgrep -x tandem-display >/dev/null")
+    print("PASS one GPU viewer across SDDM, both locks, logout and second login",flush=True)
+    viewer=Viewer()
+    desktop_frame("16-reconnected")
+    require(session()==fresh,"viewer reconnect changed the authenticated desktop")
+    viewer.close()
+    guest("systemctl is-active --quiet tandem-login-display.service && exit 1; ! pgrep -x tandem-display >/dev/null")
+    print("PASS new GPU viewer received a fresh desktop without another login",flush=True)
 PY

@@ -1,9 +1,17 @@
-# PowerShell 7. The Windows viewer attaches to QMP before anyone logs in.
+# PowerShell 7. CPU and VirGL use separate sessions of the login edition.
 $ErrorActionPreference = 'Stop'
-if ($args.Count -gt 1) { throw 'Usage: .\login.ps1 [open|view|start|info|check|logs|stop|password]' }
+$usage = 'Usage: .\login.ps1 [gpu] [open|view|start|info|check|logs|stop|password]'
+$edition = 'login'
+$modeArgs = @()
+if ($args.Count -and $args[0] -eq 'gpu') {
+    $edition = 'login-gpu'
+    $modeArgs = @('gpu')
+    $args = @($args | Select-Object -Skip 1)
+}
+if ($args.Count -gt 1) { throw $usage }
 $action = if ($args.Count) { $args[0].ToLowerInvariant() } else { 'open' }
 if ($action -notin @('open','view','start','info','check','logs','stop','password')) {
-    throw 'Usage: .\login.ps1 [open|view|start|info|check|logs|stop|password]'
+    throw $usage
 }
 $window = $action -in @('open','view','password')
 if ($window) {
@@ -15,13 +23,13 @@ if ($window) {
     }
 }
 if ($action -eq 'password') {
-    Start-Process -FilePath $pythonw -WorkingDirectory $PSScriptRoot -ArgumentList '-B','graphics/vm_help.py','login' -WindowStyle Normal
+    Start-Process -FilePath $pythonw -WorkingDirectory $PSScriptRoot -ArgumentList '-B','graphics/vm_help.py',$edition -WindowStyle Normal
     exit 0
 }
 $loginUid = (& wsl.exe --distribution Ubuntu -- id -u).Trim()
 if ($LASTEXITCODE -ne 0 -or $loginUid -notmatch '^[1-9][0-9]*$') {
     throw 'Ubuntu WSL needs a non-root default login.'
 }
-& wsl.exe --distribution Ubuntu --user root --cd "$PSScriptRoot" -- env "TANDEM_DEV_UID=$loginUid" bash ./login.sh $action
+& wsl.exe --distribution Ubuntu --user root --cd "$PSScriptRoot" -- env "TANDEM_DEV_UID=$loginUid" bash ./login.sh @modeArgs $action
 if ($LASTEXITCODE -ne 0 -or -not $window) { exit $LASTEXITCODE }
-Start-Process -FilePath $pythonw -WorkingDirectory $PSScriptRoot -ArgumentList '-B','viewer.pyw','--login' -WindowStyle Normal
+Start-Process -FilePath $pythonw -WorkingDirectory $PSScriptRoot -ArgumentList '-B','viewer.pyw',"--$edition" -WindowStyle Normal

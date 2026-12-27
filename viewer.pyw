@@ -15,7 +15,8 @@ from PIL import Image, ImageTk
 from graphics.transport import LatestFrame, compose, next_batch
 from graphics.paint import next_draw_ms, present
 
-edition = next((option for option in ("--gpu", "--gl-lab", "--inbox", "--rename", "--preview", "--demo", "--login") if option in sys.argv), "")
+edition = next((option for option in ("--gpu", "--gl-lab", "--inbox", "--rename", "--preview", "--demo",
+                                      "--login", "--login-gpu") if option in sys.argv), "")
 suffix, label = {
     "--gpu": ("-gpu", "GPU · VirGL · 开发版"),
     "--gl-lab": ("-gl", "GPU · VirGL"),
@@ -24,6 +25,7 @@ suffix, label = {
     "--preview": ("-preview", "GPU · VirGL · 集成预览版"),
     "--demo": ("-demo", "GPU · 新版体验   |   F1 查看初始密码"),
     "--login": ("-login", "SDDM · 独立登录版   |   F1 查看初始密码"),
+    "--login-gpu": ("-login-gpu", "GPU · SDDM 独立登录版   |   F1 查看初始密码"),
     "": ("", "QEMU"),
 }[edition]
 accelerated = edition not in ("", "--login")
@@ -58,7 +60,7 @@ allowed = set("abcdefghijklmnopqrstuvwxyz0123456789") | set(aliases.values()) | 
 
 
 def key(code, down):
-    if edition in ("--demo", "--login") and code == "f1":
+    if edition in ("--demo", "--login", "--login-gpu") and code == "f1":
         if down and code not in held:
             held.add(code)
             subprocess.Popen([sys.executable, "-B", str(Path(__file__).resolve().parent /
@@ -110,6 +112,9 @@ def stream():
             # Keep a second viewer from sending concurrent keyboard input.
             command = ('s="$HOME/.local/state/tandem-vm-login"; '
                        'exec flock -n "$s/viewer.lock" python3 -B vm.py "$s" display')
+        elif edition == "--login-gpu":
+            # This is a new WSL process. The GPU stream holds viewer.lock.
+            command = "export TANDEM_VM_LOGIN=sddm TANDEM_VM_GPU=1; " + command
         # Let bash expand the state path exactly once. WSL's default shell
         # would consume $s before the login viewer assigns it.
         with subprocess.Popen(["wsl.exe","-d","Ubuntu","--cd",folder,"--exec","bash","-c",
@@ -148,7 +153,7 @@ def draw():
     except queue.Empty:
         frame = None
     if frame is False:
-        screen.itemconfig(message, text="登录版连接已结束或查看器已打开。可以关闭此窗口。" if edition == "--login"
+        screen.itemconfig(message, text="登录版连接已结束或查看器已打开。可以关闭此窗口。" if edition in ("--login", "--login-gpu")
                          else "虚拟机连接已结束。可以关闭此窗口。")
         return
     if frame is not None:

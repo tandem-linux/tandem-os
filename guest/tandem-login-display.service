@@ -1,0 +1,18 @@
+[Unit]
+Description=Forward the active Tandem VM Wayland display to the local viewer
+ConditionPathIsSymbolicLink=/dev/virtio-ports/org.tandem.login.0
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -IB /usr/local/libexec/tandem-login-display
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+RestrictAddressFamilies=AF_UNIX
+# The copier runs as the active non-root account. The broker must also be
+# able to reap it when the viewer disconnects or a compositor exits.
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_DAC_READ_SEARCH CAP_KILL
+TimeoutStopSec=3

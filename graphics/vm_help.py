@@ -6,7 +6,7 @@ import tkinter as tk
 
 
 EDITIONS = {"preview": ("preview", "集成预览版"), "demo": ("preview", "新版体验"),
-            "login": ("login", "独立登录版")}
+            "login": ("login", "独立登录版"), "login-gpu": ("login", "GPU 独立登录版")}
 
 
 def wsl(*args, admin=False):
@@ -52,6 +52,7 @@ def main():
     edition = sys.argv[1] if len(sys.argv) > 1 else "preview"
     if edition not in EDITIONS:
         raise SystemExit(2)
+    login = EDITIONS[edition][0] == "login"
     root = tk.Tk()
     root.withdraw()
     root.title("Tandem OS  ·  " + EDITIONS[edition][1])
@@ -67,7 +68,7 @@ def main():
     root.geometry("+%d+%d" % (max(0, root.winfo_screenwidth()//2-220),
                               max(0, root.winfo_screenheight()//2-155)))
     tk.Frame(root, height=21, bg="#f3f6fb").pack()
-    label("登录虚拟机" if edition == "login" else "虚拟机解锁", 16, "#172940")
+    label("登录虚拟机" if login else "虚拟机解锁", 16, "#172940")
     try:
         expected = image_id(edition)
     except (OSError, ValueError, subprocess.SubprocessError):
@@ -76,7 +77,7 @@ def main():
     password = tk.Label(root, width=23, font=("Consolas", 18), text="•" * 16,
                         bg="white", fg="#102749", pady=9)
     password.pack(fill="x", padx=26, pady=12)
-    hint = label("用户名填 tandem，输入密码后按回车。" if edition == "login" else
+    hint = label("用户名填 tandem，输入密码后按回车。" if login else
                  "点一下虚拟机画面，直接输入密码，再按回车。", 11, "#172940")
     label("若已改过密码，请使用新密码。", 10, "#556881")
     controls = tk.Frame(root, bg="#f3f6fb")

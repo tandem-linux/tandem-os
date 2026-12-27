@@ -2,7 +2,7 @@
 
 [离线试装桌面包与回退](UPDATES.md) · [升级验收记录](ACCEPTANCE.md)
 
-**开机登录版**　在此目录的 PowerShell 7 运行 `.\login.ps1`，可打开[独立的 SDDM 登录窗口](DEVELOPMENT.md#独立登录版)。账号 `tandem`，按 **F1** 查看当前镜像的初始密码，直接输入后按回车。**Ctrl+Alt+L** 锁屏，**Ctrl+Q** 注销回到登录页。关闭查看器后可用 `.\login.ps1 view` 重新连接，关机用 `.\login.ps1 stop`。此版开启 KVM，采用软件渲染，从开机起可操作。原有 GPU 体验版保持独立。
+**GPU 开机登录版**　在此目录的 PowerShell 7 运行 `.\login.ps1 gpu`，打开[独立的 SDDM 登录窗口](DEVELOPMENT.md#独立登录版)。账号 `tandem`，按 **F1** 查看当前镜像的初始密码，直接输入后按回车。**Ctrl+Alt+L** 锁屏，**Ctrl+Q** 注销回到登录页。关闭窗口后用 `.\login.ps1 gpu view` 重新连接，关机用 `.\login.ps1 gpu stop`。使用 `.\login.ps1 gpu check` 核实显卡。去掉 `gpu` 则操作原有软件渲染登录版，两版使用独立磁盘。
 
 **按画面找照片**　在[带图文模型的新镜像](DEVELOPMENT.md#后台索引与中文语义检索)里为自己的照片目录建立索引，按 **Ctrl+K** 输入「一只猫的脸部特写」。不必开启图片文字识别。想整理手记时，按 **Ctrl+Shift+J** 输入「找出猫的照片，整理成手记」。画面推测的候选需手动勾选。基盘仅有三张示例截图，实拍测试集单独存放。已经启动的虚拟机仍使用原基盘。
 

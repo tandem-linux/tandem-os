@@ -23,15 +23,19 @@ class LocalHelp(unittest.TestCase):
     @patch("vm_help.wsl")
     def test_login_is_independent(self, wsl):
         login_path = self.run_path.replace("vm-preview", "vm-login")
-        wsl.side_effect = [login_path, "c" * 16]
-        self.assertEqual(vm_help.reveal(self.example, "login"), "c" * 16)
-        lookup, read = wsl.call_args_list
-        self.assertEqual(lookup.args[-1], "login")
-        self.assertFalse(lookup.kwargs.get("admin"))
-        self.assertTrue(read.kwargs["admin"])
-        self.assertEqual(read.args[-1], "/var/tmp/tandem-login-build/" + self.example + ".unlock")
+        for edition in ("login", "login-gpu"):
+            wsl.reset_mock()
+            wsl.side_effect = [login_path, "c" * 16]
+            self.assertEqual(vm_help.reveal(self.example, edition), "c" * 16)
+            lookup, read = wsl.call_args_list
+            self.assertEqual(lookup.args[-1], edition)
+            self.assertFalse(lookup.kwargs.get("admin"))
+            self.assertTrue(read.kwargs["admin"])
+            self.assertEqual(read.args[-1], "/var/tmp/tandem-login-build/" + self.example + ".unlock")
         wsl.side_effect = None
         for edition, folder in (("login", self.run_path), ("demo", login_path), ("preview", login_path),
+                                ("login-gpu", self.run_path), ("login-gpu", login_path + "/other"),
+                                ("login-gpu", login_path.replace("Z1Ffe3", "XXYy77")),
                                 ("login", login_path.replace("Z1Ffe3", "XXYy77")),
                                 ("login", login_path + "/other")):
             wsl.reset_mock()

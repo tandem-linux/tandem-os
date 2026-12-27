@@ -4,7 +4,9 @@
 
 ## 独立登录版
 
-在 Windows PowerShell 7 中进入本仓库，运行 `.\login.ps1`。首次打开会使用 `H:\tandem-linux\vm-login` 下的新写入层。以后优先连接运行中的虚拟机，已关机则恢复原来的磁盘。重新构建镜像不会替换用户手中的写入层。登录版拥有独立的 `~/.local/state/tandem-vm-login` 状态目录，和 `preview`、`demo` 的窗口、磁盘及初始密码分开。
+在 Windows PowerShell 7 中进入本仓库。使用 VirGL 时运行 `.\login.ps1 gpu`，使用软件渲染时运行 `.\login.ps1`。首次打开会使用 `H:\tandem-linux\vm-login` 下的新写入层。以后优先连接运行中的虚拟机，已关机则恢复原来的磁盘。重新构建镜像不会替换已有写入层。两版分别使用 `~/.local/state/tandem-vm-login-gpu` 和 `~/.local/state/tandem-vm-login`。窗口、磁盘、显示连接都相互独立。初始密码与基盘对应，两个写入层如果使用同一基盘，初始密码也相同。
+
+下面列出软件渲染版命令。GPU 版在脚本名后加 `gpu`，例如 `.\login.ps1 gpu check`。它会检查当前登录界面或桌面的合成器和 Qt 进程是否打开渲染设备，同时输出该会话中的 OpenGL 渲染器。出现 `virgl (D3D12 (NVIDIA ...))` 表示走了本机 NVIDIA 显卡。GPU 版需要带 `login-gpu.sha256` 的新镜像，登录页出现前窗口会短暂显示正在连接。
 
 | 命令 | 行为 |
 | --- | --- |
@@ -19,7 +21,7 @@
 
 启动后单用户直接输入密码，按回车。密码已改过时用新密码。按 **Ctrl+Alt+L** 锁定，解锁后仍在原来的桌面。保存文件后按 **Ctrl+Q** 注销，重新登录会创建新会话。若登录版正在运行，关闭查看器只会断开显示。
 
-登录版使用 4 个虚拟 CPU、3 GiB 内存、KVM、virtio-vga 和软件渲染。Windows 查看器通过本机 QMP 获取画面并传递输入，不依赖已登录用户的桌面服务。默认不接入网络。启动器保留本机管理员可用的虚拟机管理通道和初始密码文件，不应把开发虚拟机当作与宿主隔离的个人数据保险箱。
+两个版本使用 4 个虚拟 CPU、3 GiB 内存和 KVM，默认不接入网络。软件渲染版通过 virtio-vga 和 QMP 取图。GPU 版通过 virtio-vga-gl 和[专用显示通道](graphics/README.md#登录版会话切换)接收局部更新。键鼠均通过本机 QMP 传递。宿主保留虚拟机管理通道和初始密码文件，请仅存放开发测试数据。
 
 ### 构建与复验
 
@@ -34,9 +36,13 @@ sudo env TANDEM_VM_TIMEZONE=Asia/Shanghai TANDEM_EXTRAS="$out" \
   bash build-inbox.sh login
 
 # 以下为已验收的版本。重建后需替换为新镜像路径和独立核对的摘要。
-disk=/mnt/h/tandem-linux/vm-login/debian13-20261227-225115-oPz7nE/tandem.qcow2
-digest=a401362e6be18a692de3672e98717ad5c4ab9e53694f70fe1cf32777b212e52d
+disk=/mnt/h/tandem-linux/vm-login/debian13-20261227-230730-KkofoU/tandem.qcow2
+digest=706bb9dee1f85e413bf9d6fe1ad83c50c01c00986c010f8f9c1bc76d9a5d9987
 sudo bash tests/lab-lock.sh "$disk" "$digest"
+
+# GPU 测试需要 WSL 的 Python 3 能加载带 JPEG 支持的 Pillow。
+sudo bash tests/lab-lock.sh "$disk" "$digest" gpu
+sudo env TANDEM_QA_WAIT_LOGOUT=1 bash tests/lab-lock.sh "$disk" "$digest" gpu
 ```
 
 验收只在新写入层内生成临时测试密码。测试会确认登录前没有用户桌面，再验证登录页明暗切换、大小写提示、用户登录、输入法、音频和索引服务、锁屏、注销、再次登录和桌面设置持久性。不会读构建时的初始密码。

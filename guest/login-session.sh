@@ -4,6 +4,10 @@
 set -eu
 (( EUID != 0 )) && [[ ${XDG_SESSION_TYPE:-} == wayland ]] || exit 1
 export WLR_RENDERER=pixman WLR_NO_HARDWARE_CURSORS=1 LIBGL_ALWAYS_SOFTWARE=1
+if [[ -c /dev/virtio-ports/org.tandem.login.0 ]]; then
+    unset LIBGL_ALWAYS_SOFTWARE
+    export WLR_RENDERER=gles2 QSG_INFO=1
+fi
 export QT_QPA_PLATFORM=wayland
 set -a
 source /etc/tandem-vm-login.conf

@@ -253,6 +253,14 @@ if [[ $login_mode == sddm ]]; then
     install -Dm755 "$here/guest/greeter.sh" "$mnt/usr/local/libexec/tandem-vm-greeter"
     install -m755 "$here/guest/login-session.sh" "$mnt/usr/local/libexec/tandem-vm-login"
     install -m755 "$here/guest/session.sh" "$mnt/usr/local/libexec/tandem-vm-session"
+    if [[ ${TANDEM_GL_TOOLS:-0} == 1 ]]; then
+        install -m644 "$here/guest/tandem-login-display.service" "$mnt/etc/systemd/system/"
+        install -m755 "$here/guest/login-display.py" "$mnt/usr/local/libexec/tandem-login-display"
+        install -m644 "$here/guest/71-tandem-login.rules" "$mnt/etc/udev/rules.d/"
+        (cd "$mnt" && sha256sum etc/systemd/system/tandem-login-display.service \
+            etc/udev/rules.d/71-tandem-login.rules usr/local/libexec/tandem-login-display \
+            usr/local/bin/tandem-{gl-probe,display}) >"$out/login-gpu.sha256"
+    fi
     printf 'TANDEM_INDEX_MODE=%s\n' "${TANDEM_VM_INDEX_MODE:-embedded}" >"$mnt/etc/tandem-vm-login.conf"
     if [[ ${TANDEM_PINYIN:-0} == 1 ]]; then
         echo 'QT_IM_MODULE=fcitx' >>"$mnt/etc/tandem-vm-login.conf"

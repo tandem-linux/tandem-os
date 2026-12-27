@@ -13,6 +13,8 @@ if [[ ${TANDEM_INDEX_MODE:-} == service ]]; then
 fi
 port=/dev/virtio-ports/org.tandem.display.0
 for _ in {1..10}; do
+    # SDDM has a separate, system-managed port across both seats.
+    [[ -c /dev/virtio-ports/org.tandem.login.0 ]] && break
     if [[ -c $port && -w $port ]]; then
         unset LIBGL_ALWAYS_SOFTWARE
         export WLR_RENDERER=gles2 QSG_INFO=1

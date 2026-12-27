@@ -2,6 +2,26 @@
 
 本次在 Windows 的 Ubuntu WSL2 环境使用 QEMU 10.2.1 和 KVM，客体为 Debian 13.8 amd64、Linux 6.12.117。虚拟机从 QCOW2 自带的 EXTLINUX、内核及 initramfs 启动。默认没有网卡，未把宿主个人目录映射进虚拟机。测试使用 Qt 生成的示例图和独立写入层。
 
+## 2026-12-27 GPU 开机登录版
+
+[启动与复验](DEVELOPMENT.md#独立登录版)使用 `H:\tandem-linux\vm-login\debian13-20261227-230730-KkofoU`，桌面包 `4.1.0~preview21+vm20261227150741`。Windows 与 WSL 均核对了基盘和安装包。另比对 97 个桌面与 SDK 文件、两个索引单元、10 个登录文件和三个 GPU 显示服务文件。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| tandem.qcow2 | `706bb9dee1f85e413bf9d6fe1ad83c50c01c00986c010f8f9c1bc76d9a5d9987` |
+| tandem-desktop-vm.deb | `bb3617e97a788ecb33d0b238555f7c584db144668ea4d0d5bc910c0734be95c7` |
+
+登录页与用户桌面分别在两个 Wayland 会话内运行。两次登录前后，Sway、SDDM Qt 6 登录进程和 tandem-os 桌面进程都打开了 `/dev/dri/renderD128`。Qt 的 OpenGL 探测结果为 `virgl (D3D12 (NVIDIA GeForce GTX 1660 SUPER))`，使用 Mesa 25.0.7。这验证了本机图形渲染路径。视频编码、传输、窗口缩放仍有开销，未测物理屏幕帧率或模型推理加速。
+
+测试记录位于 `H:\tandem-linux\vm-tests`。每轮先核对基盘，创建临时写入层，结束后确认虚拟机关机、写入层清理和基盘摘要不变。GPU 测试通过查看器实际使用的二进制视频流取图，鼠标键盘也经同一查看器进程发送。
+
+- `login-gpu-20261227-230953-jSOte40y` 通过登录、明暗切换、Caps Lock 提示、手动和 logind 两种锁定、错误密码重试、解锁、注销及二次登录。连接收到 189 次更新，跨会话清屏三次。关闭后采集进程退出，重新连接回到同一桌面，见 `16-reconnected.png`。
+- `login-gpu-20261227-231112-4mXR0UTm` 另等到旧用户的 systemd 服务管理器完全退出，再次登录成功。连接收到 228 次更新和三次清屏。两次实测均确认采集进程只以当前会话账户运行，未持有额外的有效权限。更新次数包含局部补丁，不能用于推算帧率。
+- `login-20261227-230953-CI8Knx5y` 通过同一基盘的软件渲染回归，使用 QMP 取图。
+- Windows 另以 `.\login.ps1 gpu start` 无窗口启动，从本机查看器通道读到 1440 × 900 的 SDDM 登录表单。F1 帮助匹配新会话的基盘，未读取密码。通过 `.\login.ps1 gpu check` 后正常关机，保留独立写入层。
+
+修正前曾遇到注销后新会话已启动，查看器没有画面的情况。日志显示服务切换账户时无权结束自己的普通用户子进程。修订版让系统服务负责清理子进程，普通用户无法写显示或管理端口。读取局部更新时改用无预读的完整帧读取，避免小更新滞留。
+
 ## 2026-12-27 独立开机登录版
 
 [启动和构建方法](DEVELOPMENT.md#独立登录版)。两个镜像分别位于 `H:\tandem-linux\vm-login` 下。使用 SDDM `0.21.0+git20250502.4fe234b-2`、Qt 6、Wayland 和系统 PAM。QEMU 配置为 4 个虚拟 CPU、3 GiB 内存、KVM 和 virtio-vga。登录页和桌面均使用软件渲染。
