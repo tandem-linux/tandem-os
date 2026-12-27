@@ -406,20 +406,45 @@ def display():
             sys.stdout.buffer.flush()
 
 
-def sessions():
+def cpu_sample(pid):
+    # /proc stat field 2 is parenthesized and may itself contain spaces or ')'.
+    fields = Path(f"/proc/{pid}/stat").read_bytes().rsplit(b")", 1)[1].split()
+    return fields[19], int(fields[11]) + int(fields[12]), time.monotonic()
+
+
+def display_device(pid):
+    # Report only the virtual card requested by the launcher. Hardware rendering
+    # inside the guest must be verified independently by the renderer probe.
+    argv = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+    for flag, value in zip(argv, argv[1:]):
+        card = value.split(b",", 1)[0]
+        if flag == b"-device" and card in (b"virtio-vga", b"virtio-vga-gl"):
+            return card.decode("ascii")
+    return "-"
+
+
+def swap_counters():
+    values = dict(line.split() for line in Path("/proc/vmstat").read_text().splitlines())
+    return int(values["pswpin"]), int(values["pswpout"])
+
+
+def sessions(load=False):
     """Query only known local QMP sockets. A saved overlay is not proof of a live guest."""
     import struct
     base = Path.home()/".local/state"
     names = {"cpu": "", "gl-lab": "-gl", "dev-cpu": "-dev", "gpu": "-gpu",
              "inbox": "-inbox", "rename": "-rename", "preview": "-preview"}
-    print(f'{"Edition":10} {"QEMU":15} {"KVM":4} {"RSS MiB":>8}  Session')
+    extra = f'{"CPU %":>7}  {"Display":13}  ' if load else ""
+    print(f'{"Edition":10} {"QEMU":15} {"KVM":4} {"RSS MiB":>8}  {extra}Session')
+    rows = []
     for name, suffix in names.items():
         folder = base/("tandem-vm"+suffix)
         if not folder.is_dir() or folder.is_symlink():
             continue
         endpoint = folder/"qmp.sock"
         status = "unavailable" if endpoint.is_socket() else "no socket"
-        kvm = memory = "-"
+        kvm = memory = card = "-"
+        peer = None
         session = "-"
         try:
             marker = folder/"path"
@@ -436,12 +461,42 @@ def sessions():
                     if pid > 0 and uid == os.geteuid():
                         fields = Path(f"/proc/{pid}/statm").read_text().split()
                         memory = str(round(int(fields[1])*os.sysconf("SC_PAGE_SIZE")/1048576))
+                        if load:
+                            peer = pid, cpu_sample(pid)
+                            card = display_device(pid)
                 finally:
                     monitor.f.close()
                     monitor.s.close()
         except (OSError, RuntimeError, KeyError, ValueError, IndexError, AssertionError):
             pass
-        print(f"{name:10} {status:15} {kvm:4} {memory:>8}  {session}")
+        rows.append((name, status, kvm, memory, session, peer, card))
+    if load:
+        before = swap_counters()
+        started = time.monotonic()
+        time.sleep(1)
+        after = swap_counters()
+        elapsed = time.monotonic() - started
+    for name, status, kvm, memory, session, peer, card in rows:
+        usage = "-"
+        if peer:
+            pid, (start, ticks, when) = peer
+            try:
+                stamp, new_ticks, now = cpu_sample(pid)
+                if stamp == start and new_ticks >= ticks and now > when:
+                    percent = 100 * (new_ticks-ticks) / (os.sysconf("SC_CLK_TCK") * (now-when))
+                    usage = f"{percent:.1f}"
+            except (OSError, ValueError, IndexError):
+                pass  # Exited or replaced while sampling.
+        extra = f"{usage:>7}  {card:13}  " if load else ""
+        print(f"{name:10} {status:15} {kvm:4} {memory:>8}  {extra}{session}")
+    if load:
+        info = {key: int(value.split()[0]) for key, value in
+                (line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines())}
+        used = (info["SwapTotal"] - info["SwapFree"])/1024
+        incoming, outgoing = [(b-a)*os.sysconf("SC_PAGE_SIZE")/1024/elapsed for a, b in zip(before, after)]
+        print(f'WSL available {info["MemAvailable"]/1024:.0f} MiB | swap used {used:.0f} MiB | '
+              f'swap in/out {incoming:.0f}/{outgoing:.0f} KiB/s')
+        print("QEMU CPU 100% = one logical core. Display is the configured virtual device.")
 
 
 def main():
@@ -453,8 +508,8 @@ def main():
         if args:
             sys.exit("Unexpected arguments for verify-desktop")
         return desktop_version()
-    if action == "sessions":
-        return sessions()
+    if action in ("sessions", "load"):
+        return sessions(load=action == "load")
     if action in ("gpu-display", "display"):
         import fcntl
         fd = os.open(state, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)

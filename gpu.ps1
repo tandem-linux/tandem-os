@@ -1,8 +1,16 @@
 # PowerShell 7. The virgl VM and the original CPU VM have separate sockets.
 $ErrorActionPreference = 'Stop'
-if ($args.Count -eq 1 -and $args[0] -eq 'sessions') {
-    & wsl.exe --distribution Ubuntu --cd "$PSScriptRoot" -- python3 -B vm.py - sessions
-    exit $LASTEXITCODE
+if ($args.Count -eq 1 -and $args[0] -in @('sessions','load')) {
+    $report = $args[0].ToLowerInvariant()
+    & wsl.exe --distribution Ubuntu --cd "$PSScriptRoot" -- python3 -B vm.py - $report
+    if ($LASTEXITCODE -ne 0 -or $report -eq 'sessions') { exit $LASTEXITCODE }
+    $smi = Get-Command nvidia-smi.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($smi) {
+        Write-Output 'Host NVIDIA GPU totals across all applications'
+        & $smi.Source '--query-gpu=name,utilization.gpu,memory.used,memory.total' '--format=csv'
+        if ($LASTEXITCODE -ne 0) { Write-Warning 'Host GPU statistics unavailable.' }
+    }
+    exit 0
 }
 $edition = 'dev'
 $viewerMode = '--gpu'

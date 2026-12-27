@@ -1,6 +1,7 @@
-"""Exercise the read-only session listing with temporary local sockets, never a real guest."""
+"""Exercise read-only session and load reports with temporary sockets, never a real guest."""
 import json
 from pathlib import Path
+import re
 import socket
 import subprocess
 import sys
@@ -8,11 +9,26 @@ import tempfile
 import threading
 
 
-def report(home):
+def report(home, action):
     vm = Path(__file__).resolve().parents[1]/"vm.py"
-    raw = subprocess.check_output([sys.executable, "-IB", vm, "-", "sessions"],
-                                  text=True, env={"HOME": str(home)}, timeout=7)
-    return {row.split()[0]: row.split()[1:] for row in raw.splitlines()[1:]}
+    raw = subprocess.check_output([sys.executable, "-IB", vm, "-", action],
+                                  text=True, env={"HOME": str(home)}, cwd=home, timeout=7)
+    header, *lines = [line for line in raw.splitlines() if line.strip()]
+    expected = "Edition QEMU KVM RSS MiB"
+    if action == "load":
+        expected += " CPU % Display"
+        *lines, summary, note = lines
+        assert re.fullmatch(r"WSL available \d+ MiB \| swap used \d+ MiB \| "
+                            r"swap in/out \d+/\d+ KiB/s", summary), summary
+        assert note.startswith("QEMU CPU 100% = one logical core."), note
+    assert header.split() == (expected + " Session").split(), header
+    rows = {row.split()[0]: row.split()[1:] for row in lines}
+    assert len(rows) == len(lines), raw
+    return rows
+
+
+def snapshot(markers):
+    return [(p.stat().st_ino, p.stat().st_mtime_ns, p.read_bytes()) for p in markers]
 
 
 def serve(sock, requests):
@@ -31,7 +47,9 @@ def serve(sock, requests):
 with tempfile.TemporaryDirectory(prefix="td-vms-") as tmp:
     home = Path(tmp)
     root = home/".local/state"
-    assert not report(home) and not root.exists()
+    actions = ("sessions", "load")
+    for action in actions:
+        assert not report(home, action) and not root.exists()
     dev = root/"tandem-vm-gpu"
     live = root/"tandem-vm-preview"
     gone = root/"tandem-vm-rename"
@@ -41,19 +59,31 @@ with tempfile.TemporaryDirectory(prefix="td-vms-") as tmp:
     (root/"tandem-vm-inbox").symlink_to(dev)
     with socket.socket(socket.AF_UNIX) as stale:
         stale.bind(str(gone/"qmp.sock"))
-    requests = []
+    markers = [d/"path" for d in (dev, live, gone)]
+    originals = snapshot(markers)
     with socket.socket(socket.AF_UNIX) as listener:
         listener.bind(str(live/"qmp.sock"))
         listener.listen(1)
-        thread = threading.Thread(target=serve, args=(listener, requests), daemon=True)
-        thread.start()
-        rows = report(home)
-        thread.join(2)
-        assert not thread.is_alive()
-    assert requests == ["qmp_capabilities", "query-status", "query-kvm"]
-    assert set(rows) == {"gpu", "preview", "rename"}
-    assert rows["gpu"] == ["no", "socket", "-", "-", "run-abc"]
-    assert rows["rename"] == ["unavailable", "-", "-", "run-abc"]
-    assert rows["preview"][:2] == ["running", "yes"] and int(rows["preview"][2]) > 0
-    assert all((d/"path").read_text() == "/synthetic/run-abc\n" for d in (dev, live, gone))
-    print("PASS explicit local QMP queries, RSS, missing sockets, stale sockets and unchanged pointers")
+        for action in actions:
+            requests = []
+            thread = threading.Thread(target=serve, args=(listener, requests), daemon=True)
+            thread.start()
+            rows = report(home, action)
+            thread.join(2)
+            assert not thread.is_alive()
+            assert requests == ["qmp_capabilities", "query-status", "query-kvm"], requests
+            assert set(rows) == {"gpu", "preview", "rename"}, rows
+            missing = ["-", "-"] if action == "load" else []
+            assert rows["gpu"] == ["no", "socket", "-", "-", *missing, "run-abc"], rows
+            assert rows["rename"] == ["unavailable", "-", "-", *missing, "run-abc"], rows
+            status, kvm, rss, *extra, session = rows["preview"]
+            assert (status, kvm, session) == ("running", "yes", "run-abc") and int(rss) > 0
+            if action == "load":
+                cpu, display = extra
+                # A multi-threaded process can use more than one core.
+                assert re.fullmatch(r"[0-9]+\.[0-9]", cpu) and display == "-", rows
+            else:
+                assert not extra, rows
+            assert snapshot(markers) == originals
+    print("PASS read-only sessions and load, local QMP queries, RSS, CPU, display, "
+          "WSL memory and swap, missing and stale sockets")
