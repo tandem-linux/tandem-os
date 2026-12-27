@@ -32,7 +32,7 @@ if [[ $kind == *-image ]]; then
 elif [[ $mode == inbox ]]; then
     : "${TANDEM_LAB_NATIVE:?Set TANDEM_LAB_NATIVE to the lab-native.sh build result}"
     [[ $# == 0 ]] || exit 2
-    set -- qml/ tools/inbox_host.py tools/private_aci.py tools/rename_host.py tools/rename_store.py
+    set -- qml/ tools/inbox_host.py tools/private_aci.py tools/checklist_apps.py tools/rename_host.py tools/rename_store.py
 else
     unset TANDEM_LAB_NATIVE
 fi
@@ -122,6 +122,10 @@ if [[ $kind == *-image ]]; then
             test -s qml/TaskGoal.js && test -s qml/GoalReview.qml || exit 1
             grep -q TaskGoal.js qml/LocalAgent.qml
             sha256sum qml/TaskGoal.js qml/GoalReview.qml
+            if grep -q inbox-switch qml/InboxSheet.qml; then
+                for file in tools/checklist_apps.py sdk/python/{markdown_tasks.py,test_markdown_tasks.py,MARKDOWN_TASKS.md}; do test -s "$file"; done
+                python3 -IB sdk/python/test_markdown_tasks.py
+            fi
         fi
         report=$(dpkg --verify tandem-desktop-vm)
         [[ -z $report ]] || { echo "$report"; exit 1; }' -- "$mode"

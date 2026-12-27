@@ -6,6 +6,10 @@
 
 在本目录用 PowerShell 7 执行 `.\gpu.ps1 sessions` 查看已知的本地会话。命令不需 root，直接向各自的 QEMU 查询运行状态和 KVM，然后读取对应进程的常驻内存。数字含共享页，不能等同于 Windows 实际可回收的内存。仅有写入层目录不会被报告为正在运行。`no socket` 表示没有可查询的套接字，`unavailable` 表示无法核实状态。此命令不会启动、停止或连接任何查看器。
 
+有卡顿时运行 `.\gpu.ps1 load`。它沿用相同的只读查询，等待一秒再核对进程启动时间与 CPU 计数，避免将退出后复用的 PID 当作原会话。CPU 的 100% 代表一个逻辑核心，多个线程可以超过这个数。末行的换入和换出速度反映当前 WSL 的换页活动。已有交换空间占用不能单独说明正在换页。
+
+`virtio-vga-gl` 表示启动参数里配置了 3D 虚拟显卡。要核对运行中的客体实际使用哪块显卡，请运行 `.\gpu.ps1 preview renderer`，查看 `GL_RENDERER`。Windows 安装了 `nvidia-smi.exe` 时还会显示所有应用合计的 GPU 占用，无法分摊到单个虚拟机。画面回读、JPEG、查看器和本地语言模型仍会用到 CPU。
+
 运行 `.\gpu.ps1 preview open` 打开「GPU · VirGL · 集成预览版」。如果已有关联的窗口，切回它即可。关闭窗口后用 `.\gpu.ps1 preview view` 重连。正常关机用 `.\gpu.ps1 preview stop`。需要继续使用关机前的文件与撤销记录时，依次运行 `.\gpu.ps1 preview resume`、`.\gpu.ps1 preview view`。未启用试装时，关机后 `preview open` 会从当前版本创建新的写入层，旧数据仍留在之前的写入层。
 
 - 在「文件」中手选同一目录的 1 至 32 个普通文件。按 **Ctrl+Shift+K** 输入 `把选中的文件移到文稿`。核对两个实际目录和文件列表，点击确认才会移动。
@@ -24,18 +28,20 @@ sudo bash tests/lab.sh move-image "$disk" "$digest"
 
 ### 先看方案
 
-集成预览版 `4.1.0~preview21+vm20261227120952` 既包含客体图形优化，也能根据当前选区或任务清单列出方案。先执行 `.\gpu.ps1 preview verify-desktop` 核对已运行会话的版本。较旧的窗口不会自动替换。需要保留已有文件时，可以用下文的[桌面包试装步骤](#从报销图片到本机待办)。要使用新版基盘，请按[新会话启动步骤](#试用局部刷新)操作。
+集成预览版 `4.1.0~preview21+vm20261227123609` 支持切换清单应用、客体图形优化和根据当前选区或任务清单列出方案。先执行 `.\gpu.ps1 preview verify-desktop` 核对已运行会话的版本。较旧的窗口不会自动替换。需要保留已有文件时，可以用下文的[桌面包试装步骤](#从报销图片到本机待办)。要使用新版基盘，请按[新会话启动步骤](#试用局部刷新)操作。
 
 1. 在任务中心的「搜索与索引」里选择 `/home/tandem/Pictures`，打开图片文字识别，等三张样图完成索引。
 2. 在「文件」中手动选一张凭证，按 **Ctrl+Shift+K**，点「先看方案」再点「分析」。核对选图数量和可用选项。点「返回」会保留输入，编辑原句会取消已显示的方案。
 3. 想按主题查找时，输入「把差旅报销截图加入本机待办」。核对方案后点「本机待办」，确认本次检索的文件夹。预览后只保存清单。核对待办后点「确认创建」，交通和住宿两项才会加入待办。
 4. 当前任务清单已打开时，试试「把未完成项加入本机待办」。这条路径不需要再次查找原图。
+5. 要在文稿里得到可编辑的副本，先在待办核对页点「切换应用」。选「Markdown 清单」，核对应用编号、完整路径、标题和各项内容，点「确认保存」。文件位于 `/home/tandem/Documents/Tandem/<任务编号>.md`。首次预览和取消不会生成文件，切换也不会向原应用写入。
+6. 重新打开默认核对本机待办。切回 Markdown 会按原编号查询，点「撤销并归档」会将未修改的文件移入 `archive/`。保留隐藏的 `.state` 回执目录。应用检测到手动修改后不再归档。归档进行中请避免同时编辑文件。
 
-在 Ubuntu WSL 的 `tandem-distro` 目录执行以下命令，两个测试分别新建独立写入层。`goal-image` 检查省略中间步骤的短句，`handoff-image` 检查显式要求手记和清单的原指令以及冷启动恢复。
+在 Ubuntu WSL 的 `tandem-distro` 目录执行以下命令，两个测试分别新建独立写入层。`goal-image` 检查省略中间步骤的短句、目标切换和 Markdown 落盘内容，`handoff-image` 检查显式要求手记和清单的原指令以及冷启动恢复。
 
 ```bash
-disk=/mnt/h/tandem-linux/vm-preview/debian13-20261227-200942-TNBt97/tandem.qcow2
-digest=c5f7eccb16d204ba8379f1c649da0fb55644e8a35aa95835bc64fe58f1ea7305
+disk=/mnt/h/tandem-linux/vm-preview/debian13-20261227-203558-doLNw1/tandem.qcow2
+digest=7b27bfeb1ceb90b3449b810a77541e02e2a4238808a148a89f7ef63d8177f573
 sudo bash tests/lab.sh goal-image "$disk" "$digest"
 sudo bash tests/lab.sh handoff-image "$disk" "$digest"
 ```
@@ -60,8 +66,8 @@ if ($LASTEXITCODE -ne 0) { throw '请检查 preview info，不要重复启动' }
 这条流程需要 `4.1.0~preview21+vm20261227113728` 或包含相应功能的新版桌面包。启动后运行 `.\gpu.ps1 preview verify-desktop` 核对版本。若已打开的是上一版虚拟机，`preview open` 只连接已有会话。请先保存工作、关闭查看器并正常关机。要保留已有文件，按照[试装步骤](UPDATES.md)使用 `preview` 会话和以下新包。也可在关机后用 `.\gpu.ps1 preview start`、`.\gpu.ps1 preview view` 从新基盘进入全新的体验会话。
 
 ```powershell
-$package = '/mnt/h/tandem-linux/vm-preview/debian13-20261227-200942-TNBt97/tandem-desktop-vm.deb'
-$digest = '07b81e6062c5d7c7c9bda20981a99fb40be0539ef89bdb852461124e6ec41c81'
+$package = '/mnt/h/tandem-linux/vm-preview/debian13-20261227-203558-doLNw1/tandem-desktop-vm.deb'
+$digest = '0b137065ae723950ae6ba434ee6c257658dbddbbe6a5cf65c5d4fa2c39d78a38'
 .\gpu.ps1 preview stage-upgrade $package $digest
 if ($LASTEXITCODE -ne 0) { throw '请先检查 preview history' }
 .\gpu.ps1 preview open
@@ -197,7 +203,7 @@ bash tests/lab-native.sh
 TANDEM_LAB_NATIVE=/mnt/h/tandem-linux/vm-tests/native-20261227-181927-hyerd07Z bash tests/lab.sh inbox
 ```
 
-`inbox` 核验程序及编译输入的摘要，再装入全量 QML、本机工具 `tools/inbox_host.py` 和独立 `aci/sdk/python` 的 `INBOX.md`、`check_inbox.py`、`inbox.py`。新写入层完成更新后，测试 SDK 和工作流，再按助手示例生成手记与核对清单，打开「本机待办」。脚本模拟用户确认，检查提交前后的本机 SQLite 记录，重新启动虚拟机，核对同一清单并撤销本次待办创建。该流程保留原手记、清单与图片。
+`inbox` 核验程序及编译输入的摘要，再装入全量 QML、本机工具和独立 `aci/sdk/python` 的本机待办与 Markdown 提供方、测试及文档。新写入层完成更新后，测试 SDK 和工作流，再按助手示例生成手记与核对清单，打开「本机待办」。脚本模拟用户确认，检查提交前后的本机 SQLite 记录，重新启动虚拟机，核对同一清单并撤销本次待办创建。该流程保留原手记、清单与图片。
 
 ### 复验已打包的待办镜像
 

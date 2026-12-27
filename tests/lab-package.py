@@ -43,7 +43,8 @@ def inbox_payload(app, out):
         shutil.copyfile(native / name, app / name)
         (app / name).chmod(0o755)
         yield f"{digest(app / name)}  {name}\n"
-    for name in ("INBOX.md", "check_inbox.py", "inbox.py"):
+    for name in ("INBOX.md", "check_inbox.py", "inbox.py",
+                 "MARKDOWN_TASKS.md", "test_markdown_tasks.py", "markdown_tasks.py"):
         rel = "sdk/python/" + name
         src = HERE.parent / "aci" / rel
         if src.resolve() != src:

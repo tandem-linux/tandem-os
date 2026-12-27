@@ -39,10 +39,11 @@ sudo env TANDEM_EXTRAS="$out" \
 python3 -B /opt/tandem/sdk/python/check.py /opt/tandem
 python3 -B /opt/tandem/sdk/python/check_workflow.py /opt/tandem
 python3 -IB /opt/tandem/sdk/python/check_inbox.py /opt/tandem
+python3 -IB /opt/tandem/sdk/python/test_markdown_tasks.py
 ~~~
 
 第一项在临时配置下启动独立管理器，以 Python 客户端调用 Rust 文本处理服务，再从 Rust CLI 调用 Python 分组提供方。第二项使用同一组示例组件，检查多步授权、结果验证、断线后核对状态和逆序撤销。示例数据不包含桌面文件。测试不会向外部应用开放手记或清单的写入权限。
 
-第三项用临时目录验证本机待办的首次建库、重复提交、用户接管和归档。实际使用中的本机待办另存于用户数据目录，使用未加密的 SQLite 数据库。撤销会保留归档记录。
+第三项用临时目录验证本机待办的首次建库、重复提交、用户接管和归档。实际使用中的本机待办另存于用户数据目录，使用未加密的 SQLite 数据库。撤销会保留归档记录。第四项在临时目录核对 Markdown 文件的创建、手动编辑保护、并发调用和中断恢复。桌面使用 `$HOME/Documents/Tandem` 保存文件与隐藏的 `.state` 回执目录。
 
 Windows 上也可从本目录运行 `./vm.ps1 task-test`，在全新写入层测试桌面工作流。该命令会切换 `resume` 指向的最近一次会话。

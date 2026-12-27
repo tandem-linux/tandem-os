@@ -38,6 +38,90 @@ print(center)
 ' "$1" "$2"
 }
 
+markdown_target() {
+    # Discovery order is not an API. Locate the two application IDs on the
+    # actual chooser and return a y coordinate inside the Markdown row only.
+    ctl exec python3 -B -c '
+import csv, io, re, subprocess, sys
+for scale in (3, 5):
+    image = subprocess.check_output(["grim","-g","530,350 380x190","-s",str(scale),"-"])
+    ocr = subprocess.check_output(["tesseract","stdin","stdout","-l","eng","--psm","6","tsv"],
+                                  input=image, timeout=12).decode()
+    inbox, markdown = [], []
+    for row in csv.DictReader(io.StringIO(ocr), delimiter="\t", quoting=csv.QUOTE_NONE):
+        word = re.sub("[^a-z]", "", (row["text"] or "").lower())
+        y = 350 + (int(row["top"]) + int(row["height"])//2)//scale
+        if "example" in word or "nbox" in word: inbox.append(y)
+        if "markdown" in word or "tandem" in word: markdown.append(y)
+    if inbox and markdown and max(inbox)-min(inbox)<30 and max(markdown)-min(markdown)<30:
+        a, b = sum(inbox)//len(inbox), sum(markdown)//len(markdown)
+        if 43 <= abs(b-a) <= 90:
+            print("Inbox and Markdown rows:", a, b, file=sys.stderr)
+            print(b)
+            break
+else:
+    raise SystemExit("Could not identify both apps in the chooser")
+'
+}
+markdown_draft() {
+    check_handoff "$1" draft
+    ctl exec bash -ec '[[ ! -e Documents/Tandem && ! -L Documents/Tandem ]]'
+}
+verify_markdown() {
+    # Match the file to the original saved list, including its operation ID.
+    # Export only the validated synthetic checklist as evidence.
+    ctl exec python3 -B -c '
+import json, re, stat, string, sys
+from pathlib import Path
+lines = Path(".config/tandem/desktop.ini").read_text().splitlines()
+value, = [s.split("=",1)[1] for s in lines if s.startswith("tandem.native.wishes.v1=")]
+value = re.sub(r"(?<!\\)\\x([0-9a-fA-F]{1,4})", lambda m:r"\u"+m[1].zfill(4), value)
+record, = [d for d in json.loads(json.loads(value)).values() if d.get("taskId")]
+checks = [p["component"]["CheckBox"] for p in record["components"] if "CheckBox" in p["component"]]
+items = [c["label"]["literalString"] for c in checks if not record["data"][c["value"]["path"]]]
+assert len(items) == 2
+def escape(text):
+    entities = {"&":"&amp;", "<":"&lt;", ">":"&gt;"}
+    return "".join(entities.get(c, "\\"+c if c in string.punctuation else c) for c in text)
+expected = "# "+escape(record["title"])+"\n\n"+"".join("- [ ] "+escape(item)+"\n" for item in items)
+root = Path.home()/"Documents/Tandem"
+path, = root.glob("*.md")
+assert path.name == record["taskId"]+".md" and path.resolve() == path
+assert stat.S_ISREG(path.lstat().st_mode) and path.stat().st_nlink == 1
+data = path.read_bytes()
+assert data == expected.encode("utf-8"), "Markdown differs from the approved checklist"
+print("Verified", path, file=sys.stderr)
+sys.stdout.buffer.write(data)
+' >"$out/checklist.md"
+    (cd "$out" && sha256sum checklist.md | tee checklist.sha256)
+}
+markdown_handoff() {
+    markdown_draft before-switch
+    click 923 248 3
+    capture 09-app-chooser
+    review_surface closed
+    markdown_draft app-chooser
+    local y
+    y=$(markdown_target)
+    [[ $y =~ ^[0-9]{3}$ && $y -ge 350 && $y -lt 540 ]]
+    click 720 "$y" 3
+    capture 10-markdown-review
+    markdown_draft markdown-review
+    # Another app may expose a blue confirmation button in the same area.
+    # Require the provider name on the open review, not just on the chooser.
+    ctl exec bash -ec '
+        set -o pipefail
+        header=$(grim -g "453,189 430x90" -s 3 - | tesseract stdin stdout -l eng --psm 6)
+        echo "Review header: $header"
+        grep -qi markdown <<<"$header"'
+    inbox_primary confirm
+    capture 11-markdown-created
+    check_handoff markdown-created draft
+    verify_markdown
+    samples after
+    echo "PASS goal: explicit provider choice, two approved Markdown items, Inbox still empty."
+}
+
 prepare_pictures
 check_handoff before-plan empty
 # enter_prompt pastes via the isolated guest clipboard and copies the text
@@ -56,8 +140,22 @@ task_action "${TANDEM_GOAL_X:-524}" "${TANDEM_GOAL_Y:-297}" 2
 # the A2UI list and Inbox review. In goal mode even one task note is an error.
 search_and_save
 samples before-create
-inbox_primary confirm
-capture 09-created
-check_handoff created created
-samples after
-echo 'PASS goal: plan, search permission, one saved checklist, no note, one separately confirmed Inbox copy.'
+target=$(ctl exec bash -ec '
+    cd /opt/tandem
+    if grep -q inbox-switch qml/InboxSheet.qml; then
+        test -s sdk/python/markdown_tasks.py
+        echo markdown
+    else
+        test ! -e sdk/python/markdown_tasks.py
+        echo legacy
+    fi')
+case $target in
+    markdown) markdown_handoff ;;
+    legacy)
+        inbox_primary confirm
+        capture 09-created
+        check_handoff created created
+        samples after
+        echo 'PASS goal: plan, search permission, one saved checklist, no note, one separately confirmed Inbox copy.' ;;
+    *) exit 1 ;;
+esac

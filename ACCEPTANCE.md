@@ -2,6 +2,39 @@
 
 本次在 Windows 的 Ubuntu WSL2 环境使用 QEMU 10.2.1 和 KVM，客体为 Debian 13.8 amd64、Linux 6.12.117。虚拟机从 QCOW2 自带的 EXTLINUX、内核及 initramfs 启动。默认没有网卡，未把宿主个人目录映射进虚拟机。测试使用 Qt 生成的示例图和独立写入层。
 
+## 2026-12-27 从桌面选择清单应用
+
+[集成预览版](DEVELOPMENT.md#先看方案)使用 `H:\tandem-linux\vm-preview\debian13-20261227-203558-doLNw1\tandem.qcow2`，桌面版本 `4.1.0~preview21+vm20261227123609`。Windows 复核 96 份 QML、工具和 SDK 文件与工作区相符。镜像内的 Debian 13、KVM 和 VirGL 使用 GTX 1660 SUPER，桌面分辨率 1440 × 900。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| tandem.qcow2 | `7b27bfeb1ceb90b3449b810a77541e02e2a4238808a148a89f7ef63d8177f573` |
+| tandem-desktop-vm.deb | `0b137065ae723950ae6ba434ee6c257658dbddbbe6a5cf65c5d4fa2c39d78a38` |
+
+在独立的 `goal-image` 写入层输入「把差旅报销截图加入本机待办」，复核计划、授权图片目录、检查交通和住宿两项并保存一份清单。到待办核对页后改选 Markdown，确认前检查没有生成文件。确认后按原清单编号、标题和未完成项独立构造预期内容，与客体内的 Markdown 逐字节比对。本机待办始终为零行，未创建手记。证据根目录为 `H:\tandem-linux\vm-tests`。
+
+| 测试目录 | 证据 |
+| --- | --- |
+| `goal-image-20261227-203058-HMVl2Utt` | 首次完整执行，见 `09-app-chooser.png`、`10-markdown-review.png`、`11-markdown-created.png`、`checklist.md` |
+| `handoff-image-20261227-203254-KfTSM9IA` | 原待办流程取消、冷启动、「继续上次任务」、只创建一份副本、重新打开并归档。回执相同，版本由 1 变为 2，原手记、清单和示例图片不变 |
+
+以上两个写入层使用 `debian13-20261227-202934-YZEwb5`，基盘摘要 `3ef2056341b67406aec6d602a2e0679abf73c846f1b61f07b6ff37495c95239f`。最终版的桌面文件清单与此版相比仅 `qml/InboxSheet.qml` 不同，修改了路径字号与换行方式。
+
+最终版复测见 `goal-image-20261227-203706-cnJwhkkt`。复核页在一行内完整显示文件名和扩展名，确认后生成 `60331c05-cac5-4424-94d2-ca499bbed177.md`，摘要为 `2f5460acc870aac8fbbef9a863365ae9fe2ef71a57b46899cf3598f18ed18058`，与上一轮的内容相同。测试正常关机，写入层通过磁盘检查。
+
+最早的试验发现，检测到用户改动后若立即恢复原文，客体文件时间戳可能未变化。修复后应用在已有私有回执里记住已观察到的接管状态。客体运行了 11 项 Markdown 测试，覆盖同一时刻的修改与还原、并发创建、归档目标被占用及中断恢复。WSL 另用私有 ACI 管理器和临时目录验证第三方包登记、错误声明、升级后拒绝旧确认、重启读回与撤销。未将第三方示例预装进镜像。
+
+### 查看器负载
+
+在 Windows 上运行 `.\gpu.ps1 load`，一次空闲采样见到六个已知的 QEMU 会话。集成预览版约占单个逻辑核心的 3%，常驻内存 1150 MiB。WSL 已用交换空间 1376 MiB，采样期内换入与换出速度均为零。NVIDIA 报告整卡占用 1%。这些值不能代表交互高峰。
+
+以首次完整执行的 `10-markdown-review.png` 作为输入运行 `python -B graphics/test_paint.py --benchmark`，Windows 隐藏窗口比较同一份画面的更新开销。下表是复用图像的中位数，仅计算查看器绘制，不含客体渲染、图像传输、解码、桌面合成和显示器刷新。
+
+| 窗口尺寸 | 整幅更新 | 160 × 64 局部更新 |
+| --- | ---: | ---: |
+| 1440 × 900 | 11.28 毫秒 | 0.80 毫秒 |
+| 1080 × 675 | 17.55 毫秒 | 1.79 毫秒 |
+
 ## 2026-12-27 先看方案
 
 使用[两组复验命令](DEVELOPMENT.md#先看方案)从 `H:\tandem-linux\vm-preview\debian13-20261227-200942-TNBt97\tandem.qcow2` 创建独立写入层。桌面包为 `4.1.0~preview21+vm20261227120952`。Windows 和 WSL 核对基盘的 SHA-256 为 `c5f7eccb16d204ba8379f1c649da0fb55644e8a35aa95835bc64fe58f1ea7305`，桌面包的 SHA-256 为 `07b81e6062c5d7c7c9bda20981a99fb40be0539ef89bdb852461124e6ec41c81`。92 份 QML、脚本和 SDK 文件与工作区匹配。客体直接启动镜像里的桌面，使用 2560 MiB 内存、KVM 和 GTX 1660 SUPER 的 VirGL 渲染器。
