@@ -5,14 +5,23 @@ set -euo pipefail
 cd -- "$(dirname "$0")"
 [[ $EUID == 0 ]] || { echo 'Use root in Ubuntu WSL.' >&2; exit 2; }
 mountpoint -q /mnt/h
-export TANDEM_BUILD_DIR=/var/tmp/tandem-lab-build
-export TANDEM_VM_DIR=/mnt/h/tandem-linux/vm-inbox
+case ${1:-inbox} in
+    inbox)
+        export TANDEM_BUILD_DIR=/var/tmp/tandem-lab-build
+        export TANDEM_VM_DIR=/mnt/h/tandem-linux/vm-inbox
+        ;;
+    rename)
+        export TANDEM_BUILD_DIR=/var/tmp/tandem-rename-build
+        export TANDEM_VM_DIR=/mnt/h/tandem-linux/vm-rename
+        ;;
+    *) echo 'Usage: bash build-inbox.sh [inbox|rename]' >&2; exit 2 ;;
+esac
 export TANDEM_PINYIN=1 TANDEM_GL_TOOLS=1 TANDEM_INPUT_CHECKS=1
 : "${TANDEM_EXTRAS:?Run stage-agent.sh first}"
 : "${TANDEM_AI_DIR:?Set the Debian offline model bundle directory}"
 app=$TANDEM_BUILD_DIR/root/build/tandem-os/apps/desktop
 [[ -f $app/InboxSession.h && -x $app/tandem-os ]] ||
-    { echo 'First build the native desktop with bash tests/lab-native.sh.' >&2; exit 2; }
+    { echo "First build the native desktop with bash tests/lab-native.sh ${1:-inbox}." >&2; exit 2; }
 [[ ! -L $TANDEM_BUILD_DIR && ! -L $TANDEM_BUILD_DIR/root && ! -L $TANDEM_VM_DIR ]] || exit 2
 exec 8>"$TANDEM_BUILD_DIR/.native.lock"
 flock -n 8 || { echo 'The native build is still in use.' >&2; exit 1; }
@@ -24,4 +33,7 @@ done
 bash build.sh refresh
 test -s "$app/qml/InboxSheet.qml"
 test -s "$app/tools/inbox_host.py"
+for file in RenameSession.h qml/RenameSheet.qml tools/{private_aci,rename_host,rename_store}.py; do
+    test -s "$app/$file"
+done
 bash build.sh image

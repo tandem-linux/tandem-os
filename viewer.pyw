@@ -15,11 +15,12 @@ from PIL import Image, ImageTk
 from graphics.transport import LatestFrame, compose, next_batch
 from graphics.paint import present
 
-edition = next((option for option in ("--gpu", "--gl-lab", "--inbox") if option in sys.argv), "")
+edition = next((option for option in ("--gpu", "--gl-lab", "--inbox", "--rename") if option in sys.argv), "")
 suffix, label = {
     "--gpu": ("-gpu", "GPU · VirGL · 开发版"),
     "--gl-lab": ("-gl", "GPU · VirGL"),
     "--inbox": ("-inbox", "GPU · VirGL · 待办版"),
+    "--rename": ("-rename", "GPU · VirGL · 文件助手版"),
     "": ("", "QEMU"),
 }[edition]
 accelerated = bool(edition)

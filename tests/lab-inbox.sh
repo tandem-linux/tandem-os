@@ -2,23 +2,6 @@
 # Helpers for the disposable Inbox guest only. The output, list and folder
 # are freshly generated from the three bundled synthetic test cards.
 declare -F ctl >/dev/null
-verify_inbox_image() {
-    python3 -B - "$TANDEM_IMAGE" "$expected" <<'PY' | tee "$out/verified-image.txt"
-import hashlib, json, subprocess, sys
-from pathlib import Path
-disk = Path(sys.argv[1])
-if not disk.is_file() or disk.resolve() != disk:
-    raise SystemExit("Expected an ordinary image file")
-with disk.open("rb") as stream:
-    digest = hashlib.file_digest(stream, "sha256").hexdigest()
-if digest != sys.argv[2]:
-    raise SystemExit("Image SHA-256 mismatch. No VM started.")
-info = json.loads(subprocess.check_output(["qemu-img", "info", "--output=json", "-f", "qcow2", disk]))
-if "backing-filename" in info or info.get("format") != "qcow2":
-    raise SystemExit("Expected a standalone QCOW2 base image")
-print(f"{digest}  {disk}")
-PY
-}
 inbox_state() {
     ctl exec python3 -c '
 import json, os, sqlite3, sys

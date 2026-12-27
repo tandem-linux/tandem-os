@@ -2,6 +2,21 @@
 
 本次在 Windows 的 Ubuntu WSL2 环境使用 QEMU 10.2.1 和 KVM，客体为 Debian 13.8 amd64、Linux 6.12.117。虚拟机从 QCOW2 自带的 EXTLINUX、内核及 initramfs 启动。默认没有网卡，未把宿主个人目录映射进虚拟机。测试使用 Qt 生成的示例图和独立写入层。
 
+## 2026-12-27 文件助手完整镜像
+
+按[文件助手复验方法](DEVELOPMENT.md#文件助手版)从 `H:\tandem-linux\vm-rename\debian13-20261227-184916-D0AKNl\tandem.qcow2` 启动。基础盘 SHA-256 为 `6db9d1364e18296d446bc1d19e046499c5ab3fa8e0fb3b317f2b4c65b23fd47f`，Debian 包 SHA-256 为 `77cab975a3065356bcdd910b0cdcb30a29538c5448362c84220d86a7f1477e46`。Windows 与 WSL 的结果一致。另有 90 个 QML、JS、助手和 SDK 文件与工作区逐项匹配。
+
+证据目录为 `H:\tandem-linux\vm-tests\rename-image-20261227-185046-X6N8PwwL`。测试创建独立写入层，未安装增量包。原装桌面包 `4.1.0~preview21+vm20261227104928` 通过 `dpkg --verify`。两次启动时 Qt 报告的渲染器都是 `virgl (D3D12 (NVIDIA GeForce GTX 1660 SUPER))`。
+
+| 阶段 | 检查结果 | 证据文件 |
+| --- | --- | --- |
+| 选区和预览 | 在 Pictures 中选择交通凭证、住宿凭证，保留未选的会议通知。助手收到完整的中文加前缀请求。文件名和时间未变，历史为空 | `03-selected.png`、`04-rename-prompt.png`、`05-preview.png`、`files-preview.json` |
+| 确认改名 | 仅这两张凭证增加前缀「差旅-」，旧名消失，产生一笔待撤销记录 | `06-applied.png`、`files-applied.json` |
+| 冷启动 | 启动编号变化。关机前、重启后和撤销复核时，文件及历史一致 | `boot-id-before`、`boot-id-after`、`files-recovered.json`、`files-undo-review.json` |
+| 再次确认 | 三张图恢复原名，inode、大小、修改时间和内容摘要与最初一致。会议通知的状态变更时间也未变化。待撤销记录归零 | `09-undo-review.png`、`10-restored.png`、`files-restored.json` |
+
+测试机正常关机，写入层通过 `qemu-img check`。另在临时家目录验证冲突、权限变化、强制中断和恢复。文件逐个提交，异常中断可能只完成一部分。无法核实结果时保留现场供人工检查。此测试未覆盖物理机器断电、网络文件系统或跨目录移动。
+
 ## 2026-12-27 本机待办完整镜像
 
 测试盘为 `H:\tandem-linux\vm-inbox\debian13-20261227-182615-CVDrOH\tandem.qcow2`，SHA-256 为 `2540431c4e633add681f0351c2bf43ed4cdd9b2ddf4983ef1eaba08b7fd75456`。使用 [成品复验命令](DEVELOPMENT.md) 启动新写入层，未执行应用升级或替换文件。证据位于 `H:\tandem-linux\vm-tests\inbox-image-20261227-182740-57eEVUlU`。

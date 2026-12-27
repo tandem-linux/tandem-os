@@ -2,9 +2,9 @@
 $ErrorActionPreference = 'Stop'
 $edition = 'dev'
 $viewerMode = '--gpu'
-if ($args.Count -and $args[0] -eq 'inbox') {
-    $edition = 'inbox'
-    $viewerMode = '--inbox'
+if ($args.Count -and $args[0] -cin @('inbox','rename')) {
+    $edition = $args[0]
+    $viewerMode = "--$edition"
     $args = @($args | Select-Object -Skip 1)
 }
 $loginUid = (& wsl.exe --distribution Ubuntu -- id -u).Trim()

@@ -1,5 +1,19 @@
 # GPU 候选版与中文输入
 
+## 文件助手版
+
+在本目录执行 `.\gpu.ps1 rename open`，等待标题带有「GPU · VirGL · 文件助手版」的窗口出现。首次使用不需要配置索引。打开「文件」左侧的「图片」，点选一张凭证，按住 Shift 再点相邻的另一张。按 **Ctrl+Shift+K**，选「所选文件加前缀」，点「分析」。逐项核对新名称，确认后执行。需要恢复时，在同一助手内选择「撤销上次批量改名」，再次核对并确认。
+
+关闭窗口后可用 `.\gpu.ps1 rename view` 重新连接。关机用 `.\gpu.ps1 rename stop`。关机后想找回上次的文件和撤销历史，请依次运行 `.\gpu.ps1 rename resume` 和 `.\gpu.ps1 rename view`。关机后直接使用 `rename open` 会创建新写入层。
+
+沿用下文待办版的准备步骤及 `out` 目录，在编译和打包时分别执行 `sudo bash tests/lab-native.sh rename` 和 `sudo env TANDEM_EXTRAS="$out" TANDEM_AI_DIR="$HOME/tandem-qwen-test/debian13" bash build-inbox.sh rename`。文件助手版的构建目录、初始磁盘和会话指针均独立。成品验收使用全新写入层和系统自带的三张样图，手动窗口不参与。
+
+```bash
+disk=/mnt/h/tandem-linux/vm-rename/debian13-20261227-184916-D0AKNl/tandem.qcow2
+digest=6db9d1364e18296d446bc1d19e046499c5ab3fa8e0fb3b317f2b4c65b23fd47f
+sudo bash tests/lab.sh rename-image "$disk" "$digest"
+```
+
 ## 助手与本机待办版
 
 在 PowerShell 7 进入 `tandem-distro`，运行 `.\gpu.ps1 inbox open`。窗口标题含「GPU · VirGL · 待办版」。首次试用时，按 **Ctrl+Shift+J**，进入「搜索与索引」，授权图片目录 `/home/tandem/Pictures` 并启用「图片文字」。等三张样图索引完成，再按 **Ctrl+Shift+K**，点「手记和清单」和「分析」。核对检索范围、原图和识别文字后确认保存。点「打开清单」再选「本机待办」可以单独确认创建未勾选的项目。
@@ -35,6 +49,7 @@
 | `dev.sh` 无窗口 CPU 测试 | `/var/tmp/tandem-distro-dev` | `tandem-linux\vm-dev` | `tandem-vm-dev` |
 | `gpu.ps1`、`gpu.sh` | `/var/tmp/tandem-distro-dev` | `tandem-linux\vm-dev` | `tandem-vm-gpu` |
 | `gpu.ps1 inbox` | `/var/tmp/tandem-lab-build` | `tandem-linux\vm-inbox` | `tandem-vm-inbox` |
+| `gpu.ps1 rename` | `/var/tmp/tandem-rename-build` | `tandem-linux\vm-rename` | `tandem-vm-rename` |
 
 构建候选版只更新独立目录中的 `current`。CPU 和 GPU 可以从同一个候选基础盘创建各自的写入层，互不共用套接字、进程号或上次会话指针。内核、内存和硬盘带宽依然是宿主共享资源。自动测试会占用相应的会话指针，适合在单独的开发会话中运行。候选版每次构建单独生成测试账户的解锁文件，仅保存在 WSL 的 `/var/tmp/tandem-distro-dev/<镜像目录名>.unlock`。
 

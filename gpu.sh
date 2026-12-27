@@ -24,6 +24,11 @@ case ${TANDEM_GPU_EDITION:-dev} in
         export TANDEM_VM_DIR=/mnt/h/tandem-linux/vm-inbox
         export TANDEM_VM_STATE_DIR="$home/.local/state/tandem-vm-inbox"
         ;;
+    rename)
+        export TANDEM_BUILD_DIR=/var/tmp/tandem-rename-build
+        export TANDEM_VM_DIR=/mnt/h/tandem-linux/vm-rename
+        export TANDEM_VM_STATE_DIR="$home/.local/state/tandem-vm-rename"
+        ;;
     *) echo 'Unknown GPU image edition.' >&2; exit 2 ;;
 esac
 export TANDEM_VM_GPU=1

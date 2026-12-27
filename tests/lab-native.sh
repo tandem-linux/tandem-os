@@ -5,7 +5,11 @@ cd -- "$(dirname "$0")/.."
 [[ $EUID == 0 ]] || { echo 'Run from Ubuntu WSL as root.' >&2; exit 2; }
 mountpoint -q /mnt/h
 base=/var/tmp/tandem-distro-dev/root
-export TANDEM_BUILD_DIR=/var/tmp/tandem-lab-build
+case ${1:-inbox} in
+    inbox) export TANDEM_BUILD_DIR=/var/tmp/tandem-lab-build ;;
+    rename) export TANDEM_BUILD_DIR=/var/tmp/tandem-rename-build ;;
+    *) echo 'Usage: bash tests/lab-native.sh [inbox|rename]' >&2; exit 2 ;;
+esac
 export TANDEM_SOURCE
 TANDEM_SOURCE=$(realpath -e ../tandem-os)
 work=$TANDEM_BUILD_DIR
@@ -28,6 +32,7 @@ grep -q '^13\.' "$work/root/etc/debian_version"
 nice -n 10 bash build.sh native
 app=$work/root/build/tandem-os/apps/desktop
 [[ -f $app/InboxSession.h ]]
+if [[ ${1:-inbox} == rename ]]; then test -f "$app/RenameSession.h"; fi
 lab=/mnt/h/tandem-linux/vm-tests
 mkdir -p "$lab"
 [[ $(realpath -e "$lab") == "$lab" ]]
