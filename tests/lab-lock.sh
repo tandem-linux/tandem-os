@@ -84,6 +84,14 @@ if [[ ${TANDEM_QA_REVIEW:-0} == 1 ]]; then
         { echo 'Use a standalone review run with a travel demo image.' >&2; exit 2; }
     kind=review-$kind
 fi
+if [[ -n ${TANDEM_QA_DESKTOP:-} ]]; then
+    [[ $TANDEM_VM_LOGIN == sddm && ${TANDEM_QA_USB:-0} == 0 && -z ${TANDEM_QA_SHARE:-} &&
+       ${TANDEM_QA_REVIEW:-0} == 0 && $TANDEM_QA_DESKTOP =~ ^(notices|audio|calendar)$ &&
+       -f tests/guest-$TANDEM_QA_DESKTOP.py ]] ||
+        { echo 'Select a single desktop test on a login image.' >&2; exit 2; }
+    kind=$TANDEM_QA_DESKTOP-$kind
+    if [[ $TANDEM_QA_DESKTOP == audio ]]; then export TANDEM_VM_AUDIO=wav; fi
+fi
 out=$(mktemp -d "$lab/$kind-$(date +%Y%m%d-%H%M%S)-XXXXXXXX")
 state=$(mktemp -d /tmp/tandem-qa-lock-XXXXXXXX)
 run="$state/run"
@@ -111,7 +119,7 @@ finish() {
         fi
     fi
     [[ ! -e $state/qemu.pid && ! -e $state/qmp.sock && ! -e $state/qga.sock && ! -e $state/video.sock ]] || exit 1
-    for file in "$run/session.qcow2" "$run/serial.log" "$state/frame.ppm" "$state/viewer.lock" "$state/path"; do
+    for file in "$run/session.qcow2" "$run/serial.log" "$state/frame.ppm" "$state/viewer.lock" "$state/guest-output.wav" "$state/path"; do
         if [[ -f $file && ! -L $file ]]; then unlink "$file"; fi
     done
     rmdir "$run" "$state"
@@ -510,14 +518,15 @@ if gpu:
 original=sign_in("a") if manual else session()
 before=desktop_frame("00-desktop")
 require(not empty(before),"desktop was not ready before the shortcut")
-if os.environ.get("TANDEM_QA_REVIEW")=="1":
-    # A dedicated task run shares only the fresh login fixture. Leave the
-    # saved checklist on the disposable overlay until teardown.
+suite="review" if os.environ.get("TANDEM_QA_REVIEW")=="1" else os.environ.get("TANDEM_QA_DESKTOP")
+if suite:
+    # A dedicated feature run shares only the fresh login fixture.
+    require(suite in ("review","audio","calendar","notices"),"Unknown feature test")
     try:
-        runpy.run_path("tests/guest-review.py")["exercise"](vm,frame,save,click,chord)
-        require(original==session(),"Checklist review changed the desktop session")
+        runpy.run_path("tests/guest-"+suite+".py")["exercise"](vm,frame,save,click,chord)
+        require(original==session(),suite+" changed the desktop session")
     except Exception:
-        save("review-unexpected",frame())
+        save(suite+"-unexpected",frame())
         raise
     if gpu:
         viewer.close()
@@ -589,13 +598,18 @@ wait_frame("09-unlocked",restored,10)
 print("PASS authenticated return to the original compositor, desktop and active session",flush=True)
 
 # Closing the restored Files window removes its extra Dock entry.
+guest('s=$(loginctl show-user tandem -p Display --value); for i in {1..32}; do '
+      '[[ $(loginctl show-session "$s" -p LockedHint --value) == no ]] && exit 0; sleep .2; done; exit 1')
 click(911 if usb or share else 739,828)
-settings_window=save("10-settings",frame())
 # A second open window shifts the placement down and right. Use the red
 # close dot as an anchor for both the theme picker and the date button.
-anchor=[(x,y) for y in range(141,201) for x in range(421,491)
-        for r,g,b in [settings_window[3*(W*y+x):3*(W*y+x)+3]]
-        if r>195 and r-g>80 and r-b>80]
+def settings_anchor(pixels):
+    return [(x,y) for y in range(141,201) for x in range(421,491)
+            for r,g,b in [pixels[3*(W*y+x):3*(W*y+x)+3]]
+            if r>195 and r-g>80 and r-b>80]
+wait_frame("settings-opening",lambda p:len(settings_anchor(p))>32,8,keep=False)
+time.sleep(.35)
+anchor=settings_anchor(save("10-settings",frame()))
 require(len(anchor)>32,"could not locate Settings title bar")
 left,top=(round(sum(axis)/len(axis)) for axis in zip(*anchor))
 click(left+265,top+118)

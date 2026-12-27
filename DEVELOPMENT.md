@@ -80,6 +80,23 @@ sudo env TANDEM_QA_REVIEW=1 bash tests/lab-lock.sh "$disk" "$digest"
 sudo env TANDEM_QA_REVIEW=1 bash tests/lab-lock.sh "$disk" "$digest" gpu
 ```
 
+### 声音、通知与日历
+
+登录桌面后点击控制中心，在音量数值旁点右箭头。选择输出设备旁的「使用」，新音频流将使用选定设备。在设置的「设备与输出」中也可查看列表。测试镜像默认只有一个虚拟输出，实际设备名取决于启动方式。锁屏或应用结束时，旧通知的操作按钮会失效。
+
+点顶栏时间打开日历。选定日期后可直接添加普通事项，也可以点「设置时间」，键入四位时分数字再添加。日历按客体本地时钟提醒。勿扰期间可在通知中心查看，锁屏期间顺延至解锁。依赖当前桌面，无需登录外部账号。
+
+以下三组测试各自登录全新的写入层。通知测试从相邻的 `tandem-os/apps/desktop/tests/notify-action.py` 复制临时客户端到客体运行目录。音频测试使用 QEMU HDA、临时 WAV 后端和客体中的第二个 PipeWire 输出，播放静音数据并检查流的目标，不接宿主音响或麦克风。日历测试使用客体时钟，不更改时间。
+
+```bash
+disk=/mnt/h/tandem-linux/vm-login/debian13-20261228-002214-96Btib/tandem.qcow2
+digest=8bf9a1ee7533e3ad84f61541e9c0c2f5d5f5a2bdd6859e12c1bd269144c886b3
+for feature in notices audio calendar; do
+    sudo env TANDEM_QA_DESKTOP="$feature" bash tests/lab-lock.sh "$disk" "$digest"
+    sudo env TANDEM_QA_DESKTOP="$feature" bash tests/lab-lock.sh "$disk" "$digest" gpu
+done
+```
+
 ### 移动设备
 
 启用桌面服务的镜像包括 UDisks2、dosfstools 和 exfatprogs。使用带这些组件的新基盘。只升级桌面安装包不会替旧基盘加装系统软件。打开「文件」，插入可识别的移动存储后，侧栏会显示「移动设备」。窄窗口点底部「设备」。确认挂载后进入卷内，卸载成功后返回个人文件。若文件正在使用，先关闭占用它的应用，再点「卸载」。虚拟机不会自动接入 Windows 实体磁盘。

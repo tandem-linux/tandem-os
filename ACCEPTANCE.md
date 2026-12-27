@@ -2,6 +2,29 @@
 
 本次在 Windows 的 Ubuntu WSL2 环境使用 QEMU 10.2.1 和 KVM，客体为 Debian 13.8 amd64、Linux 6.12.117。虚拟机从 QCOW2 自带的 EXTLINUX、内核及 initramfs 启动。默认没有网卡，未把宿主个人目录映射进虚拟机。测试使用 Qt 生成的示例图和独立写入层。
 
+## 2026-12-28 声音、通知与日历
+
+[复测命令](DEVELOPMENT.md#声音通知与日历)使用 `H:\tandem-linux\vm-login\debian13-20261228-002214-96Btib`，桌面对应 `e0a643f`，安装包版本 `4.1.0~preview21+vm20261227162225`，包含出行备忘示例。Windows 和 WSL 已核对以下摘要。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| tandem.qcow2 | `8bf9a1ee7533e3ad84f61541e9c0c2f5d5f5a2bdd6859e12c1bd269144c886b3` |
+| tandem-desktop-vm.deb | `a811da75dc4420735821e6b44366389fc15e328c2d87197d186dab7343a74914` |
+
+日志与截图在 `H:\tandem-linux\vm-tests`。以下各次运行都从登录页开始，结束后关机、清理临时写入层并复查基盘。
+
+| 项目 | 软件渲染 | VirGL |
+| --- | --- | --- |
+| 音频输出 | `audio-login-20261228-002441-u2vPPWg2` | `audio-login-gpu-20261228-002551-55YtMFrG` |
+| 应用通知 | `notices-login-20261228-002351-pxivZ7Lz` | `notices-login-gpu-20261228-002656-kUv3nDLw` |
+| 日历 | `calendar-login-20261228-002551-DQAoxIKv` | `calendar-login-gpu-20261228-002441-mtsZoly9` |
+| 锁屏、注销、再次登录 | `login-20261228-002656-Xij9HOvc` | `login-gpu-20261228-003003-K9ml1fkt` |
+
+- 音频在虚拟 HDA 和临时输出之间往返切换，移除当前输出后回退。每次比对 `wpctl`、`pactl` 与新建静音音频流的实际输出，未测试物理声卡或蓝牙耳机。
+- 通知应用通过 D-Bus 收到指定按钮、默认动作、同编号替换后的新动作及关闭原因。过期时只收到关闭信号。
+- 日历在次月勾选和删除待发事项，在当前分钟添加提醒。到点后核对通知中心和本地状态，再添加普通事项后仍只有一次通知。未来事项的到期取消另用离屏时钟测试。
+- GPU 首轮解锁后未及时捕获设置窗口。改为等待系统解除锁定并确认窗口已显示，再执行后续步骤。复测通过两次锁屏、明暗切换、注销、再次登录与查看器重连。
+
 ## 2026-12-28 出行备忘与只读副本核对
 
 [复测命令](DEVELOPMENT.md#出行备忘与副本核对)使用 `H:\tandem-linux\vm-login\debian13-20261228-001710-eL7EGW`。桌面来自 `c24054b`，内置 ACI 与独立仓库 `346afcb` 的文件树一致。包版本为 `4.1.0~preview21+vm20261227161720`。Windows 与 WSL 分别核对了以下摘要。

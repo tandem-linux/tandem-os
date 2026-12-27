@@ -73,7 +73,9 @@ vm_devices() {
             ;;
         wav)
             # Only the isolated test harness may write diagnostic output.
-            [[ $state == /tmp/tandem-qa-services-???????? && -O $state &&
+            [[ ( $state == /tmp/tandem-qa-services-???????? ||
+                 ( $state == /tmp/tandem-qa-lock-???????? && ${TANDEM_QA_DESKTOP:-} == audio ) ) &&
+               -O $state && ! -L $state &&
                $state != *,* && ! -e $state/guest-output.wav && ! -L $state/guest-output.wav ]] ||
                 { echo "Expected an unused private audio test path" >&2; return 2; }
             extra+=(-audiodev "wav,id=tdsound,path=$state/guest-output.wav")
