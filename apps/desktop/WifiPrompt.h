@@ -14,12 +14,14 @@
 // Only a deliberate connection request can temporarily leave fullscreen.
 // Never match window titles or put user-supplied strings in sway commands.
 class WifiPrompt final : public QObject {
+    friend struct WifiPromptTest;
     SystemServices &services;
     QWindow *const desktop;
     QProcess agent;
     QTimer poll;
     QElapsedTimer elapsed,restart;
     int restoreId=0,workspaceId=0;
+    unsigned sessionEpoch=0;
     bool pending=false,reading=false;
     static constexpr auto applet="/usr/bin/nm-applet";
     static constexpr auto sway="/usr/bin/swaymsg";
@@ -30,14 +32,44 @@ class WifiPrompt final : public QObject {
     };
     struct Windows {
         Surface shell,dialog;
-        int shells=0,dialogs=0;
+        int shells=0,dialogs=0,visibleViews=0,focused=0,focusId=0;
+        int visibleWorkspaces=0,visibleWorkspace=0,activeOutputs=0;
+        bool reportsVisibility=false;
+        enum Recovery { Wait, Complete, Restore };
+        Recovery recovery(int original,int space) const {
+            if(original<=0 || space<=0 || shells!=1 || dialogs || shell.id!=original ||
+               shell.workspace!=space || !shell.visible || shell.fullscreen>1)return Wait;
+            if(shell.focused && shell.fullscreen==1)return Complete;
+            // When a focused floating dialog disappears during a lock, Sway
+            // can leave focus on the workspace, or on no node at all. Never
+            // refocus across workspaces or over another visible client.
+            if(visibleViews!=1 || focused>1)return Wait;
+            // Older trees may report visibility only for leaf views.
+            const bool here=reportsVisibility ? visibleWorkspaces==1 && visibleWorkspace==space :
+                                                activeOutputs==1;
+            if(!shell.focused && !(focused ? focusId==space : here))return Wait;
+            return Restore;
+        }
         void visit(const QJsonObject &n,qint64 pid,int workspace=0){
             const int id=n.value("id").toInt();
-            if(n.value("type")=="workspace")workspace=id;
+            const auto type=n.value("type").toString();
+            if(type=="output" && n.value("active").toBool())++activeOutputs;
+            if(type=="workspace"){
+                workspace=id;
+                if(n.value("visible").isBool())reportsVisibility=true;
+                if(n.value("visible").toBool()){
+                    visibleWorkspace=id;
+                    ++visibleWorkspaces;
+                }
+            }
             const auto owner=n.value("pid").toVariant().toLongLong();
             const auto app=n.value("app_id").toString();
             const Surface view{id,workspace,n.value("fullscreen_mode").toInt(),
                                n.value("focused").toBool(),n.value("visible").toBool()};
+            if(view.focused){++focused;focusId=id;}
+            if(view.visible && (owner>0 || !app.isEmpty() ||
+                ((type=="con" || type=="floating_con") && n.value("nodes").toArray().isEmpty())))
+                ++visibleViews;
             if(owner==QCoreApplication::applicationPid() && app=="tandem-os"){
                 shell=view;
                 ++shells;
@@ -58,8 +90,10 @@ class WifiPrompt final : public QObject {
             socket.st_uid==getuid() && QFileInfo(applet).isExecutable() && QFileInfo(sway).isExecutable();
     }
     void session(){
-        const bool active=services.windowSessionActive() && services.wifi() && services.devicePage()=="wifi";
-        if(restoreId && !poll.isActive() && services.windowSessionActive()){
+        const bool available=services.windowSessionActive();
+        if(!available)++sessionEpoch;
+        const bool active=available && services.wifi() && services.devicePage()=="wifi";
+        if(restoreId && !poll.isActive() && available){
             elapsed.restart();
             poll.start(150);
         }
@@ -111,25 +145,29 @@ class WifiPrompt final : public QObject {
     void update(){
         if(reading || !services.windowSessionActive())return;
         if(!pending && !restoreId)return poll.stop();
-        run({"-r","-t","get_tree"},[this](bool ok,QByteArray raw){
-            if(!services.windowSessionActive())return;
+        run({"-r","-t","get_tree"},[this,epoch=sessionEpoch](bool ok,QByteArray raw){
+            if(epoch!=sessionEpoch || !services.windowSessionActive())return;
             Windows w;
             if(ok)w.visit(QJsonDocument::fromJson(raw).object(),agent.processId());
             const auto &s=w.shell;
             const auto &a=w.dialog;
             const bool ours=w.shells==1 && s.id>0 && s.workspace>0;
             if(restoreId){
-                if(elapsed.elapsed()>105000)return restored();
-                if(!ours || s.id!=restoreId || s.workspace!=workspaceId)return;
-                if(w.dialogs){
-                    if(elapsed.elapsed()>95000)cancel();
+                // A long lock is not proof of recovery. Keep the original
+                // identity and back off until the user returns.
+                if(elapsed.elapsed()>105000 && poll.interval()<3000)poll.setInterval(3000);
+                if(w.dialogs && elapsed.elapsed()>95000)cancel();
+                const auto action=w.recovery(restoreId,workspaceId);
+                if(action==Windows::Wait)return;
+                if(action==Windows::Complete){
+                    if(desktop->isActive())restored();
                     return;
                 }
-                // If the user switched away, wait until they return.
-                if(!s.focused || !s.visible)return;
-                if(s.fullscreen==1)return restored();
-                run({"-q",QString("[con_id=%1] fullscreen enable").arg(restoreId)},
-                    [this](bool success,QByteArray){if(success)restored();});
+                const auto operation=s.focused ? "fullscreen enable" :
+                    s.fullscreen==1 ? "focus" : "focus, fullscreen enable";
+                // A successful swaymsg exit alone doesn't prove the result.
+                // Keep polling until the tree and Qt agree on the same view.
+                run({"-q",QString("[con_id=%1] %2").arg(restoreId).arg(operation)},[](bool,QByteArray){});
                 return;
             }
             if(!pending)return;
