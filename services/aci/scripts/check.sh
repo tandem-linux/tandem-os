@@ -14,6 +14,7 @@ python3 -B sdk/python/check.py "$ACI_BIN_DIR"
 python3 -B sdk/python/check_workflow.py "$ACI_BIN_DIR"
 python3 -B sdk/python/check_inbox.py "$ACI_BIN_DIR"
 python3 -IB sdk/python/test_markdown_tasks.py
+python3 -IB sdk/python/test_reviewable_inbox.py "$ACI_BIN_DIR"
 bash scripts/check_dispatch.sh
 python3 providers/tandem-catalog/smoke.py "$ACI_BIN_DIR"
 if [[ $# == 1 ]]; then python3 scripts/check_qt.py "$desktop"; fi
