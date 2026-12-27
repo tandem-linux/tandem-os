@@ -2,7 +2,9 @@
 import argparse
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
+import ctypes
+import errno
 import hashlib
 import json
 import os
@@ -12,6 +14,7 @@ import secrets
 import sqlite3
 import stat
 import sys
+import tempfile
 
 if __name__ == "__main__":  # Support python3 -IB /trusted/path/inbox.py
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -74,39 +77,32 @@ def _content(title, items):
     return json.dumps({"title": title, "items": items}, ensure_ascii=False, separators=(",", ":"))
 
 
-def _path(directory, initialize):
-    base = Path(directory)
-    _require(base.is_absolute() and base == base.resolve(), "PrivateDirectoryRequired")
-    if initialize:
-        base.mkdir(mode=0o700, exist_ok=True)
-    info = base.lstat()
-    _require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
-             and stat.S_IMODE(info.st_mode) == 0o700, "PrivateDirectoryRequired")
-    path = base / _FILENAME
-    fresh = False
-    if initialize:
-        try:
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        except FileExistsError:
-            pass
-        else:
-            os.close(fd)
-            fresh = True
-    info = path.lstat()
-    _require(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid()
-             and info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == 0o600, "PrivateFileRequired")
-    return path, fresh
-
-
-@contextmanager
-def _store(directory, *, initialize=False, write=False):
-    path, fresh = _path(directory, initialize)
-    mode = "rw" if write or initialize else "ro"
-    db = sqlite3.connect(path.as_uri() + "?mode=" + mode, uri=True, timeout=2, isolation_level=None)
-    db.row_factory = sqlite3.Row
+def _publish(temp, target):
+    # Linux renameat2(RENAME_NOREPLACE) makes the database visible in one
+    # operation. A link/unlink pair could leave a rejected two-link database
+    # after a crash. Never fall back to a rename which replaces an existing file.
+    rename = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+    _require(rename is not None, "AtomicPublishUnavailable")
+    rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    directory = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        db.execute("PRAGMA trusted_schema=OFF")
-        if fresh:
+        if rename(directory, os.fsencode(temp.name), directory, os.fsencode(target.name), 1):
+            code = ctypes.get_errno()
+            if code != errno.EEXIST:
+                raise OSError(code, os.strerror(code))
+            # Another creator won. _store will validate its file before use.
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+def _initialize(target):
+    fd, name = tempfile.mkstemp(dir=target.parent, prefix=".inbox-init-")
+    temp = Path(name)
+    try:
+        with closing(sqlite3.connect(name, isolation_level=None)) as db:
+            db.execute("PRAGMA journal_mode=DELETE")
+            db.execute("PRAGMA synchronous=FULL")
             db.execute("BEGIN IMMEDIATE")
             db.execute(f"PRAGMA application_id={_APP_ID}")
             db.execute("PRAGMA user_version=1")
@@ -119,6 +115,38 @@ def _store(directory, *, initialize=False, write=False):
                 content TEXT NOT NULL
             )""")
             db.commit()
+        os.fsync(fd)
+        _publish(temp, target)
+    finally:
+        os.close(fd)
+        temp.unlink(missing_ok=True)
+
+
+def _path(directory, initialize):
+    base = Path(directory)
+    _require(base.is_absolute() and base == base.resolve(), "PrivateDirectoryRequired")
+    if initialize:
+        base.mkdir(mode=0o700, exist_ok=True)
+    info = base.lstat()
+    _require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
+             and stat.S_IMODE(info.st_mode) == 0o700, "PrivateDirectoryRequired")
+    path = base / _FILENAME
+    if initialize and not os.path.lexists(path):
+        _initialize(path)
+    info = path.lstat()
+    _require(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid()
+             and info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == 0o600, "PrivateFileRequired")
+    return path
+
+
+@contextmanager
+def _store(directory, *, initialize=False, write=False):
+    path = _path(directory, initialize)
+    mode = "rw" if write or initialize else "ro"
+    db = sqlite3.connect(path.as_uri() + "?mode=" + mode, uri=True, timeout=2, isolation_level=None)
+    db.row_factory = sqlite3.Row
+    try:
+        db.execute("PRAGMA trusted_schema=OFF")
         _require(db.execute("PRAGMA application_id").fetchone()[0] == _APP_ID
                  and db.execute("PRAGMA user_version").fetchone()[0] == 1, "UnrecognizedStore")
         if write:

@@ -1,11 +1,12 @@
 """Offline integration test. Only disposable binaries and synthetic records are used."""
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,7 @@ from uuid import uuid4
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+import inbox
 from inbox import APP, MANIFEST
 from tandem_aci import CallError, Session
 
@@ -199,7 +201,66 @@ async def interrupted(directory):
         print("PASS client lost before consuming the reply, status recovered without replay")
 
 
+def paused_start():
+    """Only in a disposable child, pause exactly between commit and publication."""
+    publish = inbox._publish
+
+    def gate(temp, target):
+        assert temp.parent == target.parent
+        with closing(sqlite3.connect(temp.as_uri() + "?mode=ro", uri=True)) as db:
+            assert db.execute("SELECT count(*) FROM lists").fetchone()[0] == 0
+        print("ready", flush=True)
+        assert sys.stdin.buffer.readline() == b"publish\n"
+        publish(temp, target)
+
+    inbox._publish = gate
+    with inbox._store(Path.cwd() / "first-start", initialize=True) as db:
+        print(db.execute("SELECT count(*) FROM lists").fetchone()[0], flush=True)
+
+
+@asynccontextmanager
+async def candidate():
+    child = await asyncio.create_subprocess_exec(
+        sys.executable, "-IB", Path(__file__).resolve(), "--paused-start",
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
+    try:
+        assert await asyncio.wait_for(child.stdout.readline(), 6) == b"ready\n"
+        yield child
+    finally:
+        if child.returncode is None:
+            child.kill()
+        await child.wait()
+
+
+async def release(child, expected):
+    stdout, _ = await asyncio.wait_for(child.communicate(b"publish\n"), 6)
+    assert child.returncode == 0 and int(stdout) == expected
+
+
+async def publication():
+    directory = Path.cwd() / "first-start"
+    target = directory / "inbox.sqlite3"
+    async with candidate():
+        # Kill the first initializer before it publishes its fully committed DB.
+        assert not target.exists()
+    assert not target.exists()
+    async with candidate() as first, candidate() as second:
+        assert not target.exists()
+        await release(first, 0)
+        inode = target.stat().st_ino
+        # The losing initializer must open the winner's DB, even if it now
+        # contains changes committed by a separate running ACI provider.
+        async with Session() as client, provider(client, directory) as methods:
+            draft = {"op_id": str(uuid4()), "title": "先写入的清单", "items": ["保留"]}
+            receipt = await client.call_action(methods["create"], draft)
+            await release(second, 1)
+            assert target.stat().st_ino == inode and target.stat().st_nlink == 1
+            assert await client.call_action(methods["get_status"], {"op_id": draft["op_id"]}) == receipt
+    print("PASS interrupted initialization and two simultaneous first starts preserve the winning database")
+
+
 async def exercise():
+    await publication()
     directory = Path.cwd() / "inbox"
     assert not directory.exists()
     console("list", directory, ok=False)
@@ -209,7 +270,7 @@ async def exercise():
     await recovered(directory, draft, old, created)
     await interrupted(directory)
     # This host accepts explicit private stores only. Never initialize a foreign file.
-    for name in ("shared", "foreign", "alias"):
+    for name in ("shared", "foreign", "empty", "alias"):
         location = Path.cwd() / name
         if name == "alias":
             location.symlink_to(directory, target_is_directory=True)
@@ -219,8 +280,10 @@ async def exercise():
                 location.chmod(0o755)
             else:
                 foreign = location / "inbox.sqlite3"
-                foreign.write_bytes(b"untouched")
+                original = b"" if name == "empty" else b"untouched"
+                foreign.write_bytes(original)
                 foreign.chmod(0o600)
+                inode = foreign.stat().st_ino
         proc = await asyncio.create_subprocess_exec(Path.cwd() / "provider", "-IB", SCRIPT,
                                                     "serve", location, stderr=subprocess.PIPE)
         try:
@@ -230,9 +293,10 @@ async def exercise():
             if proc.returncode is None:
                 proc.kill()
                 await proc.wait()
+        if name in ("foreign", "empty"):
+            assert foreign.stat().st_ino == inode and foreign.read_bytes() == original
     assert not (Path.cwd() / "shared/inbox.sqlite3").exists()
-    assert foreign.read_bytes() == b"untouched"
-    print("PASS explicit private location and refusal to overwrite unrelated data")
+    print("PASS private location, existing empty file and unrelated data left untouched")
 
 
 def check(root, binaries):
@@ -288,11 +352,14 @@ sha256="{pin}"
 if __name__ == "__main__":
     if not __debug__:
         sys.exit("This test needs assertions")
-    if sys.argv[1:] in (["--exercise"], ["--drop"]):
+    if sys.argv[1:] in (["--exercise"], ["--drop"], ["--paused-start"]):
         root = Path.cwd()
         assert root.parent == Path("/tmp") and root.name.startswith("aci-inbox-")
         assert Path(sys.executable) == root / "client" and Path(os.environ["XDG_RUNTIME_DIR"]) == root / "XDG_RUNTIME_DIR"
-        asyncio.run(exercise() if sys.argv[1] == "--exercise" else drop_client())
+        if sys.argv[1] == "--paused-start":
+            paused_start()
+        else:
+            asyncio.run(exercise() if sys.argv[1] == "--exercise" else drop_client())
     else:
         path = Path(sys.argv[1] if len(sys.argv) > 1 else os.environ.get(
             "ACI_BIN_DIR", HERE.parents[1] / "target/release")).resolve()
