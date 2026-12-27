@@ -129,10 +129,10 @@ def volume(vm,frame,save,click,chord,original,secondary):
         value=read()
         if value!=f"Volume: {percent/100:.2f} [MUTED]":
             raise RuntimeError(f"Unexpected test level {value}, wanted {percent}%, muted")
-    def proposal(label):
+    def proposal(label,command="把默认输出音量调到 30%"):
         chord("ctrl","shift","k")
         time.sleep(.7)
-        run('printf %s "$1" | wl-copy >/dev/null 2>&1',"把默认输出音量调到 30%")
+        run('printf %s "$1" | wl-copy >/dev/null 2>&1',command)
         chord("ctrl","v")
         chord("ret")
         capture(label,1.8)
@@ -141,11 +141,11 @@ def volume(vm,frame,save,click,chord,original,secondary):
     run('wpctl set-mute @DEFAULT_AUDIO_SINK@ 1; wpctl set-volume @DEFAULT_AUDIO_SINK@ 43%')
     time.sleep(6.3)
     expect(43)
-    proposal("01-cancel")
+    proposal("01-cancel","音量设为一半" if os.environ.get("TANDEM_QA_CN_VOLUME")=="1" else "把默认输出音量调到 30%")
     chord("esc")
     time.sleep(.7)
     expect(43)
-    x,y=proposal("02-preview")
+    x,y=proposal("02-preview","把音量调到百分之三十" if os.environ.get("TANDEM_QA_CN_VOLUME")=="1" else "把默认输出音量调到 30%")
     expect(43)
     click(x,y)
     capture("03-applied",1.7)
