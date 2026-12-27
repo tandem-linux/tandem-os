@@ -44,7 +44,12 @@ check_handoff() {
     ctl exec python3 -B -c '
 import hashlib, json, os, re, sqlite3, sys
 from pathlib import Path
-phase, pair, created, mode = sys.argv[1:]
+phase, pair, created, mode, direct, tag = sys.argv[1:]
+assert direct in ("0","1")
+if direct == "1":
+    assert mode == "goal"
+    if tag != "markdown-created":
+        assert not os.path.lexists(Path.home()/"Documents/Tandem"), "Premature Markdown output"
 settings = Path(".config/tandem/desktop.ini")
 lines = settings.read_text().splitlines() if settings.is_file() else []
 def library(key, default):
@@ -66,6 +71,17 @@ if phase == "empty":
 else:
     doc, = lists
     assert doc["taskInboxRequested"] is True and doc["taskStatus"] == "created"
+    if direct == "1":
+        # Compute the binding from the installed bytes, independently of
+        # discovery and the value persisted by the task controller.
+        sdk = Path("/opt/tandem/sdk/python")
+        files = {"inbox.py":"inbox.py","tandem_aci.py":"tandem_aci.py","provider.py":"markdown_tasks.py"}
+        hashes = {name:hashlib.sha256((sdk/path).read_bytes()).hexdigest() for name,path in files.items()}
+        binding = digest(["org.tandem.Markdown","Markdown 清单",hashes])
+        assert doc["taskChecklistTarget"] == {"id":"org.tandem.Markdown","name":"Markdown 清单","binding":binding}
+        result.update(target="org.tandem.Markdown",binding=binding)
+    else:
+        assert "taskChecklistTarget" not in doc
     names = {"差旅报销-交通凭证.png","差旅报销-住宿凭证.png"}
     if mode == "goal":
         assert not notes, "The selected goal requested a checklist only"
@@ -85,7 +101,9 @@ else:
         assert result["pair_sha256"] == json.loads(pair)["pair_sha256"], "Changed note or checklist"
 store = Path(os.getenv("XDG_DATA_HOME") or Path.home()/".local/share")/"tandem-inbox/inbox.sqlite3"
 rows = []
-if store.exists():
+if direct == "1":
+    assert not os.path.lexists(store), "Unrequested default application opened"
+elif store.exists():
     assert store.is_file() and store.stat().st_mode & 0o777 == 0o600
     with sqlite3.connect(store.as_uri()+"?mode=ro", uri=True) as db:
         rows = db.execute("SELECT op_id,status,version,content,receipt FROM lists").fetchall()
@@ -103,7 +121,7 @@ if phase in ("created","undone"):
 else:
     assert not rows, "Inbox write without explicit confirmation"
 print(json.dumps(result,sort_keys=True))
-' "$phase" "$pair" "$created" "$mode" >"$out/$tag.json"
+' "$phase" "$pair" "$created" "$mode" "${direct_markdown:-0}" "$tag" >"$out/$tag.json"
     echo "PASS $tag $(cat "$out/$tag.json")"
 }
 samples() {

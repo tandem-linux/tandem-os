@@ -122,6 +122,12 @@ if [[ $kind == *-image ]]; then
             test -s qml/TaskGoal.js && test -s qml/GoalReview.qml || exit 1
             grep -q TaskGoal.js qml/LocalAgent.qml
             sha256sum qml/TaskGoal.js qml/GoalReview.qml
+            if grep -q needsApps qml/TaskGoal.js; then
+                test -s qml/ChecklistTarget.js
+                grep -q needsApps qml/LocalAgent.qml
+                grep -q taskChecklistTarget qml/WishStore.qml
+                sha256sum qml/ChecklistTarget.js
+            fi
             if grep -q inbox-switch qml/InboxSheet.qml; then
                 for file in tools/checklist_apps.py sdk/python/{markdown_tasks.py,test_markdown_tasks.py,MARKDOWN_TASKS.md}; do test -s "$file"; done
                 python3 -IB sdk/python/test_markdown_tasks.py

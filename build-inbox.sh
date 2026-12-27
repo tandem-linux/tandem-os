@@ -34,6 +34,9 @@ bash build.sh refresh
 test -s "$app/qml/InboxSheet.qml"
 test -s "$app/tools/inbox_host.py"
 grep -q 'discoverApps(' "$app/InboxSession.h"
+grep -q '"binding",pin' "$app/InboxSession.h"
+test -s "$app/qml/ChecklistTarget.js"
+grep -q 'needsApps' "$app/qml/TaskGoal.js"
 grep -q 'inbox-switch' "$app/qml/InboxSheet.qml"
 for file in RenameSession.h qml/RenameSheet.qml tools/{private_aci,checklist_apps,rename_host,rename_store}.py; do
     test -s "$app/$file"

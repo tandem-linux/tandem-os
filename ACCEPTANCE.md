@@ -2,6 +2,28 @@
 
 本次在 Windows 的 Ubuntu WSL2 环境使用 QEMU 10.2.1 和 KVM，客体为 Debian 13.8 amd64、Linux 6.12.117。虚拟机从 QCOW2 自带的 EXTLINUX、内核及 initramfs 启动。默认没有网卡，未把宿主个人目录映射进虚拟机。测试使用 Qt 生成的示例图和独立写入层。
 
+## 2026-12-27 在助手中指定清单应用
+
+[集成预览版](DEVELOPMENT.md#先看方案)使用 `H:\tandem-linux\vm-preview\debian13-20261227-204609-I9ioiK\tandem.qcow2`，桌面版本 `4.1.0~preview21+vm20261227124619`。Windows 校验了镜像、安装包和工作区内 97 份 QML、脚本及 Python SDK 文件。两个独立写入层均以 KVM 启动，客体报告 `virgl (D3D12 (NVIDIA GeForce GTX 1660 SUPER))`。测试正常关机，写入层通过磁盘检查。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| tandem.qcow2 | `11696fb041c7a8f9d5fe43d2d916d7e574357bbf8fbe77b7d6c5fa675bf1e332` |
+| tandem-desktop-vm.deb | `37f4e8cc2c38d3f2ca228df53e52dc9d87c662990056271146e1a3b9f88af1ce` |
+
+在助手输入「把差旅报销截图保存为 Markdown 清单」。测试用 OCR 核对了方案、读取授权和保存预览上的目标。只允许检索 `/home/tandem/Pictures`。保存本地清单后，检查回执里的应用编号 `org.tandem.Markdown` 和应用绑定摘要。核对页显示输出路径和交通、住宿两项，确认前没有 Markdown 文件。确认后将客体文件与根据已批准清单独立生成的内容逐字节比较。整个过程没有创建手记或默认待办数据库。
+
+证据位于 `H:\tandem-linux\vm-tests` 下的两个目录。
+
+| 测试目录 | 证据 |
+| --- | --- |
+| `goal-image-20261227-204713-HXkYzE90` | `04-goal-plan.png`、`04-read-approval.png`、`06-save-review.png`、`07-saved.png`、`10-markdown-review.png`、`11-markdown-created.png`、`checklist.md` |
+| `handoff-image-20261227-204914-feV29JmP` | 原本机待办流程取消、冷启动、继续上次任务、创建一份副本、重开并归档。回执不变，版本由 1 变为 2，原手记、清单和图片保持不变 |
+
+客体输出 `/home/tandem/Documents/Tandem/049b56bf-76f4-42bb-ae59-8f98d736e451.md`，SHA-256 为 `2f5460acc870aac8fbbef9a863365ae9fe2ef71a57b46899cf3598f18ed18058`。
+
+另在 WSL 的隔离 Wayland 桌面用临时注册目录验证开发者示例「出行备忘」。浅色和深色主题均能按名称找到 `net.example.Travel`、核对后写入两项、重启桌面后按同一回执恢复并归档副本。该应用未预装到上述镜像。第三方应用仍需管理员安装可信软件包，支持范围限于 `tandem.checklist.v1`。
+
 ## 2026-12-27 从桌面选择清单应用
 
 [集成预览版](DEVELOPMENT.md#先看方案)使用 `H:\tandem-linux\vm-preview\debian13-20261227-203558-doLNw1\tandem.qcow2`，桌面版本 `4.1.0~preview21+vm20261227123609`。Windows 复核 96 份 QML、工具和 SDK 文件与工作区相符。镜像内的 Debian 13、KVM 和 VirGL 使用 GTX 1660 SUPER，桌面分辨率 1440 × 900。
