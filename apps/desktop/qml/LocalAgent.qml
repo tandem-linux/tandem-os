@@ -27,9 +27,12 @@ Glass {
     property string feedback: ""
     readonly property bool modelReady: windowActions.localAvailable===true
     readonly property bool imageReady: desk.tasks.available
-    readonly property bool canSubmit: desk.taskCenterEnabled || (modelReady && windowActions.canHost)
+    readonly property bool canSubmit: desk.renameEnabled || desk.taskCenterEnabled || (modelReady && windowActions.canHost)
     property var origin: null
     property double epoch: -1
+    property double renameEpoch: -1
+    readonly property bool renameBound: !!origin && desk.taskView===origin && origin.renameScope &&
+                                        origin.renameEpoch===renameEpoch && !!origin.renameSelection.length
     readonly property bool bound: !!origin && desk.taskView===origin && origin.taskEpoch===epoch &&
                                    !!origin.taskSelection.length
     readonly property bool supported: desk.active && ["files","notes","settings","studio"].indexOf(desk.active.appId)>=0
@@ -46,10 +49,26 @@ Glass {
         }
         desk.openTasks("",origin.taskSelection,output,review)
     }
+    function rename(intent){
+        if(!desk.renameEnabled){feedback="当前无法批量改名，请先结束其他操作。";return}
+        var undo=intent.kind==="rename-undo"
+        if(!undo && !renameBound){
+            feedback="请在「文件」中打开个人目录下的同一个文件夹，重新选中 1 至 32 个普通文件。不能选择隐藏文件、链接或搜索结果。"
+            return
+        }
+        desk.openRename(origin,intent.prefix || "",undo)
+    }
+    function parseRequest(){
+        // Keep one extra character in the field so pasting an overlong mixed
+        // request cannot silently truncate it into a valid command.
+        if(field.text.length>160)return {kind:"reject",error:"请将请求缩短到 160 字以内"}
+        return Intent.route(field.text,Plan.plan)
+    }
     function submit(){
         if(visible && desk.panel==="assistant" && !busy && canSubmit && field.text.trim()){
-            var intent=Intent.route(field.text,Plan.plan)
+            var intent=parseRequest()
             if(intent.kind==="reject"){feedback=intent.error;return}
+            if(intent.kind==="rename" || intent.kind==="rename-undo"){rename(intent);return}
             if(intent.kind==="search" || intent.kind==="selection"){
                 if(!desk.taskCenterEnabled){feedback="任务中心暂不可用，请先结束其他连接";return}
                 if(intent.kind==="selection")forSelection(intent.output,true)
@@ -57,7 +76,7 @@ Glass {
                 return
             }
             if(intent.kind!=="window" || !modelReady || !windowActions.canHost){
-                feedback=modelReady ? windowActions.hostStatus : "当前可离线查找图片、整理手记和清单。窗口助手需要安装本机模型。"
+                feedback=modelReady ? windowActions.hostStatus : "窗口助手需要安装本机模型，请使用下方可离线运行的任务。"
                 return
             }
             if(!supported || desk.stage){
@@ -72,10 +91,11 @@ Glass {
         if(visible){
             origin=desk.taskView
             epoch=origin?origin.taskEpoch:-1
+            renameEpoch=origin?origin.renameEpoch:-1
             granted=false; feedback=""; field.clear()
             field.forceActiveFocus()
         }else{
-            origin=null;epoch=-1
+            origin=null;epoch=-1;renameEpoch=-1
             if(busy && !granted)windowActions.stopHost()
             field.clear()
         }
@@ -115,8 +135,9 @@ Glass {
                 else desk.openTasks()
                 return
             }
-            var intent=Intent.route(field.text,Plan.plan)
-            if(intent.kind==="selection")sheet.forSelection(intent.output,false)
+            var intent=sheet.parseRequest()
+            if(intent.kind==="rename" || intent.kind==="rename-undo")sheet.rename(intent)
+            else if(intent.kind==="selection")sheet.forSelection(intent.output,false)
             else if(intent.kind==="reject")sheet.feedback=intent.error
             else desk.openTasks(intent.kind==="search"?intent.prompt:field.text.trim(),[])
         }
@@ -139,9 +160,12 @@ Glass {
                 id:field
                 objectName:"local-assistant-input"
                 x:14;width:parent.width-108;height:parent.height
-                font.pixelSize:16; padding:0; maximumLength:160;selectByMouse:true
+                font.pixelSize:16; padding:0; maximumLength:161;selectByMouse:true
                 color:desk.ink;selectionColor:desk.accent;placeholderTextColor:desk.muted
-                background:null;placeholderText:sheet.imageReady?(sheet.modelReady?"查找图片、整理手记，或调整窗口":"查找图片、整理手记或清单"):"想怎么整理桌面？"
+                background:null
+                placeholderText:sheet.renameBound || (!sheet.imageReady && desk.renameAvailable) ?
+                    "给选中的文件加上前缀「差旅-」" : sheet.imageReady ?
+                    (sheet.modelReady?"查找图片、整理手记，或调整窗口":"查找图片、整理手记或清单"):"想怎么整理桌面？"
                 Accessible.name:placeholderText
                 onAccepted:sheet.submit()
                 onTextEdited:sheet.feedback=""
@@ -184,12 +208,30 @@ Glass {
                 }
             }
         }
+        Row {
+            id:renameSuggestions
+            x:22;y:126+(sheet.modelReady?38:0)+(sheet.imageReady?38:0)
+            spacing:8;visible:desk.renameAvailable
+            Repeater {
+                model:[["local-rename","所选文件加前缀","给选中的文件加上前缀「差旅-」"],
+                       ["local-rename-undo","撤销上次批量改名","撤销上次批量改名"]]
+                TileButton {
+                    objectName:modelData[0]
+                    height:31;radius:11;px:sheet.width<380?12:13;text:modelData[1];fg:sheet.blue
+                    width:Math.min(implicitWidth,(sheet.width-52)/2)
+                    base:desk.dark ? "#19b9d9ff" : "#12436cb0";over:desk.hover
+                    onClicked:sheet.suggest(modelData[2])
+                }
+            }
+        }
         Caption {
             id:hint
             objectName:"local-assistant-hint"
-            x:24;y:sheet.modelReady && sheet.imageReady?208:170;px:13;height:Math.max(24,implicitHeight);color:desk.muted;width:parent.width-48
+            x:24;y:renameSuggestions.y+(renameSuggestions.visible?44:6);px:13;height:Math.max(24,implicitHeight);color:desk.muted;width:parent.width-48
             elide:Text.ElideNone;wrapMode:Text.Wrap
-            text:sheet.feedback || (sheet.imageReady ?
+            text:sheet.feedback || (desk.renameAvailable && (/前缀|改名/.test(field.text) || (!sheet.imageReady && !sheet.modelReady)) ?
+                "改名只在本机处理。先核对每个文件名，确认后才会修改。":
+                sheet.imageReady ?
                 (sheet.bound?"仅整理选图时，将核对「文件」中选中的 "+sheet.origin.taskSelection.length+" 张图片。":
                 "图片任务由本机解析，读取前需授权，保存前可预览。")+
                 (sheet.modelReady?"窗口指令只把这句话交给离线模型。":""):

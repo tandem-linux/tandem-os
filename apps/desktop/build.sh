@@ -61,6 +61,7 @@ fi
 "$moc" NativeTask.h -o "$tmp/moc_task.cpp"
 "$moc" TaskSession.h -o "$tmp/moc_session.cpp"
 "$moc" InboxSession.h -o "$tmp/moc_inbox.cpp"
+"$moc" RenameSession.h -o "$tmp/moc_rename.cpp"
 for pair in WishStream:wish WeatherNetwork:weather SystemServices:system WidgetsBackend:widgets NotificationService:notifications FileOps:fileops FileSupport:filesupport WindowActions:windows IndexClient:indexclient; do
     "$moc" "${pair%:*}.h" -o "$tmp/moc_${pair#*:}.cpp"
 done

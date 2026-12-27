@@ -120,7 +120,22 @@ Item {
     property string lastId:""
     property var savedDesktop:[]
     property bool ready:false
-    readonly property bool assistantInstalled: windowActions.localAvailable===true || taskRunner.available
+    readonly property var renameChannel:typeof renameSession!=="undefined"?renameSession:null
+    readonly property bool renameAvailable:!!renameChannel && renameChannel.available
+    readonly property bool renameEnabled:renameAvailable && ready && Window.active && !systemServices.locked &&
+        !inWelcome && !requestedPower && !tiles.modalOpen && !windowActions.hosting &&
+        !windowActions.localBusy && !fileOps.busy
+    function openRename(source,prefix,undo){
+        if(!renameEnabled)return
+        if(!undo && (!source || source!==taskView || !source.renameScope ||
+                     !source.renameSelection.length || source.renameSelection.length!==source.selected.length)){
+            toast("请在个人文件夹中重新选中 1 至 32 个普通文件")
+            return
+        }
+        openPanel("rename")
+        if(panel==="rename")renameSheet.begin(source,prefix,undo)
+    }
+    readonly property bool assistantInstalled: windowActions.localAvailable===true || taskRunner.available || renameAvailable
     readonly property bool assistantEnabled: assistantInstalled && !windowActions.hosting && !desk.inWelcome && !systemServices.locked && !desk.requestedPower && !tiles.modalOpen
     readonly property bool taskCenterEnabled: taskRunner.available && !inWelcome && !systemServices.locked && !requestedPower && !tiles.modalOpen && !windowActions.hosting && !windowActions.localBusy
     onTaskCenterEnabledChanged:if(!taskCenterEnabled && panel==="taskCenter")dismiss()
@@ -206,7 +221,7 @@ Item {
     property string message:""
     function toast(text){message=text;messageTimer.restart()}
     function presentBanner(a){
-        if(systemServices.locked||inWelcome||panel==="controls"||panel==="notifications"||panel==="taskCenter")return
+        if(systemServices.locked||inWelcome||panel==="controls"||panel==="notifications"||panel==="taskCenter"||panel==="rename")return
         banner=a;bannerTimer.restart()
     }
     function alert(id,title,text){
@@ -405,7 +420,7 @@ Item {
     function dismiss(){if(panel)forceActiveFocus();panel="";if(menu.visible)menu.hide()}
     function openPanel(which){
         var already=panel===which;dismiss()
-        if(which==="notifications"||which==="controls"||which==="taskCenter"||which==="inbox"){bannerTimer.stop();banner=null}
+        if(which==="notifications"||which==="controls"||which==="taskCenter"||which==="inbox"||which==="rename"){bannerTimer.stop();banner=null}
         if(!already){panel=which;if(which==="search"||which==="launcher")finder.begin();else if(which==="overview")overview.begin()}
     }
     function openWifi() {
@@ -631,6 +646,7 @@ Item {
     LocalAgent {z:170;visible:desk.panel==="assistant"}
     TaskCenter {id:taskSheet;z:170;visible:desk.panel==="taskCenter"}
     InboxSheet {z:170;visible:desk.panel==="inbox"}
+    RenameSheet {id:renameSheet;z:170;visible:desk.panel==="rename"}
     Finder {id:finder;z:170;visible:desk.panel==="search"||desk.panel==="launcher"}
     Overview {id:overview;z:170;visible:desk.panel==="overview"}
     ActivityCenter {id:center;z:175}
@@ -680,7 +696,7 @@ Item {
     Shortcut {sequence:"Alt+Left";onActivated:desk.tile(desk.active,"left")}
     Shortcut {sequence:"Alt+Right";onActivated:desk.tile(desk.active,"right")}
     Shortcut {sequence:"Ctrl+W";onActivated:{
-        if(desk.panel==="taskCenter" || desk.panel==="inbox")desk.dismiss()
+        if(desk.panel==="taskCenter" || desk.panel==="inbox" || desk.panel==="rename")desk.dismiss()
         else if(!desk.active||!desk.active.content||!desk.active.content.closeTab||!desk.active.content.closeTab())desk.close(desk.active)
     }}
     Shortcut {sequence:"Ctrl+Q";onActivated:bridge.exitDesktop()}

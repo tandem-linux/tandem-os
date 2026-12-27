@@ -42,6 +42,7 @@
 #include "IndexClient.h"
 #include "TaskSession.h"
 #include "InboxSession.h"
+#include "RenameSession.h"
 #include "FileOps.h"
 #include <pwd.h>
 #include <unistd.h>
@@ -317,6 +318,9 @@ int main(int argc,char **argv){
     TaskSession taskSession(index,*taskImages);
     InboxSession inboxSession(!args.contains("--fresh") && !args.contains("--aci-windows")
                               && (!inspect || isolated));
+    RenameSession renameSession(system,!args.contains("--fresh") && !args.contains("--aci-windows")
+                                && !args.contains("--agent-workspace") && (!inspect || isolated)
+                                && QGuiApplication::platformName().startsWith("wayland"));
     QQuickView view;
     view.engine()->addImageProvider("task-source",taskImages);
     view.engine()->addImageProvider("native",new NativeThumbnails);
@@ -328,6 +332,7 @@ int main(int argc,char **argv){
     auto ctx=view.rootContext();
     ctx->setContextProperty("taskSession",&taskSession);
     ctx->setContextProperty("inboxSession",&inboxSession);
+    ctx->setContextProperty("renameSession",&renameSession);
     ctx->setContextProperty("windowActions",&actions);
     ctx->setContextProperty("nativeTasks",nativeTasks);
 #ifdef TANDEM_BUILD_MENU
@@ -376,6 +381,7 @@ int main(int argc,char **argv){
 #include "moc_task.cpp"
 #include "moc_session.cpp"
 #include "moc_inbox.cpp"
+#include "moc_rename.cpp"
 #include "moc_weather.cpp"
 #include "moc_system.cpp"
 #include "moc_widgets.cpp"

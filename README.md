@@ -6,6 +6,8 @@ Debian 13 amd64 上的原生桌面环境。C++17 与 Qt Quick 5.15 / QML 负责�
 
 ## 本地开发版 · 任务中心
 
+在普通 Wayland 桌面的「文件」中打开个人文件夹，选中要处理的文件，按 **Ctrl+Shift+K**，选择「所选文件加前缀」。助手会列出原名和新名供核对，确认后才逐个改名。重启后也可以用「撤销上次批量改名」检查并恢复。详见[文件助手](docs/TASKS.md#给所选文件加前缀)。
+
 用 `./build.sh --agent` 构建后按 **Ctrl+Shift+J**，试试「找出差旅报销截图，整理成手记和核对清单」。逐张复核后，可以只存手记、只建清单或同时保存两项。重启后仍可查回执、补建中断的清单和撤销未修改的结果。详见[使用和复验步骤](docs/TASKS.md)。应用开发者可用 [Python SDK](services/aci/sdk/python/README.md) 与 Rust 应用互调和编排多步任务。
 
 也可按 **Ctrl+Shift+K**，在本机助手选择「手记和清单」再点「分析」。在保存的清单中打开「本机待办」，可以逐项核对未完成事项，确认后交给另一个独立应用。重启后能够核对和撤销该副本。详见[待办应用示例](services/aci/sdk/python/INBOX.md)。
@@ -90,7 +92,7 @@ sudo apt install git build-essential pkg-config qtbase5-dev qtdeclarative5-dev \
 apps/desktop/              Qt 应用、窗口交互、资源、应用级测试
 services/aci/              独立 Rust ACI、MCP 和只读接入验证
 services/window-actions/   Rust 窗口与临时相册提议、动作清单和受限桌面管道
-services/file-actions/     自建临时文件的改名、撤销与中断恢复测试
+services/file-actions/     前台批量改名事务与 ACI 宿主测试、原有 C++ 中断恢复实验
 services/indexd/           文件索引及查询服务，内置模式共用同一份 C++ 实现
 services/wish-gateway/     Go 请求代理与流式校验，内嵌 Node.js 本地规则脚本
 workers/semantic/          可选 C++ 推理进程与离线导出工具

@@ -14,6 +14,7 @@ import time
 from activation import Activation
 from task_outputs import check_outputs
 from task_selection import check_selection
+from task_rename import check_rename
 
 BASE = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
@@ -170,6 +171,10 @@ def exercise():
          and run()["files"]["indexed"] >= 4, 60)
     assert run()["files"]["indexRemote"] == args.service
     original = photos()
+    if env.get("TANDEM_WINDOW_TEST") == "isolated":
+        check_rename(run, tap, find, wait, home, capture, sleep_fixture)
+        if os.environ.get("TANDEM_TEST_RENAME_ONLY") == "1":
+            return
     check_selection(run, tap, find, wait, home)
 
     search("查找蓝色鲸鱼标本的截图")

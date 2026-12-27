@@ -21,7 +21,23 @@ FocusScope {
     property var taskSelection:[]
     property int taskEpoch:0
     onTaskSelectionChanged:taskEpoch++
+    // A directory highlight (including back/forward) is never a grant.
+    // Only this foreground pane's explicit selection can bind file versions.
+    property var renameSelection:[]
+    property int renameEpoch:0
+    readonly property bool renameScope:desk.renameEnabled && desk.taskView===v &&
+        visible && !virtualPlace && !hits && !rowsGrant && !!place && !detachedPlace
+    onRenameScopeChanged:if(!renameScope)forgetRename()
+    onPlaceChanged:forgetRename()
+    onRenameSelectionChanged:renameEpoch++
+    function forgetRename(){if(renameSelection.length)renameSelection=[]}
+    Connections {
+        target:systemServices
+        function onTaskSessionInvalidated(){v.forgetRename()}
+    }
     onSelectedChanged:{
+        if(renameSelection.length && (selected.length!==renameSelection.length ||
+            renameSelection.some(function(ref,i){return ref.path!==v.selected[i]})))forgetRename()
         if(!selected.length){photoIds=({});selectionGrant="";selectedProbe=null}
         if(taskSelection.length && (selected.length!==taskSelection.length ||
             taskSelection.some(function(ref,i){return ref.path!==v.selected[i]})))taskSelection=[]
@@ -166,6 +182,28 @@ FocusScope {
         }
         return true
     }
+    function bindRenameFiles(paths,extend){
+        if(!renameScope || desk.panel || loading || error || !paths.length || paths.length>32)return []
+        var refs=[], visibleRows=Object.create(null)
+        shown.forEach(function(row){visibleRows[row.path]=row})
+        for(var i=0;i<paths.length;++i){
+            var path=paths[i], row=visibleRows[path]
+            if(!row || row.link || row.kind==="folder" || fileOps.parent(path)!==place)return []
+            var old=extend?selected.indexOf(path):-1
+            // Never renew an earlier selection when Ctrl/Shift adds a file.
+            if(old>=0){
+                if(!renameSelection[old] || renameSelection[old].path!==path)return []
+                refs.push(renameSelection[old])
+                continue
+            }
+            var ref=desk.renameChannel.bindFile(path)
+            if(!ref || ref.path!==path || !ref.version)return []
+            var info=fileOps.info(path)
+            if(!info.regular || info.size!==row.size || info.modified!==row.modified)return []
+            refs.push({path:ref.path,version:ref.version})
+        }
+        return refs
+    }
     function selectPaths(paths,extend){
         if((rowsGrant&&(!fileIndex.online||rowsGrant!==fileIndex.grantId))||
            (extend&&selected.length&&selectionGrant!==rowsGrant)){
@@ -183,10 +221,12 @@ FocusScope {
             if(!extend||selected.indexOf(key)<0)selectedProbe=makeProbe(key)
         }else selectedProbe=null
         var taskRefs=bindTaskPictures(paths,extend)
+        var renameRefs=bindRenameFiles(paths,extend)
         photoIds=ids
         selectionGrant=paths.length?rowsGrant:""
         selected=paths
         taskSelection=taskRefs
+        renameSelection=renameRefs
     }
     function choose(path,mods){
         var i=shown.findIndex(function(r){return r.path===path})
@@ -314,7 +354,7 @@ FocusScope {
     }
     Connections{
         target:fileSupport
-        function onUpdated(path){if(v.watched===path)debounce.restart()}
+        function onUpdated(path){if(v.watched===path){v.forgetRename();debounce.restart()}}
     }
     Connections{
         target:fileOps
@@ -520,7 +560,8 @@ FocusScope {
                     host.activate(v)
                     dragged=false;down=mapToItem(host,mouse.x,mouse.y)
                     if(!entry.chosen||mouse.modifiers&(Qt.ShiftModifier|Qt.ControlModifier)
-                       ||(mouse.button===Qt.LeftButton && v.selected.length===1 && entry.row.kind==="photo"))
+                       ||(mouse.button===Qt.LeftButton && v.selected.length===1 &&
+                          (entry.row.kind==="photo" || (v.renameScope && !v.renameSelection.length))))
                         v.choose(entry.row.path,mouse.modifiers)
                     if(mouse.button===Qt.RightButton)host.context(true)
                 }

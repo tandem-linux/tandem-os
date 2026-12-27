@@ -60,6 +60,8 @@ jobs:
             cargo test --release --locked
           )
           ./services/file-actions/test.sh
+          python3 -IB services/file-actions/test_store.py
+          python3 -IB services/file-actions/test_host.py
           node workers/wish-model/frames.test.mjs
           for mode in launcher light dark live album; do
             ./apps/desktop/tests/window-actions.sh "$mode"

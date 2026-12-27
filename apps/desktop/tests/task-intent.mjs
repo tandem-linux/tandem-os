@@ -13,6 +13,23 @@ const {plan} = load('TaskPlan')
 const {route} = load('TaskIntent')
 const noPlan = () => assert.fail('Unexpected index planner call')
 
+for (const prefix of ['差旅-', 'Trip2026_', 'A', '甲'.repeat(24)]) {
+    const text = '给选中的文件加上前缀「'+prefix+'」'
+    assert.deepEqual({...route(text,noPlan)}, {kind:'rename',prefix}, text)
+}
+assert.deepEqual({...route('请帮我给当前所选文件加前缀「票据-」。',noPlan)}, {kind:'rename',prefix:'票据-'})
+assert.deepEqual({...route('撤销上次批量改名',noPlan)}, {kind:'rename-undo'})
+for (const text of [
+    ...['', 'A ', '旅 行', '甲'.repeat(25), 'xx:', '../', 'C:\\', '.备份', '「甲」', 'A\nB']
+        .map(prefix => '给选中的文件加上前缀「'+prefix+'」'),
+    '选中文件加前缀差旅-', '给选中的文件加上前缀“差旅-”', '给全部文件加上前缀「差旅-」',
+    '不要给选中的文件加上前缀「差旅-」', '给选中的前两个文件加上前缀「A」',
+    '给选中的文件加上前缀「A」并删除原件', '给选中的文件加上前缀「A」，查找图片',
+    '给选中的文件加上前缀「A」，把文件和手记分屏', '查看窗口并撤销上次批量改名',
+    '给选中的文件加上前缀「A」和「B」', '给文件加前 缀', '撤销上次批量改名？',
+    '撤销上次批量改名并恢复窗口', 'rename all files', '查找图片并批量改名'
+]) assert.equal(route(text,noPlan).kind,'reject',text)
+
 for (const text of [
     '看看当前窗口', '现在都开了哪些窗口？', '列出正在运行的应用', '帮我看看现在打开的窗口',
     '常用应用推荐', '明天什么天气', '把文件和手记并排显示', '帮我把手记与文件左右分屏吧',
@@ -86,4 +103,4 @@ for (const text of [
 }
 assert.equal(route('查找图片', () => ({error:'unsupported'})).kind, 'reject')
 assert.equal(route('查找图片', () => ({query:'图片',searchOnly:false,output:'list'})).kind, 'reject')
-console.log('PASS window handoff, image planning, selected-photo isolation and rejected mixed requests')
+console.log('PASS window handoff, image planning, selected-photo isolation, local rename and rejected mixed requests')

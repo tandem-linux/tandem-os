@@ -101,6 +101,9 @@ FocusScope {
     function canCommand(k){
         if(k==="local"||k==="library")return !notes
         if(archive)return !!older.item&&older.item.canCommand(k)
+        if(k==="prefix" || k==="undo-prefix")
+            return !trash && !view.trash && allow && desk.renameEnabled &&
+                   (k==="undo-prefix" || (view.renameScope && !!view.renameSelection.length))
         if(k==="task" || k==="task-selection")
             return !trash && !view.trash && !overlay && desk.taskCenterEnabled &&
                    (k==="task" || !!view.taskSelection.length)
@@ -129,6 +132,7 @@ FocusScope {
         var r=view.item
         if(k==="task")desk.openTasks(view.query,[])
         else if(k==="task-selection")desk.openTasks("",view.taskSelection)
+        else if(k==="prefix" || k==="undo-prefix")desk.openRename(view,"",k==="undo-prefix")
         else if(k==="back"||k==="forward")view.history(k==="forward")
         else if(k==="up")view.go(fileOps.parent(view.place),view.place)
         else if(k==="search"){field.forceActiveFocus();field.selectAll()}
@@ -340,6 +344,20 @@ FocusScope {
     }
     Menu{
         id:popup;palette.window:desk.paper;palette.text:desk.ink;palette.windowText:desk.ink
+        MenuItem {
+            objectName:"fm-action-prefix";text:"给所选文件加前缀…"
+            visible:desk.renameAvailable&&!fm.trash&&!fm.view.trash&&!!fm.view.selected.length
+            height:visible?implicitHeight:0
+            enabled:visible&&fm.canCommand("prefix")
+            onTriggered:fm.command("prefix")
+        }
+        MenuItem {
+            objectName:"fm-action-undo-prefix";text:"撤销上次批量改名…"
+            visible:desk.renameAvailable&&!fm.trash&&!fm.view.trash
+            height:visible?implicitHeight:0
+            enabled:visible&&fm.canCommand("undo-prefix")
+            onTriggered:fm.command("undo-prefix")
+        }
         MenuItem {
             objectName:"fm-action-task-selection";text:"将所选图片整理成手记…"
             visible:desk.tasks.available&&!fm.trash&&!!fm.view.taskSelection.length

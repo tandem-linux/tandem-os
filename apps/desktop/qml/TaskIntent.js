@@ -3,6 +3,10 @@
 // selection, or stop if a versioned selection is unavailable.
 function reject(reason) { return {kind:"reject",error:reason} }
 
+function validRenamePrefix(value) {
+    return typeof value==="string" && /^[\u3400-\u4dbf\u4e00-\u9fffA-Za-z0-9_-]{1,24}$/.test(value)
+}
+
 // The album assistant also talks about selected photos, and its paired layout
 // names Notes. Preserve these complete commands before parsing a new document.
 // The window assistant still applies its own independent allowlist.
@@ -43,6 +47,15 @@ function route(text,plan) {
     if(/[/\\／＼<>|~]|[A-Za-z][:：]|%2f|%5c|\.\.|路径|网址/i.test(text))
         return reject("请勿输入文件路径或网址。可在文件窗口选中图片，再交给任务中心")
 
+    // Parse before normalising whitespace. Neither an altered prefix nor a
+    // partial command may reach the image planner or the window model.
+    var command=text.trim().replace(/^(?:请)?(?:帮我)?/,"").replace(/。$/,"")
+    if(command==="撤销上次批量改名")return {kind:"rename-undo"}
+    if(/前\s*缀|后\s*缀|改\s*名|重\s*命\s*名|批\s*量\s*命\s*名|rename|prefix/i.test(text)){
+        var rename=/^给(?:当前)?(?:选中的|所选的?|已选的?)文件加上?前缀「([^」]*)」$/.exec(command)
+        if(rename && validRenamePrefix(rename[1]))return {kind:"rename",prefix:rename[1]}
+        return reject("请单独说“给选中的文件加上前缀「差旅-」”或“撤销上次批量改名”。前缀限 1–24 个汉字、英文字母、数字、_ 或 -。")
+    }
     var s=text.trim().replace(/ +/g," ").replace(/([\u3000-\u9fff]) /g,"$1").replace(/ ([\u3000-\u9fff])/g,"$1")
         .replace(/[。！!.]+$/,"").replace(/^(?:请|麻烦)?(?:帮我|给我|帮忙)?/,"").replace(/[吧呗]$/,"")
     var compact=s.replace(/\s/g,"")

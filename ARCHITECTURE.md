@@ -71,6 +71,14 @@ flowchart TD
 
 [本机待办](apps/desktop/tools/inbox_host.py)只从已保存的本地任务清单发起。独立宿主按本次会话发现并核对 `org.example.Inbox` 的三个全局动作。预览前仅按操作编号查状态，确认创建和撤销使用两份独立的内存审批记录。程序退出后可用同一编号查询应用自己的 SQLite 回执。另一份应用数据不随手记和清单的撤销而变动。桌面不会沿用窗口 MCP 的授权，也不会让模型读取待办库。
 
+### 前台文件选区
+
+[RenameSession](apps/desktop/RenameSession.h) 仅在已登录的普通 Wayland 桌面或隔离测试中启用。用户在真实目录中选中文件时，Qt 记录文件和父目录身份。临时对象随窗口、选区和会话失效。确认时再次查询 login1 的会话和电源状态。
+
+[文件宿主](apps/desktop/tools/rename_host.py) 与本机待办共用[启动逻辑](apps/desktop/tools/private_aci.py)。每次复核都启动独立的 UDS 管理器和指定提供方，核对动作清单、签名和注册代次。桌面选区经只读封存的内存文件交给提供方。ACI 客户端仅用本次作用域编号调用 `preview_rename` 或 `latest_rename`，随后需持用户已复核的操作编号，经 Workflow 确认后调用 `rename_selected` 或 `undo_rename`。动作输入没有目录和文件名参数。名称对仅在本次私有会话中回传供用户核对。
+
+写入由[文件事务层](services/file-actions/STORE.md)逐个提交。桌面关闭写入管道时，提供方在下一次文件操作前收到撤权。进程退出后必须重新复核最近一批。临时审批不会跨越重启。
+
 ## 后续演进边界
 
 - **对外预览包分发（不公开主仓源码）**：新增 `tandem-linux/tandem-releases`（零源码，只挂 Releases 产物、校验值、验收说明与 Issues）。
