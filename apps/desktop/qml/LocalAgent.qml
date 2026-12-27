@@ -74,6 +74,15 @@ Glass {
             if(!pair.error)proposal=pair
             return true
         }
+        if(Goal.asksDeliveries(field.text)){
+            if(!Window.active || !sameList())
+                feedback="请先打开要查看的清单，完成编辑后再打开助手。"
+            else if(!desk.deliveries.forList(listRecord))
+                feedback="这份清单还没有保存的交付记录。"
+            else if(!desk.deliveries.showList(listOrigin,listRecord))
+                feedback="清单或记录已变化，请重新核对。"
+            return true
+        }
         if(Goal.needsApps(field.text)){
             if(!desk.inboxEnabled || !desk.inbox.canSwitch || !Window.active){
                 feedback="当前无法查找清单应用。请稍后再试。"

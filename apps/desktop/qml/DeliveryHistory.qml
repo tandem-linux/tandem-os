@@ -14,6 +14,14 @@ Item {
     property var records:[]
     property var link:null
     property var owner:null
+    // Direct access from a live checklist has no receipt selection. In
+    // particular it must never expose the latest unrelated task's actions.
+    property var origin:null
+    readonly property bool direct:!!origin
+    readonly property bool liveOrigin:direct && origin===desk.active && origin.visible &&
+        !origin.closing && !origin.minimized && !origin.parked && origin.space===desk.spaceIndex &&
+        !!owner && origin.appId===owner.id
+    onLiveOriginChanged:if(open && direct && !liveOrigin)close()
     property var pending:null
     property var checks:({})
     readonly property bool open:!!link
@@ -78,13 +86,29 @@ Item {
     }
     function current(){
         return foreground && open && !!owner && !!desk.wishes.savedPayload &&
-            !!desk.tasks.recent && desk.tasks.recent.taskId===link.taskId &&
-            desk.tasks.recent.listId===link.listId && desk.tasks.recent.id===link.id &&
+            (direct ? liveOrigin : !!desk.tasks.recent && desk.tasks.recent.taskId===link.taskId &&
+             desk.tasks.recent.listId===link.listId && desk.tasks.recent.id===link.id) &&
             owner===desk.wishes.records[link.listId] &&
             !desk.wishes.taskEditors.some(function(e){return e.id===link.listId && !!e.editor}) &&
             bridge.read(desk.wishes.storageKey,"")===desk.wishes.savedPayload &&
             bridge.read(key,"[]")===saved &&
             uniqueSource()
+    }
+    function forList(row){
+        return row && targets({taskId:row.taskId,listId:row.id}).length>0
+    }
+    function showList(frame,row){
+        if(!frame || frame!==desk.active || !row || frame.appId!==row.id ||
+           desk.wishes.records[row.id]!==row || !forList(row) ||
+           !Window.active || !desk.inboxEnabled || desk.tasks.busy || open ||
+           (desk.panel && desk.panel!=="assistant"))return false
+        desk.openPanel("taskCenter")
+        if(desk.panel!=="taskCenter")return false
+        owner=row
+        origin=frame
+        link={taskId:row.taskId,id:"",listId:row.id}
+        if(!current()){invalidate();return false}
+        return true
     }
     function show(item){
         if(open || !item || item!==desk.tasks.recent || !targets(item).length)return
@@ -94,9 +118,10 @@ Item {
     }
     function invalidate(){close();desk.toast("清单或记录已变化，请重新核对。")}
     function close(){
-        var stop=!!pending
-        pending=null;checks={};link=null;owner=null
+        var stop=!!pending,leave=direct && desk.panel==="taskCenter"
+        pending=null;checks={};link=null;origin=null;owner=null
         if(stop && channel)channel.stop()
+        if(leave)desk.dismiss()
     }
     function lookup(app){
         if(pending || !open || !validApp(app))return

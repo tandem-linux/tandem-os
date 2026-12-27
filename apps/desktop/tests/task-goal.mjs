@@ -8,7 +8,12 @@ function load(name) {
     vm.runInContext(fs.readFileSync(new URL('../qml/'+name+'.js',import.meta.url),'utf8'),scope,{filename:name+'.js'})
     return scope
 }
-const {propose,needsApps}=load('TaskGoal')
+const {propose,needsApps,asksDeliveries}=load('TaskGoal')
+for (const text of ["这份清单交给了哪些应用？","当前清单交给过哪些应用","请帮我查看当前清单的交付记录。"])
+    assert.equal(asksDeliveries(text),true,text)
+for (const text of [null,"清单","把当前清单交给出行备忘","这份清单交给了哪些应用，再交给其他应用",
+                    "查看当前清单的交付记录\n", "不要查看这份清单的交付记录","查看所有清单的交付记录"])
+    assert.equal(asksDeliveries(text),false,text)
 const {route}=load('TaskIntent')
 const {plan}=load('TaskPlan')
 const caps=Object.freeze({images:true,index:true,selected:2,hasSelection:true,currentList:false,inbox:true})

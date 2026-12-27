@@ -88,15 +88,24 @@ Item {
                 WishButton {text:"取消";onClicked:pane.renaming=false}
                 WishButton {objectName:"wishTaskRename";primary:true;text:"保存";onClicked:pane.saveTitle()}
             }
-            RowLayout {
-                visible:pane.localList;width:parent.width;spacing:10
+            GridLayout {
+                id:deliveryActions
+                visible:pane.localList;width:parent.width;columnSpacing:8;rowSpacing:8
+                columns:width<166?1:width<310?2:3
                 Caption {
+                    Layout.columnSpan:deliveryActions.columns===2?2:1
                     Layout.fillWidth:true;Layout.minimumWidth:0;color:desk.muted;px:12
                     wrapMode:Text.Wrap;elide:Text.ElideNone
                     text:desk.inboxEnabled?"打开本机待办会先按编号核对，确认后才发送未勾选项。清单不会交给模型。":
                          "任务清单仅在本机编辑，不会发送给模型。勾选、添加、改标题或固定后，任务中心将保留这份清单。"
                 }
                 WishButton {
+                    objectName:"wish-deliveries";text:"交付记录"
+                    visible:inboxButton.visible && !!desk.deliveries && desk.deliveries.forList(store.records[pane.appId])
+                    onClicked:desk.deliveries.showList(desk.active,store.records[pane.appId])
+                }
+                WishButton {
+                    id:inboxButton
                     objectName:"wish-inbox";text:"本机待办";primary:true
                     visible:pane.localList && desk.inboxEnabled===true && !pane.renaming && !pane.streaming &&
                             !store.taskEditors.some(function(edit){return edit.id===pane.appId && !!edit.editor})

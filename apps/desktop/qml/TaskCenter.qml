@@ -29,7 +29,8 @@ Glass {
     readonly property string appName: plannedApp?plannedApp.name:"本机待办"
     readonly property bool shortError: phase==="error" && desk.height<370
     readonly property bool deliveryOpen: !!desk.deliveries && desk.deliveries.open
-    readonly property var delivered: hasList && desk.deliveries ? desk.deliveries.targets(recent) : []
+    readonly property var delivered: deliveryOpen ? desk.deliveries.targets(desk.deliveries.link) :
+        hasList && desk.deliveries ? desk.deliveries.targets(recent) : []
     readonly property bool browsing: historyOpen || deliveryOpen
     readonly property bool showReceipt: !browsing && !!recent && (phase==="saved" ||
         inputStage && !boundCount && (!shortError || partial))
@@ -280,7 +281,8 @@ Glass {
         anchors.left:header.left;anchors.right:header.right
         anchors.top:steps.bottom;anchors.topMargin:15;spacing:6
         visible:sheet.deliveryOpen
-        Caption {text:sheet.recent?sheet.recent.name:"";strong:true;px:17;width:parent.width}
+        Caption {text:sheet.deliveryOpen && desk.deliveries.owner ? desk.deliveries.owner.title : ""
+                 strong:true;px:17;width:parent.width}
         Caption {text:"逐个核对已交付的副本。这里只查状态，不会打开或改动内容。"
                  width:parent.width;px:13;wrapMode:Text.Wrap;elide:Text.ElideNone;color:desk.muted}
     }
@@ -294,8 +296,9 @@ Glass {
         model:visible?sheet.delivered:[]
         ScrollBar.vertical:ScrollBar{}
         activeFocusOnTab:true;keyNavigationEnabled:true
-        Keys.onReturnPressed:if(currentItem)desk.deliveries.lookup(currentItem.app)
-        Keys.onEnterPressed:if(currentItem)desk.deliveries.lookup(currentItem.app)
+        // A held Enter may have just submitted the assistant question.
+        Keys.onReturnPressed:if(!event.isAutoRepeat && currentItem)desk.deliveries.lookup(currentItem.app)
+        Keys.onEnterPressed:if(!event.isAutoRepeat && currentItem)desk.deliveries.lookup(currentItem.app)
         delegate:Rectangle {
             id:deliveryRow
             readonly property var app:modelData

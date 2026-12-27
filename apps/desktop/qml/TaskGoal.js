@@ -4,6 +4,12 @@ function blocked(reason) {
     return {question:reason, choices:[]}
 }
 
+// A question about copies already made only needs local delivery metadata.
+function asksDeliveries(text) {
+    if(typeof text!=="string" || /[\r\n]/.test(text))return false
+    return /^(?:请)?(?:帮我)?(?:(?:这份|当前)清单交给(?:了|过)?哪些应用|(?:查看|看看|查询)(?:这份|当前)清单的?交付记录)[?？。]?$/.test(text.trim())
+}
+
 // This guard is intentionally wider than the accepted grammar. Incomplete,
 // negated or unknown destinations must not fall through to a window model.
 function needsApps(text) {

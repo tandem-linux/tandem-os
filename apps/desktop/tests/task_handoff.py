@@ -326,6 +326,28 @@ def check_handoff(run, tap, find, wait, capture, start, stop, inbox):
     wait(lambda: find("inbox-undo"))
     assert not find("inbox-create") and rows() == [row]
     tap("inbox-close")
+    # An open checklist can show its own local delivery log. Opening it
+    # never grants a write session, reads a copy or resumes another task.
+    for via_agent in (False, True):
+        if via_agent:
+            assistant()
+            run("text", text="这份清单交给了哪些应用？")
+            tap("local-assistant-submit")
+        else:
+            tap("wish-deliveries")
+        wait(lambda: find("task-delivery-list"))
+        for ident in (inbox_id, markdown_id):
+            assert find("delivery-status-"+ident)[1] == "尚未核对"
+        assert not any(find(name) for name in ("task-undo","task-open-list","task-authorize",
+                                               "inbox-create","inbox-read-copy","inbox-undo"))
+        tap("delivery-check-"+inbox_id)
+        wait(lambda: find("delivery-status-"+inbox_id)[1]=="副本存在 · 2 项",15)
+        assert find("delivery-status-"+markdown_id)[1] == "尚未核对"
+        capture("delivery-via-"+("agent" if via_agent else "list"))
+        run("key", key=0x01000000)
+        wait(lambda: not run()["panel"])
+        assert run()["active"] == current and rows() == [row] and archived_file.read_bytes()==original_bytes
+    print("PASS direct and assistant delivery history scoped to active list, explicit status only",flush=True)
     stop()
     start()
     check_deliveries({inbox_id:"副本存在 · 2 项", markdown_id:"已归档"})

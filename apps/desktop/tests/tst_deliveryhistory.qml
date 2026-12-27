@@ -7,7 +7,12 @@ Item {
     width:600;height:400
     property string panel:"taskCenter"
     property bool inboxEnabled:true
-    property int active:0
+    property var active:null
+    function openPanel(key){panel=key}
+    function dismiss(){panel=""}
+    function frame(){
+        return {appId:listId,visible:true,closing:false,minimized:false,parked:false,space:spaceIndex}
+    }
     property int spaceIndex:0
     property alias tasks:runner
     property alias wishes:store
@@ -88,6 +93,51 @@ Item {
             history.close()
             compare(history.label(first),"尚未核对")
             compare(JSON.stringify(payload),bridge.raw)
+        }
+        function test_fromList(){
+            desk.panel="assistant"
+            desk.active=frame()
+            var doc=store.records[listId],last=runner.recent
+            // No matching receipt among the 20 most recent tasks.
+            runner.recent=null
+            verify(history.forList(doc))
+            verify(history.showList(desk.active,doc))
+            verify(history.direct && history.current())
+            compare(desk.panel,"taskCenter")
+            compare(broker.calls,0)
+            compare(history.targets(history.link).length,2)
+            history.lookup(second)
+            compare(broker.calls,1)
+            desk.active=frame()
+            tryCompare(history,"open",false)
+            compare(desk.panel,"")
+            compare(broker.stops,1)
+            compare(runner.recent,null)
+            runner.recent=last
+            desk.active=null
+        }
+        function test_directScope(){
+            desk.panel=""
+            desk.active=frame()
+            var doc=store.records[listId]
+            verify(!history.showList(frame(),doc))
+            verify(!history.showList(desk.active,source("created")[listId]))
+            verify(!history.forList({taskId:taskId,id:"generated:task-abc-2"}))
+            compare(desk.panel,"")
+            store.taskEditors=[{id:listId,editor:desk}]
+            verify(!history.showList(desk.active,doc))
+            compare(desk.panel,"")
+            store.taskEditors=[]
+            verify(history.showList(desk.active,doc))
+            history.close()
+            compare(desk.panel,"")
+            store.records=source("changed")
+            verify(history.showList(desk.active,store.records[listId]))
+            store.records=source("undone")
+            verify(!history.open)
+            compare(desk.panel,"")
+            compare(broker.calls,0)
+            desk.active=null
         }
         function test_replacedApp(){
             var changed=Object.assign({},second,{binding:"c".repeat(64)})
