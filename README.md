@@ -1,0 +1,79 @@
+# tandem OS · 本地 Debian 13 虚拟机
+
+[重建 Rust、Python SDK 和 Go 附加组件](BUILD-AGENT.md) · [准备本地模型](model/README.md) · [虚拟机验收记录](ACCEPTANCE.md)
+
+这份开发镜像在 QEMU 中从虚拟硬盘启动 Debian 13 amd64 内核。systemd 通过 PAM 创建普通用户 `tandem` 的 Wayland 会话，再调用项目自带的 `session/start.sh` 进入 Sway 和 Qt 桌面。默认使用 4 个虚拟 CPU、4 GiB 内存和软件渲染。无窗口模式固定为 1440 × 900，GTK 窗口可以随宿主尺寸自动调整。虚拟机没有网卡，也不挂载宿主的文档目录。
+
+## 在 Windows 中使用
+
+本机已在 Ubuntu WSL2 中准备好 QEMU 和构建目录。在此文件所在目录打开 PowerShell 7，运行以下命令之一。
+
+| 命令 | 作用 |
+| --- | --- |
+| `.\vm.ps1 gui` | 用 WSLg 打开图形窗口，从全新的写入层启动 |
+| `.\vm.ps1 stop` | 请求 Debian 正常关机，保留本次写入层 |
+| `.\vm.ps1 resume` | 重新打开上次启动的虚拟机，继续使用其中的文件 |
+| `.\vm.ps1 start` | 无窗口启动一次全新的测试会话 |
+| `.\vm.ps1 resume-headless` | 无窗口恢复上次会话 |
+| `.\vm.ps1 check` | 等待登录完成，检查 logind、Sway、Qt 进程与可见窗口 |
+| `.\vm.ps1 capture` | 保存虚拟屏幕的 PNG，打印 Linux 文件路径 |
+| `.\vm.ps1 info` | 查看运行状态和 KVM 是否启用 |
+| `.\vm.ps1 logs` | 查看桌面服务及普通用户会话的日志 |
+| `.\vm.ps1 exec uname -r` | 在虚拟机内以 `tandem` 用户运行命令 |
+| `.\vm.ps1 key ctrl shift j` | 发送组合键，打开任务中心 |
+| `.\vm.ps1 click 720 450` | 在默认分辨率下单击指定像素 |
+| `.\vm.ps1 smoke` | 自动启动、等待桌面、截图并正常关机 |
+| `.\vm.ps1 task-test` | 从干净写入层热键启动任务中心，保存手记、重启再撤销，记录截图与源文件校验值。要求包含任务组件和样本 |
+| `.\vm.ps1 upgrade /mnt/h/.../tandem-desktop-vm.deb` | 在运行中的本地测试虚拟机内安装可信升级包并重启桌面服务。先保存未完成的工作 |
+
+启动器读取 WSL 默认用户，解析镜像目录后立即切到普通用户，只为这个进程添加 KVM 设备组，不修改账户或设备权限。如果 PowerShell 限制执行脚本，本机 Ubuntu 默认用户的 UID 为 1000，可在此目录直接运行 `wsl.exe -d Ubuntu -u root -- bash launch.sh 1000 gui`。用 `stop` 正常关机。请先关机再切换模式。每次使用 `start`、`gui`、`smoke` 或 `task-test` 都会创建独立写入层，并让 `resume` 指向最新会话。
+
+默认启用项目的 5 分钟锁屏。每份镜像的测试账户使用单独生成的密码，仅保存在构建环境 `/var/tmp/tandem-distro/<镜像目录名>.unlock`，供本机管理员需要时查看。虚拟硬盘一旦重新启动就会自动登录，适合存放演示数据。不要用它存放私人资料。
+
+## 试用任务中心
+
+含 `tandem-tasks` 和 `aci-manager` 的构建支持这个流程。按 **Ctrl+Shift+J**，通过任务中心的索引设置选择 `/home/tandem/Pictures`。该目录里有用项目 Qt 测试工具生成的三张示例图，其中两张含「差旅报销」。索引授权由桌面用户操作，构建脚本不会预先授权目录。
+
+再次打开任务中心，点击「整理差旅报销手记」，确认查找范围，复核原图、预览草稿并确认保存。可以从手记定位原图，或从任务中心撤销创建。开启图片文字识别后，Tesseract 可以提取中英文。按 **Super+Enter** 可在虚拟机中打开终端。
+
+## 镜像和证据
+
+- 在这台电脑上，成品保存在 `H:\tandem-linux\vm\debian13-时间戳-随机后缀\`。每次构建创建新目录。WSL 的 `/var/tmp/tandem-distro/current` 指向最近一次校验成功的构建。
+- `tandem.qcow2` 是独立的 BIOS 启动盘，逻辑容量 8 GiB。相邻的 `SHA256SUMS`、`packages.tsv`、`payload.sha256` 记录镜像校验值、Debian 包版本和应用文件校验值。可在 Linux 中进入镜像目录执行 `sha256sum -c SHA256SUMS`。
+- 每个 `run-*` 目录存放写入层 `session.qcow2`、串口日志和截图。写入层依赖原始镜像的绝对路径，保留会话时请一起保留原始镜像。Windows 启动器的当前会话目录记录在 WSL 用户的 `~/.local/state/tandem-vm/path`。直接以 root 使用 Linux 脚本时，测试状态单独存放于 `/var/tmp/tandem-distro/run`。
+- 测试通道为宿主运行用户私有目录下的 QMP 与 QEMU Guest Agent Unix 套接字。客户机代理本身有管理权限。不要在日志可能记录命令的测试通道中传入密码、令牌或其他敏感信息。
+- `tandem-desktop-vm.deb` 只用于本地测试虚拟机中的应用升级。该包不会更新内核、引导器或外部模型。升级前确认 SHA256SUMS，选择已保存数据的测试会话，在 `upgrade` 后用 `check` 和 `capture` 检查桌面。镜像、运行记录与模型不写入源码目录。
+
+## 在 Ubuntu 或 Debian 重新构建
+
+使用带有 loop 设备、私有挂载命名空间的 amd64 Linux 环境，以 root 身份在本目录中执行。宿主需要近期版本的 Debian 签名密钥和支持 trixie 的 debootstrap。
+
+```bash
+apt-get install --no-install-recommends debootstrap debian-archive-keyring \
+  qemu-system-x86 qemu-system-gui qemu-utils seabios extlinux syslinux-common \
+  e2fsprogs fdisk util-linux rsync openssl python3 ca-certificates wget
+export TANDEM_SOURCE="$(realpath ../tandem-os)"
+bash build.sh bootstrap
+bash build.sh native
+bash build.sh image
+bash vm.sh smoke
+```
+
+- `bootstrap` 用签名校验过的 Debian trixie 仓库建立 Linux 原生文件系统和编译环境，安装 `packages` 中的包。默认使用 Debian 官方源，可用 `DEBIAN_MIRROR` 选择镜像站。此处首次构建使用 `https://mirrors.aliyun.com/debian`。
+- `native` 把原生桌面、索引、会话文件复制进专用根目录，再在 Debian 内编译。仅修改了 QML 或资源时可以使用 `bash build.sh refresh`，它会先检查 C++ 和编译脚本是否有变化。
+- `image` 在独立挂载命名空间中用临时文件创建磁盘分区，安装 EXTLINUX、测试登录单元、桌面应用和示例数据。它检查 ELF 依赖、离屏 QML 加载和 QCOW2 结构，最终核对磁盘校验值。中间的稀疏文件保留在 Linux 文件系统，成功后自动移除。
+- 默认只构建 Qt 桌面及文件索引。打包含 Agent 的镜像前，在安装了 Rust、Go 和 Python 的普通用户环境中运行 `bash stage-agent.sh ~/vm-extras`。脚本会生成 `aci-manager`、`aci-cli`、`aci-mcp`、`tandem-windows`、`tandem-tasks`、`tandem-wish-gateway`、`cli-normalizer` 和 Python SDK。用 `TANDEM_EXTRAS=/home/用户名/vm-extras bash build.sh image` 将它们放到虚拟机的 `/opt/tandem/`。请确认该目录不含私钥或用户配置。启动后用 `.\vm.ps1 exec python3 -B /opt/tandem/sdk/python/check.py /opt/tandem` 核验 Python 与 Rust 互操作。
+- 可选环境变量包括 `TANDEM_BUILD_DIR`（专用 Linux 工作目录）、`TANDEM_VM_DIR`（成品根目录）、`TANDEM_IMAGE`（选择指定 QCOW2 文件）、`TANDEM_SAMPLES=0`（构建时不加示例图）、`TANDEM_TCG=1`（无 KVM 时使用软件模拟）、`TANDEM_BOOT_TIMEOUT`（默认 100 秒）。
+- 如要包含可选的本机模型，在构建时指定 `TANDEM_AI_DIR`，其中包含预先准备好的 Qwen3、独立 Node 和 Python 离线组件。脚本调用 `model/install.sh`，将其安装到 `/opt/tandem-ai`。只有实际安装的镜像才为桌面设置模型环境。使用 `.\vm.ps1 exec /opt/tandem/tools/local-assistant --studio --check` 做推理和生成测试，按 **Ctrl+Shift+K** 使用助手。模型自检不会申请桌面权限。
+- 此镜像供本地开发测试，使用专用普通用户自动登录，未包含 SDDM 或磁盘安装程序。KVM 下的登录、窗口和输入测试不能代替物理 GPU、多屏、电源和实体机安装验收。
+
+## 脱离构建目录运行
+
+镜像内置引导程序、内核、桌面和全部已选组件。将 `tandem.qcow2` 复制到另一台 Linux x86_64 开发机，核对 `SHA256SUMS` 后即可单独启动，无需安装源仓库。以下命令要求普通用户能够访问 KVM，有 GTK 图形会话，宿主已安装支持 zstd 的 QEMU 和 SeaBIOS。保留基础磁盘和写入层的相对位置。
+
+```bash
+qemu-img create -f qcow2 -F qcow2 -b tandem.qcow2 trial.qcow2
+qemu-system-x86_64 -machine q35 -accel kvm -cpu host -m 4096 -smp 4 \
+  -drive file=trial.qcow2,format=qcow2,if=virtio -nic none -display gtk,gl=off \
+  -vga none -device virtio-vga,xres=1440,yres=900 -device qemu-xhci -device usb-tablet
+```

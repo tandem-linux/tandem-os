@@ -1,0 +1,219 @@
+"""Private QEMU monitor and guest-agent client. Never opens a TCP listener."""
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import socket
+import sys
+import time
+import uuid
+
+state, action, *args = sys.argv[1:]
+state = Path(state)
+
+
+class Channel:
+    def __init__(self, name, timeout=10):
+        self.s = socket.socket(socket.AF_UNIX)
+        self.s.settimeout(timeout)
+        self.s.connect(str(state / (name + ".sock")))
+        self.f = self.s.makefile("rwb", buffering=0)
+        if name == "qmp":
+            assert "QMP" in self.read()
+            self.call("qmp_capabilities")
+
+    def read(self):
+        data = self.f.readline()
+        if not data:
+            raise ConnectionError("VM channel closed")
+        return json.loads(data)
+
+    def call(self, name, **kwargs):
+        req = {"execute": name, "id": uuid.uuid4().hex}
+        if kwargs:
+            req["arguments"] = kwargs
+        self.s.sendall(json.dumps(req).encode() + b"\n")
+        while True:
+            result = self.read()
+            if result.get("id") != req["id"]:
+                continue
+            if "error" in result:
+                raise RuntimeError(result["error"])
+            return result["return"]
+
+
+USER_ENV = r"""
+set -eu
+uid=$(id -u tandem)
+runtime=/run/user/$uid
+cd /home/tandem
+if test -r /etc/tandem-ai.env; then
+    set -a
+    . /etc/tandem-ai.env
+    unset TANDEM_WISH_URL
+    set +a
+fi
+display=$(find "$runtime" -maxdepth 1 -type s -name 'wayland-*' -printf '%f\n' | head -1)
+ipc=$(find "$runtime" -maxdepth 1 -type s -name 'sway-ipc.*.sock' | head -1)
+exec runuser -u tandem -- env LANG=C.UTF-8 XDG_RUNTIME_DIR="$runtime" XDG_SESSION_TYPE=wayland \
+    WAYLAND_DISPLAY="$display" SWAYSOCK="$ipc" DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus" "$@"
+"""
+
+HEALTH = r"""
+set -eu
+echo "Debian $(cat /etc/debian_version) | Linux $(uname -r) | $(id -un)"
+test -S "$SWAYSOCK"
+test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+systemctl is-active tandem-vm.service
+session=$(loginctl show-user tandem -p Display --value)
+test -n "$session"
+loginctl show-session "$session" -p Active -p Class -p State -p Type -p Remote -p LockedHint
+test "$(loginctl show-session "$session" -p Type --value)" = wayland
+test "$(loginctl show-session "$session" -p Active --value)" = yes
+pgrep -ax tandem-os
+swaymsg -t get_tree -r | python3 -c '
+import json,sys
+def nodes(n):
+    yield n
+    for c in n["nodes"]+n["floating_nodes"]:
+        yield from nodes(c)
+apps=[n for n in nodes(json.load(sys.stdin)) if n.get("app_id") and n.get("visible")]
+print([(a["name"],a["app_id"],a["rect"]) for a in apps])
+assert any(a["name"] == "tandem OS" or "tandem" in a["app_id"].lower() for a in apps)
+'
+"""
+
+
+def execute(argv, *, user=True):
+    if user:
+        argv = ["/bin/bash", "-c", USER_ENV, "--", *argv]
+    qga = Channel("qga", 4)
+    pid = qga.call("guest-exec", path=argv[0], arg=argv[1:], **{"capture-output": True})["pid"]
+    deadline = time.monotonic() + int(os.environ.get("TANDEM_EXEC_TIMEOUT", "120"))
+    while True:
+        r = qga.call("guest-exec-status", pid=pid)
+        if r["exited"]:
+            break
+        if time.monotonic() > deadline:
+            raise TimeoutError("The guest command is still running")
+        time.sleep(.1)
+    out, err = (base64.b64decode(r.get(k, "")) for k in ("out-data", "err-data"))
+    return r.get("exitcode", 128 + r.get("signal", 0)), out, err
+
+
+def report(result):
+    code, out, err = result
+    sys.stdout.buffer.write(out)
+    sys.stderr.buffer.write(err)
+    sys.exit(code)
+
+
+def check():
+    deadline = time.monotonic() + int(os.environ.get("TANDEM_BOOT_TIMEOUT", "100"))
+    last = None
+    while time.monotonic() < deadline:
+        try:
+            Channel("qga", 2).call("guest-ping")
+            result = execute(["bash", "-c", HEALTH])
+            if result[0] == 0:
+                time.sleep(2)
+                result = execute(["bash", "-c", HEALTH])
+                if result[0] == 0:
+                    report(result)
+            last = (result[1] + result[2]).decode(errors="replace")
+        except (OSError, RuntimeError) as e:
+            last = str(e)
+        time.sleep(1)
+    sys.exit(f"No active Tandem desktop. {last}\nCheck serial.log and 'bash vm.sh logs'.")
+
+
+def upgrade(source):
+    """Copy a trusted, local VM package over the private virtio channel."""
+    guest_path = "/root/tandem-" + uuid.uuid4().hex + ".deb"
+    digest = hashlib.sha256()
+    agent = Channel("qga", timeout=30)
+    with Path(source).open("rb") as src:
+        f = agent.call("guest-file-open", path=guest_path, mode="wb")
+        try:
+            while data := src.read(128 * 1024):
+                digest.update(data)
+                written = agent.call("guest-file-write", handle=f,
+                                     **{"buf-b64": base64.b64encode(data).decode()})
+                if written["count"] != len(data):
+                    raise OSError("Short write on guest disk")
+        finally:
+            agent.call("guest-file-close", handle=f)
+            agent.f.close()
+            agent.s.close()
+    install = r"""
+set -eu
+trap 'unlink "$1"' EXIT
+printf '%s  %s\n' "$2" "$1" | sha256sum -c -
+test "$(dpkg-deb -f "$1" Package)" = tandem-desktop-vm
+test -f /etc/systemd/system/tandem-vm.service
+dpkg --no-act --install "$1"
+systemctl stop tandem-vm
+dpkg --install "$1"
+dpkg --verify tandem-desktop-vm
+systemctl start tandem-vm
+dpkg-query -W tandem-desktop-vm
+"""
+    result = execute(["/bin/bash", "-c", install, "--", guest_path, digest.hexdigest()], user=False)
+    if result[0]:
+        report(result)
+    sys.stdout.buffer.write(result[1])
+    sys.stderr.buffer.write(result[2])
+    check()
+
+
+def main():
+    if action == "upgrade" and len(args) == 1:
+        upgrade(args[0])
+    if action == "exec" and args:
+        report(execute(args))
+    if action == "logs":
+        report(execute(["/usr/bin/journalctl", "-b", "--no-pager", "-n", "100",
+                        "_SYSTEMD_UNIT=tandem-vm.service", "+", "_UID=1000"], user=False))
+    if action == "check":
+        check()
+    qmp = Channel("qmp")
+    if action == "ping":
+        qmp.call("query-status")
+    elif action == "info":
+        print(json.dumps({key: qmp.call("query-" + key) for key in ["status", "kvm"]}))
+    elif action == "stop":
+        try:
+            rc, _, _ = execute(["/usr/bin/systemd-run", "--on-active=1s", "--no-block",
+                                "/usr/bin/systemctl", "poweroff"], user=False)
+            if rc:
+                qmp.call("system_powerdown")
+        except (OSError, RuntimeError):
+            try:
+                qmp.call("system_powerdown")
+            except ConnectionError:
+                pass  # Poweroff can close both sockets before the last response.
+    elif action == "capture":
+        out = Path((state / "path").read_text().strip()) / f"desktop-{time.time_ns()}.png"
+        qmp.call("screendump", filename=str(out), format="png")
+        print(out)
+    elif action == "key" and args:
+        qmp.call("send-key", keys=[{"type": "qcode", "data": k} for k in args])
+    elif action == "click" and len(args) == 2:
+        x, y = map(int, args)
+        if not 0 <= x < 1440 or not 0 <= y < 900:
+            sys.exit("Coordinates outside the default 1440x900 screen")
+        qmp.call("input-send-event", events=[
+            {"type": "abs", "data": {"axis": "x", "value": round(x * 32767 / 1439)}},
+            {"type": "abs", "data": {"axis": "y", "value": round(y * 32767 / 899)}}])
+        time.sleep(.15)
+        for down in (True, False):
+            qmp.call("input-send-event",
+                     events=[{"type": "btn", "data": {"button": "left", "down": down}}])
+            time.sleep(.08)
+    else:
+        sys.exit("Missing command or argument")
+
+
+if __name__ == "__main__":
+    main()

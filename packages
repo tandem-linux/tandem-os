@@ -1,0 +1,5 @@
+linux-image-amd64 systemd-sysv libpam-systemd udev dbus-daemon dbus-user-session dbus-bin initramfs-tools zstd kmod procps iproute2 bash util-linux ca-certificates curl qemu-guest-agent polkitd
+sway swayidle swaylock swaybg grim foot fonts-noto-cjk fonts-dejavu-core libgl1-mesa-dri libegl-mesa0 libgl1 libegl1 libgles2 libglib2.0-bin
+qtwayland5 libqt5svg5 qml-module-qtquick2 qml-module-qtquick-window2 qml-module-qtquick-layouts qml-module-qtgraphicaleffects qml-module-qtquick-controls2 qml-module-qtquick-templates2
+python3 python3-gi python3-venv python3-jsonschema nodejs bubblewrap poppler-utils tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng
+g++ make pkg-config qtbase5-dev qtdeclarative5-dev libsqlite3-dev libssl3t64 libwayland-dev qtbase5-private-dev libgomp1

@@ -1,0 +1,83 @@
+#!/bin/bash
+# Build locally in a private Linux work directory. Run from Linux, including WSL2.
+set -euo pipefail
+cd -- "$(dirname "$0")"
+here=$PWD
+work=${TANDEM_BUILD_DIR:-/var/tmp/tandem-distro}
+src=${TANDEM_SOURCE:-$here/../tandem-os}
+mirror=${DEBIAN_MIRROR:-https://deb.debian.org/debian}
+[[ $(id -u) == 0 ]] || { echo 'Run this build in a disposable Linux environment as root.' >&2; exit 2; }
+[[ $work == /* && $work != / && ! -L $work ]] || exit 2
+install -d -m700 "$work"
+work=$(realpath -e "$work")
+root=$work/root
+[[ ! -L $root ]] || exit 2
+exec 9>"$work/.build.lock"
+flock -n 9 || { echo 'Another build is in progress.' >&2; exit 2; }
+export LC_ALL=C.UTF-8
+in_root() {
+    chroot "$root" env -i HOME=/root LANG=C.UTF-8 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+       DEBIAN_FRONTEND=noninteractive "$@"
+}
+bootstrap() {
+    [[ -f $root/etc/debian_version ]] || debootstrap --arch=amd64 --variant=minbase \
+        --include=ca-certificates --keyring=/usr/share/keyrings/debian-archive-keyring.gpg \
+        trixie "$root" "$mirror"
+    grep -q '^13\.' "$root/etc/debian_version"
+    install -m644 /etc/resolv.conf "$root/etc/resolv.conf"
+    # Stop package postinst scripts from starting daemons during image creation.
+    printf '#!/bin/sh\nexit 101\n' >"$root/usr/sbin/policy-rc.d"
+    chmod 755 "$root/usr/sbin/policy-rc.d"
+    mkdir -p "$root/etc/initramfs-tools"
+    printf '%s\n' virtio_pci virtio_blk virtio_gpu virtio_console ext4 >"$root/etc/initramfs-tools/modules"
+    echo "deb $mirror trixie main" >"$root/etc/apt/sources.list"
+    in_root apt-get -o Acquire::Retries=4 -o Acquire::Languages=none update
+    pkgs=$(cat "$here/packages")
+    export root
+    unshare --mount --propagation private bash -ec '
+        mount -t proc proc "$root/proc"
+        mount -t sysfs -o ro sysfs "$root/sys"
+        mount -t devpts -o newinstance,ptmxmode=0666 devpts "$root/dev/pts"
+        chroot "$root" env -i HOME=/root LANG=C.UTF-8 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=4 install --no-install-recommends -y "$@"
+    ' -- $pkgs
+    in_root dpkg --audit
+    test -s "$root/boot/$(basename "$(readlink "$root/vmlinuz")")"
+    test -s "$root/boot/$(basename "$(readlink "$root/initrd.img")")"
+}
+sync_source() {
+    [[ -f $src/apps/desktop/build.sh && -f $src/services/indexd/FileIndex.cpp ]]
+    install -d "$root/build/tandem-os"/{apps/desktop,services/indexd,platform/session}
+    for rel in apps/desktop services/indexd platform/session; do
+        rsync -rlt --delete --exclude='*.o' --exclude='target/' --exclude='.git/' --exclude='runtime/' \
+            --exclude='tandem-os' --exclude='tandem-indexd' --exclude='__pycache__/' \
+            --chmod=D755,F644 "$src/$rel/" "$root/build/tandem-os/$rel/"
+    done
+    install -D -m644 "$src/workers/semantic/screen-fixture.cpp" "$root/build/screen-fixture.cpp"
+    install -d "$root/build/wish-model"
+    install -m644 "$src"/workers/wish-model/{frames.mjs,planner.mjs} "$root/build/wish-model/"
+}
+native() {
+    sync_source
+    in_root bash -c 'cd /build/tandem-os && bash apps/desktop/build.sh'
+}
+refresh() {
+    local diff
+    for rel in apps/desktop services/indexd; do
+        diff=$(rsync -rcn --delete --out-format='%n' --include='*/' --include='*.cpp' --include='*.h' \
+             --include='build.sh' --exclude='*' "$src/$rel/" "$root/build/tandem-os/$rel/")
+        [[ -z $diff ]] || { echo "C++ inputs changed. Run bash build.sh native first." >&2; exit 1; }
+    done
+    sync_source
+}
+case ${1:-all} in
+    all|bootstrap|native|refresh|image) ;;
+    *) echo "usage: bash build.sh [bootstrap|native|refresh|image|all]" >&2; exit 2;;
+esac
+# Mount temporary kernel interfaces only inside the dedicated namespace.
+if [[ ${1:-all} == all || ${1:-all} == bootstrap ]]; then bootstrap; fi
+if [[ ${1:-all} == all || ${1:-all} == native ]]; then native; fi
+if [[ ${1:-all} == refresh ]]; then refresh; fi
+if [[ ${1:-all} == all || ${1:-all} == image ]]; then
+    export work root here
+    unshare --mount --propagation private bash "$here/image.sh"
+fi

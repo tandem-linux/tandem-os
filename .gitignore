@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.qcow2
+*.raw
+*.deb
+*.log
+*.unlock
+*.gguf
+*.whl
+node_modules/
