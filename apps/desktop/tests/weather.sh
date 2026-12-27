@@ -23,12 +23,15 @@ if [[ -n ${TANDEM_QT_RUNTIME:-} ]]; then
              QML2_IMPORT_PATH="$TANDEM_QT_RUNTIME/qml")
 fi
 if [[ ${1:-} == --live ]]; then
-    proxy=${https_proxy:-${HTTPS_PROXY:-}}
+    proxy=${https_proxy:-${HTTPS_PROXY:-${all_proxy:-${ALL_PROXY:-}}}}
     if [[ -n $proxy ]]; then
-        # The portable client uses the system HTTPS route. Reject credentials,
-        # paths and query strings rather than exposing them to the test.
-        [[ $proxy =~ ^https?://[[:alnum:].-]+(:[0-9]+)?/?$ ]] || { echo "Unsupported proxy" >&2; exit 2; }
-        runtime+=(https_proxy="$proxy")
+        # Forward only an anonymous proxy endpoint and its bypass rules.
+        route='^(https?|socks5h?)://([[:alnum:].-]+|\[[[:xdigit:]:]+\])(:[0-9]+)?/?$'
+        [[ $proxy =~ $route ]] || { echo "Unsupported proxy" >&2; exit 2; }
+        exceptions=${no_proxy:-${NO_PROXY:-}}
+        rules='^[][[:alnum:].,*:/_ -]*$'
+        [[ $exceptions =~ $rules ]] || { echo "Unsupported no_proxy" >&2; exit 2; }
+        runtime+=(https_proxy="$proxy" no_proxy="$exceptions")
     fi
 fi
 cd "$tmp"

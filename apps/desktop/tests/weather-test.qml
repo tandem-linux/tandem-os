@@ -28,7 +28,6 @@ Item {
         property int requests: 0
         property int cancelled: 0
         signal resultReady(int requestId, string body)
-        function useSystemTls() { return true }
         function start(id, lat, lon) {
             requests++
             return (lat===31.2304 && lon===121.4737) || (lat===39.9042 && lon===116.4074)
@@ -90,6 +89,13 @@ Item {
         }
         saved=memory.values[shanghai]
         var writes=memory.writes
+        weatherNetwork=null
+        store.update(true)
+        check(!store.busy && store.status==="缓存" && memory.writes===writes,"backend unavailable")
+        weatherNetwork=productionNetwork
+        store.update(true)
+        check(!store.busy && store.status==="缓存" && memory.writes===writes,"offline backend refused")
+        weatherNetwork=fake
         var invalidResponse=[
             function(d){ d.current.temperature_2m=1e200 },
             function(d){ d.current.is_day=7 },
@@ -153,7 +159,7 @@ Item {
                 if (store.busy) { restart(); return }
                 test.check(store.report.time && memory.writes===1 && store.report.days.length===5,
                            "No current validated Shanghai forecast received")
-                test.stage="Open-Meteo Shanghai, system TLS, five validated days, one in-memory write"
+                test.stage="Open-Meteo Shanghai, "+transportName+", five validated days, one in-memory write"
             } else {
                 test.check(!store.busy && store.status==="缓存" && store.report.temp===12.5,"timeout fallback")
                 store.update(true)
