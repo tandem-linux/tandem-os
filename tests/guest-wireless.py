@@ -1,8 +1,12 @@
 """Control Center on two synthetic radios in lab-lock's offline SDDM fixture."""
+import base64
+from contextlib import closing
 import os
 from pathlib import Path
 import re
 import runpy
+import secrets
+import string
 import time
 
 
@@ -75,17 +79,102 @@ RADIOS = r"""
 """
 
 
-def exercise(vm, frame, save, click, chord):
+def configure_personal(vm, tmp):
+    # Use only a fresh fixture. Do not pass it in argv, return it from the
+    # guest, or include it in errors or screenshots.
+    sample = "".join(secrets.choice(string.ascii_lowercase) for _ in range(20))
+    setup = BASE+RADIOS+r"""
+        umask 077
+        IFS= read -r sample
+        [[ $sample =~ ^[a-z]{20}$ ]]
+        cat >"$tmp/ap.conf" <<EOF
+ctrl_interface=$tmp
+p2p_disabled=1
+freq_list=2412
+ap_scan=2
+network={
+    ssid="MAPLE"
+    mode=2
+    frequency=2412
+    key_mgmt=WPA-PSK
+    proto=RSN
+    pairwise=CCMP
+    psk="$sample"
+}
+EOF
+    """
+    agent = vm["Channel"]("qga")
+    with closing(agent.s), closing(agent.f):
+        task = agent.call("guest-exec", path="/bin/bash", arg=["-euc", setup, "--", tmp],
+                          **{"input-data":base64.b64encode((sample+"\n").encode()).decode(),
+                             "capture-output":False})
+        deadline = time.monotonic()+10
+        while time.monotonic() < deadline:
+            result = agent.call("guest-exec-status", pid=task["pid"])
+            if result.get("exited"):
+                if result.get("exitcode") == 0:
+                    return sample
+                break
+            time.sleep(.1)
+    raise RuntimeError("Could not configure the disposable WPA2 radio")
+
+
+# Inspect the compositor through the guest user's bus environment. The test
+# never launches, moves or focuses an agent window. Return only opaque IDs.
+SURFACE = r"""
+python3 -IB - <<'PY'
+import json,os,subprocess
+from pathlib import Path
+def visit(node):
+    if node.get("pid"):
+        yield node
+    for child in node.get("nodes",[])+node.get("floating_nodes",[]):
+        yield from visit(child)
+def exe(node):
+    return os.path.realpath("/proc/%d/exe"%node["pid"])
+def check():
+    windows=list(visit(json.loads(subprocess.check_output(
+        ["/usr/bin/swaymsg","-r","-t","get_tree"],timeout=3))))
+    desktops=[n for n in windows if exe(n)=="/opt/tandem/tandem-os"]
+    if len(desktops)!=1:
+        return
+    desktop=desktops[0]
+    visible=[n for n in windows if n.get("visible") and n is not desktop]
+    identity="%d:%d"%(desktop["pid"],desktop["id"])
+    if not visible and desktop.get("focused") and desktop.get("visible") and desktop.get("fullscreen_mode")==1:
+        return identity
+    if len(visible)!=1 or desktop.get("focused"):
+        return
+    agent=visible[0]
+    if (not agent.get("focused") or agent.get("app_id")!="nm-applet" or exe(agent)!="/usr/bin/nm-applet"
+            or any(n.get("focused") and n is not agent for n in windows)):
+        return
+    proc=Path("/proc")/str(agent["pid"])
+    if proc.stat().st_uid!=os.getuid() or (Path("/proc")/str(desktop["pid"])).stat().st_uid!=os.getuid():
+        return
+    parent=next(line for line in (proc/"status").read_text().splitlines() if line.startswith("PPid:"))
+    if int(parent.split()[1])==desktop["pid"]:
+        return identity+":%d:%d"%(agent["pid"],agent["id"])
+try:
+    print(check() or "")
+except FileNotFoundError:
+    pass
+PY
+"""
+
+
+def exercise(vm, frame, save, click, chord, lock_during_prompt):
     require_fixture(vm)
+    personal = os.environ.get("TANDEM_QA_WIFI_PERSONAL") == "1"
+
     def guest(script, *args):
-        # The synthetic guest's test script has no credentials. Report only
-        # which fixture assertion failed, without dumping device inventories.
+        # Report only which fixture assertion failed, not guest output.
         guard = 'set -E; trap \'echo "fixture:$LINENO" >&2\' ERR\n'
         code, out, err = vm["execute"](["/bin/bash","-euc",guard+script,"--",*args], user=False)
         if code:
             lines = [int(n)-2 for n in re.findall(rb"fixture:(\d+)",err)]
             failed = [script.splitlines()[n].strip() for n in lines if 0 <= n < len(script.splitlines())]
-            if args and re.fullmatch(r"/run/tandem-qa-wifi-[A-Za-z0-9]{8}",args[0]):
+            if not personal and args and re.fullmatch(r"/run/tandem-qa-wifi-[A-Za-z0-9]{8}",args[0]):
                 _, info, _ = vm["execute"](["/bin/bash","-c",r"""
                     tag=${1##*/}
                     if test -e "$1/devices"; then
@@ -99,7 +188,26 @@ def exercise(vm, frame, save, click, chord):
             raise RuntimeError("Radio fixture failed "+str(code)+" "+str(failed[:2]))
         return out.decode().strip()
     helpers = runpy.run_path("tests/guest-review.py")["desktop_checks"]
-    _, capture, verify_text, _, _ = helpers(vm, frame, save, click, chord, "wireless")
+    run, capture, verify_text, _, _ = helpers(vm, frame, save, click, chord, "wireless")
+
+    def wait_surface(desktop=None, dialog=False):
+        deadline = time.monotonic()+12
+        while time.monotonic() < deadline:
+            token = run(SURFACE)
+            if dialog:
+                if re.fullmatch(re.escape(desktop)+r":\d+:\d+", token):
+                    return token
+            elif re.fullmatch(r"\d+:\d+", token) and (not desktop or token == desktop):
+                return token
+            time.sleep(.2)
+        raise RuntimeError("Expected focused system Wi-Fi dialog" if dialog else "Desktop did not return to fullscreen")
+
+    if personal:
+        guest(BASE+r"""
+            grep -Fxq 'TANDEM_WIFI_AGENT=1' /etc/tandem-vm-login.conf
+            test -x /usr/bin/nm-applet
+        """)
+        desktop = wait_surface()
     tmp = guest(BASE+r"""
         test "$(ls /sys/class/net)" = lo
         test ! -d /sys/module/mac80211_hwsim
@@ -135,12 +243,18 @@ def exercise(vm, frame, save, click, chord):
                 (( flags & 4 ))  # NM_SETTINGS_CONNECTION_FLAG_VOLATILE
                 perms=$(nmcli -e no -g connection.permissions connection show path "$profile")
                 [[ $perms == user:tandem || $perms == user:tandem: ]]
+                if [[ $2 == personal ]]; then
+                    test "$(nmcli -g connection.autoconnect connection show path "$profile")" = no
+                    test "$(nmcli -g 802-11-wireless-security.key-mgmt connection show path "$profile")" = wpa-psk
+                    secret_flags=$(nmcli -g 802-11-wireless-security.psk-flags connection show path "$profile")
+                    [[ $secret_flags == 2 || $secret_flags == "2 ("*")" ]]
+                fi
                 printf '%s\n' "$profile" > "$tmp/profile"
                 echo "$radio $state $scan active"
             else
                 echo "$radio $state $scan $active"
             fi
-        """, tmp).split()
+        """, tmp, "personal" if personal else "open").split()
 
     def wait_for(label, test, seconds=16):
         deadline = time.monotonic()+seconds
@@ -154,6 +268,8 @@ def exercise(vm, frame, save, click, chord):
                 print("PASS", label, "WirelessEnabled", radio, "state", state, "LastScan", scan, flush=True)
                 return int(scan)
             time.sleep(.45)
+        if personal:
+            raise RuntimeError("NetworkManager did not confirm "+label)
         capture("before-cleanup",.1)
         print(guest(BASE+RADIOS+r"""
             journalctl --no-pager -o cat -b -u NetworkManager -u systemd-networkd -u "$tag.service" -n 24
@@ -162,6 +278,25 @@ def exercise(vm, frame, save, click, chord):
 
     def disconnected(radio, state, scan, active):
         return radio == "true" and state == "30" and active == "/"
+
+    def verify_prompt():
+        token = wait_surface(desktop, dialog=True)
+        # Only the currently activating connection to our own second hwsim
+        # radio can receive fixture input, even on a delayed dialog.
+        guest(BASE+RADIOS+r"""
+            read -r dev sta ap < "$tmp/devices"
+            ac=$(get "$dev" .Device ActiveConnection)
+            test "$ac" != /
+            test "$(get "$ac" .Connection.Active State)" = 1
+            point=$(get "$ac" .Connection.Active SpecificObject)
+            test "$point" != /
+            test "$(get "$point" .AccessPoint Ssid)" = '5 77 65 80 76 69'
+            test "$(get "$point" .AccessPoint HwAddress | tr A-F a-f)" = "$(cat /sys/class/net/"$ap"/address)"
+            (( $(get "$point" .AccessPoint RsnFlags) & 256 ))
+        """, tmp)
+        if run(SURFACE) != token:
+            raise RuntimeError("System Wi-Fi dialog changed during verification")
+        return token
 
     try:
         guest(BASE+r"""
@@ -194,9 +329,11 @@ def exercise(vm, frame, save, click, chord):
             printf '%s %s %s\n' "${wifi[0]}" "$sta" "$ap" > "$tmp/devices"
         """, tmp)
         wait_for("managed simulated station", disconnected)
-        guest(BASE+RADIOS+r"""
-            read -r dev sta ap < "$tmp/devices"
-            cat > "$tmp/ap.conf" <<EOF
+        if personal:
+            sample = configure_personal(vm, tmp)
+        else:
+            guest(BASE+RADIOS+r"""
+                cat > "$tmp/ap.conf" <<EOF
 ctrl_interface=$tmp
 p2p_disabled=1
 freq_list=2412
@@ -208,6 +345,9 @@ network={
     key_mgmt=NONE
 }
 EOF
+            """, tmp)
+        guest(BASE+RADIOS+r"""
+            read -r dev sta ap < "$tmp/devices"
             systemd-run --quiet --unit="$tag" --collect --service-type=exec -p RuntimeMaxSec=180 \
                 /usr/sbin/wpa_supplicant -Dnl80211 -i "$ap" -c "$tmp/ap.conf"
             for _ in {1..30}; do
@@ -272,8 +412,40 @@ EOF
         capture("02-scan", 1.2)
         verify_text("1044,264 230x30", "MAPLE", psm=7)
         click(1353, 291)
+        if personal:
+            verify_prompt()
+            # Check the translated label in memory before any fixture input.
+            verify_text("434,325 572x250", "密码", "chi_sim", 6)
+            print("PASS localized system password prompt", flush=True)
+            chord("esc")
+            wait_for("cancelled without a connection", disconnected)
+            wait_surface(desktop)
+            guest(BASE+RADIOS+r"""
+                read -r dev sta ap < "$tmp/devices"
+                test "$(get "$dev" .Device ActiveConnection)" = /
+            """, tmp)
+            print("PASS cancelled system prompt, disconnected, original fullscreen desktop", flush=True)
+            time.sleep(.8)
+            verify_text("1044,264 230x30", "MAPLE", psm=7)
+            click(1353, 291)
+            token = verify_prompt()
+            # On Wayland the password entry can lack initial keyboard focus.
+            # Explicitly click the empty input, away from its reveal control.
+            click(703, 472)
+            # Never capture the agent window, including failed submissions.
+            for key in sample:
+                if run(SURFACE) != token:
+                    raise RuntimeError("System Wi-Fi dialog lost focus")
+                chord(key)
+            del key, sample
+            if run(SURFACE) != token:
+                raise RuntimeError("System Wi-Fi dialog changed before submission")
+            chord("ret")
         wait_for("MAPLE, volatile profile, DHCP 192.0.2.10/24",
                  lambda r, s, _, a: (r, s, a) == ("true", "100", "active"), 32)
+        if personal:
+            wait_surface(desktop)
+            print("PASS WPA2, NOT_SAVED, autoconnect disabled, original fullscreen desktop", flush=True)
         capture("03-connected", 1.6)
         verify_text("1094,139 216x36", "MAPLE", psm=7)
         click(1353, 291)
@@ -292,6 +464,25 @@ EOF
         click(1357, 158)
         wait_for("Wi-Fi on without auto-join", disconnected)
         capture("06-on")
+        if personal:
+            def check_locked():
+                wait_for("abandoned pending activation when locked", disconnected)
+                guest(BASE+RADIOS+r"""
+                    read -r dev sta ap < "$tmp/devices"
+                    test "$(get "$dev" .Device ActiveConnection)" = /
+                    if pgrep -xu tandem nm-applet >/dev/null; then exit 1; fi
+                """,tmp)
+            before = wait_for("station ready for second scan",disconnected)
+            click(1363,216)
+            wait_for("new scan before external lock",lambda r,s,n,a:n>before and disconnected(r,s,n,a))
+            time.sleep(1.6)
+            verify_text("1044,264 230x30", "MAPLE", psm=7)
+            click(1353,291)
+            verify_prompt()
+            lock_during_prompt(check_locked)
+            wait_surface(desktop)
+            wait_for("still disconnected after unlock",disconnected)
+            print("PASS no dialog on return, authenticated desktop fullscreen",flush=True)
         chord("esc")
     finally:
         guest(r"""

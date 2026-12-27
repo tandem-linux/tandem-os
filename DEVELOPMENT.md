@@ -80,6 +80,37 @@ for mode in '' gpu; do
 done
 ~~~
 
+### 加密热点与本机助手开关
+
+登录版构建命令可加 `TANDEM_WIFI_AGENT=1`。此选项要求 `TANDEM_VM_LOGIN=sddm` 和 `TANDEM_DESKTOP_SERVICES=1`，用 Debian 的 `network-manager-applet` 显示系统密码框。构建时指定 `mate-polkit` 满足依赖，会话不自动启动它，也不修改授权策略。默认虚拟机仍无网卡。
+
+从控制中心进入「无线网络」，扫描并选择加密热点。先确认系统窗口中的网络名称，再点密码框输入并按回车，或按 Esc 放弃。桌面接收连接状态，口令交给系统处理。这是本次用户的临时连接。断开后不会自动重连。
+
+在「设置 → 账户与登录 → 管理」中可以关闭或重新开启「本机助手与新图片任务」。关闭时 **Ctrl+Shift+J** 仍可查看和撤销已有结果。重新开启后请重新选图。旧的文件索引授权和外部窗口访问各自管理。
+
+下方使用包含测试组件的独立基盘，重建后替换路径和摘要。无线实验只用本次生成的热点数据。输入前核验模拟网卡、连接、系统对话框的进程和焦点。省略最后的 `gpu` 参数可改用软件渲染。
+
+~~~bash
+disk=/mnt/h/tandem-linux/vm-login/debian13-20261228-034850-HhK8Uf/tandem.qcow2
+digest=b59cbfa6d8fa9a8d807cb9991b018bddb5d9fe0b1ecb52bec4dbd4d501650dc2
+sudo env TANDEM_QA_DESKTOP=wireless TANDEM_QA_WIFI_PERSONAL=1 \
+    bash tests/lab-lock.sh "$disk" "$digest" gpu
+sudo env TANDEM_QA_DESKTOP=planning bash tests/lab-lock.sh "$disk" "$digest" gpu
+~~~
+
+### 蓝牙设备的单独断开
+
+在控制中心点蓝牙详情和「扫描」，找到已连接的设备后点「断开」。此操作会中断这个设备的所有蓝牙服务，保留配对记录和适配器电源。设备变化时需要重新扫描。
+
+蓝牙实验使用专门的 SDDM 测试构建目录。构建时添加 `TANDEM_TEST_BLUEZ=1` 安装 `bluez-test-tools`，常规镜像无需安装。测试在无网卡且没有既有控制器的临时客体内运行。它用 btvirt 建立两个双模虚拟控制器，用一个未配对的模拟低功耗设备测试扫描与连接。默认验证 BlueZ 服务，额外设置 `TANDEM_QA_BT_PANEL=1` 才会操作图形面板。仅测试机临时控制器使用别名 MAPLE。
+
+~~~bash
+disk=/mnt/h/tandem-linux/vm-login/debian13-20261228-035702-uDuTfh/tandem.qcow2
+digest=79a087c15f20c497422179748370dabbebba32e75184b48a9577e8f179f14bec
+sudo env TANDEM_QA_DESKTOP=bluetooth TANDEM_QA_BT_PANEL=1 \
+    bash tests/lab-lock.sh "$disk" "$digest" gpu
+~~~
+
 ### 账户与登录
 
 登录后从 Dock 打开「设置」，点「账户与登录」右侧的「管理」。这里可以修改当前本机用户的密码，或把自动锁屏设为 1、5、15 分钟。当前时限和下次登录时限会分别显示。**Ctrl+Q** 或品牌菜单中的「注销…」都要明确确认。按 **Esc** 可以返回，回车不会直接注销。

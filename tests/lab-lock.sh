@@ -90,7 +90,7 @@ if [[ ${TANDEM_QA_SAVE_COPY:-0} == 1 ]]; then
 fi
 if [[ -n ${TANDEM_QA_DESKTOP:-} ]]; then
     [[ $TANDEM_VM_LOGIN == sddm && ${TANDEM_QA_USB:-0} == 0 && -z ${TANDEM_QA_SHARE:-} &&
-       ${TANDEM_QA_REVIEW:-0} == 0 && $TANDEM_QA_DESKTOP =~ ^(notices|audio|calendar|reminder|refresh|followup|pause|files|layout|intent|account|manual|wireless|terminal)$ &&
+       ${TANDEM_QA_REVIEW:-0} == 0 && $TANDEM_QA_DESKTOP =~ ^(notices|audio|calendar|reminder|planning|refresh|followup|pause|files|layout|intent|account|manual|wireless|bluetooth|terminal)$ &&
        ( $TANDEM_QA_DESKTOP != pause || -s ${image%/*}/vm-pause.sha256 ) &&
        ( $TANDEM_QA_DESKTOP != refresh || $TANDEM_VM_GPU == 1 ) &&
        -f tests/guest-$TANDEM_QA_DESKTOP.py ]] ||
@@ -625,15 +625,30 @@ if suite=="pause":
     sys.exit(0)
 if suite:
     # A dedicated feature run shares only the fresh login fixture.
-    require(suite in ("review","audio","calendar","notices","reminder","refresh","followup","files","layout","intent","account","manual","wireless","terminal"),"Unknown feature test")
+    require(suite in ("review","audio","calendar","notices","reminder","planning","refresh","followup","files","layout","intent","account","manual","wireless","bluetooth","terminal"),"Unknown feature test")
     try:
         exercise=runpy.run_path("tests/guest-"+suite+".py")["exercise"]
-        if suite=="reminder":
+        if suite in ("reminder","planning"):
             exercise(vm,frame,save,click,chord,lambda:login_again(original))
         elif suite=="manual":
             exercise(vm,frame,save,click,chord,lambda:login_again(original),send)
         elif suite=="wireless":
-            exercise(vm,frame,save,click,chord)
+            def lock_during_prompt(check):
+                guest('loginctl lock-session "$(loginctl show-user tandem -p Display --value)"')
+                wait_frame("wireless-lock",lambda p:empty(p) and not alert(p),12,keep=False)
+                pid=locker()
+                require(pid and original==session(),"expected a native lock before checking Wi-Fi")
+                check()
+                require(pid==locker() and original==session(),"wireless prompt disturbed the lock")
+                type_keys(fixture)
+                wait_frame("wireless-masked",lambda p:dots(p,len(fixture)),keep=False)
+                chord("ret")
+                deadline=time.monotonic()+15
+                while locker():
+                    require(time.monotonic()<deadline,"locked wireless test did not return")
+                    time.sleep(.2)
+                time.sleep(1)
+            exercise(vm,frame,save,click,chord,lock_during_prompt)
             require(original==session(),"wireless controls changed the desktop session")
         elif suite=="account":
             def rotate():
@@ -681,7 +696,7 @@ if suite:
             exercise(vm,frame,save,click,chord,**extra)
             require(original==session(),suite+" changed the desktop session")
     except Exception:
-        if suite!="account":
+        if suite!="account" and not (suite=="wireless" and os.environ.get("TANDEM_QA_WIFI_PERSONAL")=="1"):
             save(suite+"-unexpected",frame())
         raise
     if gpu:

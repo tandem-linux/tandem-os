@@ -50,6 +50,18 @@ install_packages() {
 }
 extras() {
     local -a optional=()
+    if [[ ${TANDEM_TEST_BLUEZ:-0} == 1 ]]; then
+        [[ ${TANDEM_VM_LOGIN:-} == sddm && ${TANDEM_DESKTOP_SERVICES:-0} == 1 ]] ||
+            { echo 'The Bluetooth fixture needs SDDM and desktop services.' >&2; exit 2; }
+        optional+=(bluez-test-tools)
+    fi
+    if [[ ${TANDEM_WIFI_AGENT:-0} == 1 ]]; then
+        [[ ${TANDEM_VM_LOGIN:-} == sddm && ${TANDEM_DESKTOP_SERVICES:-0} == 1 ]] ||
+            { echo 'The Wi-Fi dialog needs SDDM and desktop services.' >&2; exit 2; }
+        # Pick a small provider for the packaging dependency. The Tandem
+        # session starts only nm-applet and leaves polkit policy unchanged.
+        optional+=(network-manager-applet mate-polkit)
+    fi
     if [[ ${TANDEM_VM_LOGIN:-} == sddm ]]; then
         optional+=(sddm locales qt6-wayland qt6-qpa-plugins qml6-module-qtquick-controls
                    qml6-module-qtquick-window qml6-module-qtquick-layouts
