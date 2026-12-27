@@ -44,13 +44,15 @@ struct Receiver {
     FrameDamage damage;
     QImage screen;
 
-    void step(const char *name, const QImage &image, const QRect &reported,
+    int step(const char *name, const QImage &image, const QRect &reported,
               bool reset = false, bool expectLocal = false) {
         ++frames;
         const bool full = reset || screen.isNull() || screen.size() != image.size()
                           || screen.format() != image.format();
         const bool unchanged = !full && samePixels(screen, image);
-        const QRect patch = damage.update(image, reported, reset);
+        const auto rects = damage.update(image, reported, reset);
+        QRect patch;
+        for (const auto &part:rects) patch|=part;
         auto fail = [&](const char *why) {
             std::fprintf(stderr,
                 "Frame %d (%s), %dx%d format=%d stride=%d, report=(%d,%d %dx%d), "
@@ -61,18 +63,22 @@ struct Receiver {
             std::exit(EXIT_FAILURE);
         };
         if (image.isNull()) fail("invalid fixture");
-        if (full && patch != image.rect()) fail("expected a complete frame");
+        if (rects.size()>4) fail("too many patches");
+        if (full && (patch != image.rect() || rects.size()!=1)) fail("expected a complete frame");
         if (unchanged && !patch.isEmpty()) fail("unchanged pixels produced a patch");
         if (!unchanged && patch.isEmpty()) fail("missing pixel update");
         if (expectLocal && patch == image.rect()) fail("one pixel caused a full refresh");
-        if (!patch.isEmpty()) {
-            if (!image.rect().contains(patch)) fail("patch outside image");
-            if (full) screen = QImage(image.size(), image.format());
-            for (int y = patch.top(); y <= patch.bottom(); ++y)
-                std::memcpy(screen.scanLine(y) + 4 * patch.left(),
-                            image.constScanLine(y) + 4 * patch.left(), 4 * patch.width());
+        if (full) screen = QImage(image.size(), image.format());
+        for (const auto &part:rects) {
+            if (part.isEmpty() || !image.rect().contains(part)) fail("patch outside image");
+            if (part.x()%16 || part.y()%16 || (part.width()%16 && part.right()!=image.width()-1)
+                || (part.height()%16 && part.bottom()!=image.height()-1)) fail("JPEG sampling grid");
+            for (int y = part.top(); y <= part.bottom(); ++y)
+                std::memcpy(screen.scanLine(y) + 4 * part.left(),
+                            image.constScanLine(y) + 4 * part.left(), 4 * part.width());
         }
         if (!samePixels(screen, image)) fail("receiver differs from the source");
+        return rects.size();
     }
 };
 
@@ -102,7 +108,12 @@ void exercise(QImage::Format format) {
     }
     s.toggle(1, 1, 0x100);
     s.toggle(w - 2, h - 2, 0x10000);
-    rx.step("distant changes", s.image, QRect(1, 1, w - 2, h - 2));
+    if (rx.step("distant changes", s.image, QRect(1, 1, w - 2, h - 2))!=2) std::abort();
+    s.toggle(2,43);
+    s.toggle(w-3,43);
+    if (rx.step("distant changes on one line",s.image,all)!=2) std::abort();
+    for(int k=0;k<5;++k)s.toggle(10,k*100);
+    if (rx.step("fragmented fallback",s.image,all)!=1) std::abort();
     rx.step("new change inside previous patch", s.image, s.toggle(64, 64));
     rx.step("after partial reports", s.image, all);
     s.toggle(w - 1, h - 1);

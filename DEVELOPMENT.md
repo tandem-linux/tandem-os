@@ -110,6 +110,19 @@ sudo env TANDEM_QA_DESKTOP=reminder bash tests/lab-lock.sh "$disk" "$digest"
 sudo env TANDEM_QA_DESKTOP=reminder bash tests/lab-lock.sh "$disk" "$digest" gpu
 ```
 
+### 测量客体局部刷新
+
+在 WSL 中使用与 GPU 登录测试相同的 Pillow 环境。下面两轮在独立写入层的 Sway 工作区运行全屏 Foot 测试终端，不向已有窗口发送按键。终端接收一个按键就改变色块，WSL 查看器验证三个位置都符合预期后再发下一个键。每组 12 次，记录每次的包数、含包头字节数和从发键到还原预期画面的毫秒数。见[验收记录](ACCEPTANCE.md#2026-12-28-局部刷新对照)。
+
+```bash
+sudo env TANDEM_QA_DESKTOP=refresh bash tests/lab-lock.sh \
+    /mnt/h/tandem-linux/vm-login/debian13-20261228-004123-Ng2Om4/tandem.qcow2 \
+    dce97ba4eb641abe5cd5cfe5bee96024a251fd8b614eada9d06e8a18b4d8d369 gpu
+sudo env TANDEM_QA_DESKTOP=refresh bash tests/lab-lock.sh \
+    /mnt/h/tandem-linux/vm-login/debian13-20261228-004635-HpwihA/tandem.qcow2 \
+    829a5b84a79b214fdb0849b02e7bfc5afadac5df591815399d5960a2d20b3eb1 gpu
+```
+
 ### 移动设备
 
 启用桌面服务的镜像包括 UDisks2、dosfstools 和 exfatprogs。使用带这些组件的新基盘。只升级桌面安装包不会替旧基盘加装系统软件。打开「文件」，插入可识别的移动存储后，侧栏会显示「移动设备」。窄窗口点底部「设备」。确认挂载后进入卷内，卸载成功后返回个人文件。若文件正在使用，先关闭占用它的应用，再点「卸载」。虚拟机不会自动接入 Windows 实体磁盘。

@@ -20,7 +20,9 @@ class Channel:
         self.s = socket.socket(socket.AF_UNIX)
         self.s.settimeout(timeout)
         self.s.connect(str((folder or state) / (name + ".sock")))
-        self.f = self.s.makefile("rwb", buffering=0)
+        # Unbuffered readline() issues a recv for each byte of every reply.
+        # Buffer reads only. Requests still go straight through sendall().
+        self.f = self.s.makefile("rb")
         if name == "qmp":
             assert "QMP" in self.read()
             self.call("qmp_capabilities")

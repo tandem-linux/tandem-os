@@ -28,10 +28,23 @@ class _Screen(ImageTk.PhotoImage):
         self.rows = scene.resize((size[0], scene.height), Image.Resampling.BILINEAR)
         return self.rows.resize(size, Image.Resampling.BILINEAR)
 
-    def partial(self, scene, size, box):
-        x, y, right, bottom = box
-        if (right-x)*(bottom-y)*3 >= scene.width*scene.height:
+    def partial(self, scene, size, damage):
+        boxes = damage if isinstance(damage, list) else [damage]
+        area = scene.width * scene.height
+        if not boxes or 3 * sum((r-x)*(b-y) for x, y, r, b in boxes) >= area:
             return False
+        # Each scaled tile resamples whole rows and columns. Several narrow
+        # strips can cost more than a full redraw even with little dirty area.
+        if self.rows is not None and len(boxes) > 1:
+            work = sum((r-x)*scene.height + (b-y)*scene.width for x, y, r, b in boxes)
+            if work * 2 >= area * 3:
+                return False
+        for box in boxes:
+            self._tile(scene, size, box)
+        return True
+
+    def _tile(self, scene, size, box):
+        x, y, right, bottom = box
         if self.rows is None:
             pixels = scene.crop(box)
         else:
@@ -48,7 +61,6 @@ class _Screen(ImageTk.PhotoImage):
             x, y = left, top
         tile = ImageTk.PhotoImage(pixels)
         self.tk.call(str(self), "copy", str(tile), "-to", x, y)
-        return True
 
 
 def present(photo, scene, size, box=None):

@@ -5,7 +5,7 @@ import struct
 import unittest
 from unittest.mock import patch
 from PIL import Image, ImageChops
-from transport import LatestFrame, compose, next_batch, read_update
+from transport import MAX_REGIONS, LatestFrame, compose, next_batch, read_update
 
 
 def jpeg(size, color, pos=(0, 0), surface=(10, 10)):
@@ -88,10 +88,62 @@ class Transport(unittest.TestCase):
             scene, _ = read_update(io.BytesIO(block), scene)
             if i % 10 == 9:
                 frame = reader.take()
-                self.assertLess(frame[2].width*frame[2].height, size[0]*size[1])
+                patches = frame[2] if isinstance(frame[2], list) else [frame[2]]
+                self.assertLess(sum(p.width*p.height for p in patches), size[0]*size[1])
                 canvas = compose(canvas, *frame)
                 self.assertIsNone(ImageChops.difference(canvas, scene).getbbox())
                 self.assertIsNone(reader.take())
+
+    def test_separate_regions_and_snapshot_ownership(self):
+        size = (1440, 900)
+        reader = LatestFrame()
+        reader.receive(io.BytesIO(jpeg(size, "black", surface=size)))
+        canvas = compose(None, *reader.take())
+        for pos, color in [((32, 34), "red"), ((1376, 834), "white"), ((32, 34), "blue")]:
+            reader.receive(io.BytesIO(jpeg((32, 32), color, pos, size)))
+        snapshot = reader.take()
+        self.assertCountEqual(snapshot[1], [(32, 34, 64, 66), (1376, 834, 1408, 866)])
+        self.assertEqual(sum(p.width*p.height for p in snapshot[2]), 2048)
+        # More input between take() and drawing cannot change the snapshot.
+        reader.receive(io.BytesIO(jpeg((32, 32), "black", (32, 34), size)))
+        canvas = compose(canvas, *snapshot)
+        self.assertGreater(canvas.getpixel((32, 34))[2], 250)
+        self.assertEqual(canvas.getpixel((1376, 834)), (255, 255, 255))
+        canvas = compose(canvas, *reader.take())
+        self.assertEqual(canvas.getpixel((32, 34)), (0, 0, 0))
+        self.assertEqual(canvas.getpixel((1376, 834)), (255, 255, 255))
+
+    def test_bounded_damage_and_reconnect(self):
+        size = (1440, 900)
+        full = (0, 0, *size)
+        reader = LatestFrame()
+        def send(dim, pos=(0, 0), color="white"):
+            reader.receive(io.BytesIO(jpeg(dim, color, pos, size)))
+        send(size, color="black")
+        reader.take()
+        for i in range(MAX_REGIONS+1):
+            send((2, 2), (i*80, 0))
+        send((2, 2), (0, 100))
+        frame = reader.take()
+        self.assertEqual(frame[1], full)
+        self.assertEqual(frame[2].getpixel((0, 100)), (255, 255, 255))
+        send((1440, 150))
+        send((1440, 150), (0, 750))
+        self.assertEqual(reader.take()[1], full)
+        send((2, 2))
+        send((2, 2), (500, 100))
+        reader.receive(io.BytesIO(struct.pack("<5I", 0, *size, 0, 0)))
+        send((2, 2), (7, 7))
+        frame = reader.take()
+        self.assertEqual(frame[1], full)
+        self.assertEqual(frame[2].getpixel((0, 0)), (18, 36, 57))
+        self.assertEqual(frame[2].getpixel((7, 7)), (255, 255, 255))
+        reader.finish()
+        with self.assertRaises(ValueError):
+            send((2, 2))
+        send(size, color="black")
+        self.assertEqual(reader.take()[1], full)
+        self.assertIsNone(reader.take())
 
     def test_resize_and_final_frame(self):
         reader = LatestFrame()

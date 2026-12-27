@@ -67,8 +67,13 @@ struct Capture {
         QImage image(static_cast<const uchar*>(pixels),w,h,stride,
             (fmt==WL_SHM_FORMAT_XRGB8888||fmt==WL_SHM_FORMAT_ARGB8888)?QImage::Format_RGB32:QImage::Format_RGBX8888);
         if(flip)image=image.mirrored(false,true);
-        const QRect area=changes.update(image, flip ? image.rect() : damage, first);
-        if(area.isEmpty())return true;
+        const auto patches=changes.update(image, flip ? image.rect() : damage, first);
+        for(const auto &area:patches)
+            if(!encode(image,area))return false;
+        first=false;
+        return patches.isEmpty() || fflush(stdout)==0;
+    }
+    bool encode(const QImage &image,const QRect &area){
         QByteArray bytes;
         QBuffer out(&bytes);
         out.open(QIODevice::WriteOnly);
@@ -76,9 +81,8 @@ struct Capture {
         encoder.setQuality(90);
         if(!encoder.write(area==image.rect()?image:image.copy(area)))return false;
         const uint32_t header[]={uint32_t(bytes.size()),w,h,uint32_t(area.x()),uint32_t(area.y())};
-        first=false;
         return fwrite(header,1,sizeof(header),stdout)==sizeof(header) &&
-               fwrite(bytes.constData(),1,bytes.size(),stdout)==size_t(bytes.size()) && fflush(stdout)==0;
+               fwrite(bytes.constData(),1,bytes.size(),stdout)==size_t(bytes.size());
     }
     int run(){
         static const wl_registry_listener registry={global,[](void*,wl_registry*,uint32_t){}};

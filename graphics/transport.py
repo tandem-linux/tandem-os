@@ -29,11 +29,17 @@ def read_patch(pipe):
 
 
 def compose(scene, size, box, patch):
-    if scene is None or scene.size != size:
+    if box == (0, 0, *size):
         if patch.size != size:
-            raise ValueError("Missing initial display frame")
-        scene = Image.new("RGB", size)
-    scene.paste(patch, box)
+            raise ValueError("Invalid display frame size")
+        return patch if patch.mode == "RGB" else patch.convert("RGB")
+    if scene is None or scene.size != size:
+        raise ValueError("Missing initial display frame")
+    if isinstance(box, list):
+        for region, pixels in zip(box, patch, strict=True):
+            scene.paste(pixels, region)
+    else:
+        scene.paste(patch, box)
     return scene
 
 
@@ -42,34 +48,62 @@ def read_update(pipe, scene):
     return compose(scene, size, box, patch), count
 
 
+MAX_REGIONS = 8
+
+
+def _area(box, pad=0):
+    return (box[2] - box[0] + pad) * (box[3] - box[1] + pad)
+
+
+def _accumulate(regions, box, size):
+    full = (0, 0, *size)
+    if box == full or (regions and regions[0] == full):
+        return [full]
+    # A little extra area is cheaper than another pair of scaling passes
+    # and Tk calls. Keep distant updates separate, even when they overlap
+    # on one axis (e.g. clock and caret).
+    for i in range(len(regions)-1, -1, -1):
+        a = regions[i]
+        union = (min(a[0], box[0]), min(a[1], box[1]), max(a[2], box[2]), max(a[3], box[3]))
+        if _area(union, 24) <= _area(a, 24) + _area(box, 24):
+            box = union
+            regions.pop(i)
+    regions.append(box)
+    if len(regions) > MAX_REGIONS or 3 * sum(map(_area, regions)) >= size[0]*size[1]:
+        return [full]
+    return regions
+
+
 class LatestFrame:
-    """Merge every packet, then snapshot just the area due for the next draw."""
+    """Compose every packet, then snapshot bounded regions for a single redraw."""
 
     def __init__(self):
         self.lock = threading.Lock()
-        self.scene = self.damage = None
+        self.scene = None
+        self.damage = []
         self.closed = False
 
     def receive(self, pipe):
         size, box, patch, _ = read_patch(pipe)
         with self.lock:
-            resized = self.scene is None or self.scene.size != size
-            self.scene = compose(self.scene, size, box, patch)
-            if self.damage and not resized:
-                x, y, right, bottom = self.damage
-                box = (min(x, box[0]), min(y, box[1]), max(right, box[2]), max(bottom, box[3]))
-            self.damage = box
+            # Never apply a new stream's patches to the previous desktop.
+            self.scene = compose(None if self.closed else self.scene, size, box, patch)
+            self.closed = False
+            self.damage = _accumulate(self.damage, box, size)
 
     def finish(self):
         with self.lock:
             self.closed = True
 
     def take(self):
+        """Return (size, box, image) or (size, list of boxes, matching images)."""
         with self.lock:
             if not self.damage:
                 return False if self.closed else None
-            box, self.damage = self.damage, None
-            return self.scene.size, box, self.scene.crop(box)
+            boxes, self.damage = self.damage, []
+            if len(boxes) == 1:
+                return self.scene.size, boxes[0], self.scene.crop(boxes[0])
+            return self.scene.size, boxes, [self.scene.crop(box) for box in boxes]
 
 
 def next_batch(events, blocking):
