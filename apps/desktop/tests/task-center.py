@@ -19,6 +19,7 @@ from task_move import check_move
 from task_handoff import check_handoff
 from task_review_copy import review_bundle
 from task_reminder import check_reminders
+from task_followup import check_followup
 
 BASE = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
@@ -178,6 +179,14 @@ def exercise():
     assert run()["files"]["indexRemote"] == args.service
     original = photos()
     if env.get("TANDEM_WINDOW_TEST") == "isolated":
+        if env.get("TANDEM_TEST_FOLLOWUP_ONLY") == "1":
+            assert env["DBUS_SESSION_BUS_ADDRESS"] == env["DBUS_SYSTEM_BUS_ADDRESS"]
+            sp.run(["dbus-send","--session","--print-reply","--dest=org.freedesktop.login1",
+                    "/session","org.tandem.Test.SetState","string:active"],
+                   check=True,stdout=sp.DEVNULL,timeout=4,env=env)
+            check_followup(run, tap, find, wait, capture, start, stop, search, home)
+            assert photos() == original
+            return
         if os.environ.get("TANDEM_TEST_HANDOFF_ONLY") == "1":
             check_handoff(run, tap, find, wait, capture, start, stop, base/"data"/"tandem-inbox")
             assert photos() == original

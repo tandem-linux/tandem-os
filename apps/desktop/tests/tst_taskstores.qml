@@ -14,6 +14,7 @@ Item {
     property var wishes
     function lookup(id){return null}
     function toast(message){}
+    function setTitle(id,title){}
     property QtObject widgets: QtObject {
         property var shown: []
         function isPinned(id){return shown.indexOf(id)>=0}
@@ -35,6 +36,30 @@ Item {
     }
     Component {id:noteStore;Library {}}
     Component {id:listStore;WishStore {}}
+    Component {id:receiptController;TaskController {}}
+    property string panel: "taskCenter"
+    property bool taskCenterEnabled: true
+    property int spaceIndex: 0
+    function dismiss(){panel=""}
+    property QtObject systemServices: QtObject {signal taskSessionInvalidated()}
+    property QtObject fileIndex: QtObject {
+        signal changed()
+        signal results(string tag,var entries,string err)
+    }
+    property QtObject taskSession: QtObject {
+        property bool available: true
+        property int calls: 0
+        property string operation: ""
+        property string reply: ""
+        signal action(string name,string op)
+        signal finished(string op,string status,int count)
+        signal lost()
+        function stop(){}
+        function clearImages(){}
+        function newId(){return "6713d731-7020-47e9-928f-1bb178e2bfae"}
+        function request(op,task,revision){calls++;operation=op}
+        function answer(status,count){reply=status}
+    }
 
     TestCase {
         name: "TaskStores"
@@ -62,6 +87,8 @@ Item {
             loadStores()
         }
         function init(){
+            panel="taskCenter"
+            taskSession.calls=0
             bridge.blobs=({})
             bridge.attempts=0
             bridge.writable=true
@@ -98,6 +125,143 @@ Item {
             verify(!!noteId,library.error)
             verify(!!listId,wishes.taskListError)
             return {note:noteId,list:listId}
+        }
+        function uuid(i){
+            return "acbd1234-5901-4136-84a2-"+("000000000000"+i).slice(-12)
+        }
+        function resolve(link){
+            return Receipts.resolve(library,wishes,widgets,link)
+        }
+        function test_linked_receipt_shape_and_identity(){
+            var id=uuid(1), ids=createPair(id)
+            var link={taskId:id,id:ids.note,listId:ids.list}
+            verify(Receipts.validLink(link))
+            compare(resolve(link),receipt(id))
+            for(var bad of [null,[],{}, {taskId:id,id:ids.note},
+                Object.assign({},link,{inboxRequested:true}),Object.assign({},link,{id:null}),
+                Object.assign({},link,{taskId:id.toUpperCase()}),Object.assign({},link,{taskId:"task-1"}),
+                Object.assign({},link,{id:"notebook"}),Object.assign({},link,{listId:"generated:other"}),
+                {taskId:id,id:"",listId:""}]){
+                verify(!Receipts.validLink(bad))
+                compare(resolve(bad),null)
+            }
+            var other=createPair(uuid(2))
+            for(var mismatch of [{id:""},{listId:""},{taskId:uuid(2)},{id:other.note},{listId:other.list}]){
+                compare(resolve(Object.assign({},link,mismatch)),null)
+            }
+            var rows=library.entries, docs=wishes.records
+            library.entries=rows.concat([Object.assign({},library.get(ids.note),{id:"duplicate",trashed:true})])
+            compare(resolve(link),null)
+            library.entries=rows
+            wishes.records=Object.assign({},docs,{duplicate:Object.assign({},docs[ids.list],{id:"duplicate",taskStatus:"undone"})})
+            compare(resolve(link),null)
+            wishes.records=docs
+            verify(!!resolve(link))
+            verify(library.undoTaskNote(ids.note))
+            compare(resolve(link),null)
+            verify(library.restore(ids.note))
+            compare(resolve(link),null)
+        }
+        function test_linked_receipt_partial_and_manual_changes(){
+            var id=uuid(3), link={taskId:id,id:requestNote(id,true,provider()),listId:""}
+            compare(resolve(link),receipt(id))
+            verify(resolve(link).pendingList)
+            var listId=requestList(id,true,provider())
+            verify(!!listId)
+            compare(resolve(link),null)
+            link.listId=listId
+            compare(resolve(link),receipt(id))
+            verify(!!resolve(link).checklistTarget)
+            verify(library.saveNote(link.id,"接管后的手记"))
+            verify(wishes.renameTaskList(listId,"接管后的清单"))
+            reload()
+            compare(resolve(link),receipt(id))
+            verify(resolve(link).modified)
+            verify(!resolve(link).inboxRequested)
+            verify(library.remove(link.id))
+            compare(resolve(link),null)
+        }
+        function test_linked_receipt_outside_recent_history(){
+            var id=uuid(4), link={taskId:id,id:"",listId:wishes.createTaskList(id,"同名",["原项"],true,provider())}
+            verify(!!link.listId)
+            wait(5)
+            for(var i=5;i<25;i++)verify(!!wishes.createTaskList(uuid(i),"同名",["其他"]))
+            reload()
+            var ctl=createTemporaryObject(receiptController,desk), writes=bridge.attempts
+            compare(ctl.history.length,20)
+            verify(!receipt(id))
+            var latest=ctl.recent.taskId
+            ctl.grant="expired";ctl.permit="lists.undo";ctl.selection=[{}]
+            verify(ctl.resumeLinkedReceipt(link))
+            compare(ctl.recent,resolve(link))
+            compare(ctl.phase,"saved")
+            compare(ctl.output,"list")
+            compare(ctl.history.length,20)
+            compare(ctl.history[0].taskId,latest)
+            compare(ctl.grant,"")
+            compare(ctl.permit,"")
+            compare(ctl.selection.length,0)
+            link.taskId=latest
+            compare(ctl.recent.taskId,id)
+            compare(bridge.attempts,writes)
+            verify(wishes.renameTaskList(link.listId,"手动接管"))
+            compare(ctl.recent.name,"手动接管")
+            verify(!ctl.canUndo)
+            ctl.undo()
+            compare(taskSession.calls,0)
+            verify(!ctl.resumeLinkedReceipt(link))
+            compare(ctl.phase,"error")
+            compare(ctl.recent,null)
+            verify(!ctl.resumeLinkedReceipt(null))
+            compare(ctl.recent,null)
+            ctl.resumeReceipt(latest)
+            compare(ctl.recent.taskId,latest)
+            compare(ctl.phase,"saved")
+            compare(taskSession.calls,0)
+        }
+        function test_linked_partial_only_advances_on_explicit_save(){
+            var id=uuid(28), link={taskId:id,id:note(id),listId:""}
+            var ctl=createTemporaryObject(receiptController,desk), writes=bridge.attempts
+            verify(ctl.resumeLinkedReceipt(link))
+            verify(ctl.recent.pendingList)
+            ctl.continueList()
+            compare(ctl.phase,"draft")
+            compare(ctl.permit,"")
+            compare(taskSession.calls,0)
+            compare(bridge.attempts,writes)
+            // Simulate approval and dispatch from the broker. Only the open
+            // view should follow the newly completed pair, never the old link.
+            ctl.save("新清单")
+            compare(taskSession.operation,"status")
+            ctl.finish("status","created",0)
+            compare(taskSession.operation,"resume_list")
+            ctl.dispatch("lists.create","resume_list")
+            compare(taskSession.reply,"created")
+            ctl.finish("resume_list","created",0)
+            compare(ctl.phase,"saved")
+            compare(ctl.recent,receipt(id))
+            compare(ctl.recent.output,"both")
+            compare(link.listId,"")
+            compare(resolve(link),null)
+        }
+        function test_linked_receipt_disappears_while_open(){
+            var id=uuid(26), pair=createPair(id)
+            var link={taskId:id,id:pair.note,listId:pair.list}
+            verify(!!list(uuid(27)))
+            var ctl=createTemporaryObject(receiptController,desk)
+            panel=""
+            verify(!ctl.resumeLinkedReceipt(link))
+            panel="taskCenter"
+            verify(ctl.resumeLinkedReceipt(link))
+            compare(ctl.output,"both")
+            verify(wishes.undoTaskList(id))
+            compare(resolve(link),null)
+            compare(ctl.recent,null)
+            compare(ctl.phase,"error")
+            verify(!ctl.canUndo)
+            ctl.selectReceipt(uuid(27))
+            compare(ctl.recent.taskId,uuid(27))
+            compare(taskSession.calls,0)
         }
         function test_fresh_store_and_round_trip(){
             verify(library.folderOK("notebook"))

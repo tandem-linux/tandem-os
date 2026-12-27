@@ -1,5 +1,6 @@
 .import "ReminderSchedule.js" as Schedule
 .import "ReminderIntent.js" as Intent
+.import "TaskReceipts.js" as Receipts
 
 function uuid(value) {
     return typeof value === "string" &&
@@ -7,7 +8,9 @@ function uuid(value) {
 }
 
 function validRecord(record) {
-    return !!record && Object.keys(record).sort().join(",") === "date,text,time" &&
+    var linked = record && record.link !== undefined
+    return !!record && Object.keys(record).sort().join(",") === (linked ? "date,link,text,time" : "date,text,time") &&
+        (!linked || Receipts.validLink(record.link)) &&
         Schedule.validDate(record.date) && Schedule.validTime(record.time) &&
         typeof record.text === "string" && !!record.text && record.text === record.text.trim() &&
         record.text.length <= 140 && !/[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/.test(record.text)
@@ -24,7 +27,21 @@ function future(record) {
 // A local edit marker, not an authorization credential. Keep only one copy
 // of the reminder body and never retain the marker after deletion.
 function digest(task) {
-    return Qt.md5(JSON.stringify([task.assistantId, task.assistantRevision, task.date, task.time, task.text]))
+    var values = [task.assistantId, task.assistantRevision, task.date, task.time, task.text]
+    // Retain the old representation for unlinked reminders.
+    if (task.link) values.push(task.link.taskId, task.link.id, task.link.listId)
+    return Qt.md5(JSON.stringify(values))
+}
+
+function sameSource(a,b) {
+    if (a === undefined || b === undefined) return a === b
+    return Receipts.validLink(a) && Receipts.validLink(b) &&
+           a.taskId === b.taskId && a.id === b.id && a.listId === b.listId
+}
+
+function label(source) {
+    var kind = source.id ? (source.listId ? "手记和清单" : "手记") : "清单"
+    return "继续" + kind + " · " + source.name
 }
 
 function status(task) {
@@ -49,6 +66,7 @@ function valid(state) {
         if (!t || !Schedule.validDate(t.date) || typeof t.text !== "string" ||
                 typeof t.done !== "boolean" || (t.time !== undefined && !Schedule.validTime(t.time)) ||
                 (t.notified !== undefined && typeof t.notified !== "boolean")) return false
+        if (t.link !== undefined && (!t.assistantId || !Receipts.validLink(t.link))) return false
         if (t.assistantId === undefined && t.assistantRevision === undefined &&
                 t.assistantDigest === undefined && t.assistantChanged === undefined) return true
         return unique(t.assistantId,t.assistantRevision) && !!t.time &&

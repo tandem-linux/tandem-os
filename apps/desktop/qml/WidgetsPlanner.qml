@@ -19,7 +19,7 @@ Column {
     readonly property var entries: widgets.remindersHidden?[]:widgets.tasks.map(function(t,i) {
         return {date:t.date, text:t.text, done:t.done, sourceIndex:i,
                 assistantId:t.assistantId||"", assistantRevision:t.assistantRevision||"",
-                time:Reminders.validTime(t.time)?t.time:"", notified:!!t.notified}
+                time:Reminders.validTime(t.time)?t.time:"", notified:!!t.notified,linked:!!t.link}
     }).filter(function(t){return t.date===planner.key})
     spacing: 12
     function revealReminder(task) {
@@ -151,20 +151,28 @@ Column {
                 Text { anchors.centerIn: parent; text: "✓"; color: desk.dark?desk.paper:"white"; font.pixelSize:12; visible:row.entry.done }
             }
             Text {
-                x:28; width: parent.width-65-(when.visible?55:0); anchors.verticalCenter: parent.verticalCenter
+                x:28; width: Math.max(0,parent.width-65-(when.visible?55:0)-resume.width); anchors.verticalCenter: parent.verticalCenter
                 text: row.entry.text; textFormat: Text.PlainText
                 elide: Text.ElideRight; color: row.entry.done?desk.muted:desk.ink; font.pixelSize:14; font.strikeout:row.entry.done
             }
             Text {
                 id:when;objectName:"widgetReminderAt-"+index
-                x:parent.width-85;width:48;anchors.verticalCenter:parent.verticalCenter
+                x:parent.width-85-resume.width;width:48;anchors.verticalCenter:parent.verticalCenter
                 visible:!!text;text:row.entry.time;color:row.entry.done||row.entry.notified?desk.muted:desk.accent
                 horizontalAlignment:Text.AlignRight;font.pixelSize:13;font.weight:Font.Medium
             }
             MouseArea {
                 objectName:"widgetReminderDone-"+index
-                anchors.fill: parent; anchors.rightMargin: 33; cursorShape: Qt.PointingHandCursor
+                anchors.fill: parent; anchors.rightMargin: 33+resume.width; cursorShape: Qt.PointingHandCursor
                 onClicked: planner.change(row.entry,false)
+            }
+            WidgetsButton {
+                id:resume
+                objectName:"widgetReminderResume-"+index
+                visible:row.entry.linked
+                x:parent.width-33-width;y:2;width:visible?54:0;height:30;radius:10
+                text:"继续";size:13;accessibleName:"继续任务 "+row.entry.text
+                onClicked:planner.widgets.resumeTask(row.entry.assistantId,row.entry.assistantRevision)
             }
             WidgetsButton {
                 objectName:"widgetReminderDelete-"+index

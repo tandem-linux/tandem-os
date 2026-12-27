@@ -230,8 +230,9 @@ Item {
         if(a.remote && (panel || requestedPower || menu.visible || tiles.modalOpen || windowReview.visible))return
         banner=a;bannerTimer.restart()
     }
-    function alert(id,title,text){
+    function alert(id,title,text,reminder){
         var a={id:id,title:title,text:text,app:art(id)}
+        if(id==="card:calendar" && reminder)a.reminder=reminder
         center.post(a,active&&active.appId===id)
         if(!center.quiet&&panel!=="notifications")presentBanner(a)
         if(!active||active.appId!==id){
@@ -239,10 +240,10 @@ Item {
             if(!center.quiet&&!systemServices.locked)bottom.bounce(a.app)
         }
     }
-    function readAlert(id){
-        center.mark(id)
-        notices=notices.filter(function(t){return t.id!==id})
-        if(banner&&banner.id===id)banner=null
+    function readAlert(id,reminder){
+        center.mark(id,reminder)
+        notices=notices.filter(function(t){return !center.matches(t,id,reminder)})
+        if(banner&&center.matches(banner,id,reminder))banner=null
     }
     function noticeActions(a){return a && a.remote ? center.actionMap[a.id] || null : null}
     function invokeNotice(a,revision,index){
@@ -252,8 +253,36 @@ Item {
            tiles.modalOpen || windowReview.visible || (panel && panel!=="notifications"))return
         if(sessionNotices.invoke(a.remote,revision,index))readAlert(a.id)
     }
+    function planReminder(item){
+        if(!item || panel!=="taskCenter" || !assistantEnabled || !Window.active ||
+           taskRunner.busy || taskRunner.phase!=="saved" || item!==taskRunner.recent)return
+        var link={taskId:item.taskId,id:item.id,listId:item.listId}
+        if(!tiles.reminderSource(link)){toast("原任务已变化，请重新选择。");return}
+        openPanel("assistant")
+        if(!localAgent.planReminder(link)){dismiss();toast("当前无法为这项任务设置提醒。")}
+    }
+    function followReminder(id,rev,delivered){
+        if(!ready || !Window.active || systemServices.locked || inWelcome || requestedPower ||
+           tiles.modalOpen || windowReview.visible || menu.visible || (panel && panel!=="notifications"))return
+        var target=tiles.reminderDestination(id,rev,delivered)
+        if(!target){toast("提醒或原任务已变化，请在日历中查看。");return}
+        if(target.calendar){
+            dismiss()
+            if(!tiles.openReminder(id,rev))toast("请在日历中查看提醒。")
+            return
+        }
+        if(!taskCenterEnabled){toast("任务中心暂不可用，请稍后重试。");return}
+        openTasks("",[])
+        if(panel==="taskCenter" && !taskRunner.resumeLinkedReceipt(target.link))
+            toast("原任务已变化，请重新选择。")
+    }
     function followAlert(a){
         if(!a)return
+        if(!a.remote && a.id==="card:calendar" && a.reminder){
+            readAlert(a.id,a.reminder)
+            followReminder(a.reminder.id,a.reminder.revision,true)
+            return
+        }
         var action=noticeActions(a)
         if(action && action.hasDefault){invokeNotice(a,action.revision,-1);return}
         readAlert(a.id)
@@ -659,7 +688,7 @@ Item {
         acceptedButtons:Qt.AllButtons;onPressed:desk.dismiss();onWheel:wheel.accepted=true
     }
     ControlPanel {id:controls;z:160;visible:desk.panel==="controls"}
-    LocalAgent {z:170;visible:desk.panel==="assistant"}
+    LocalAgent {id:localAgent;z:170;visible:desk.panel==="assistant"}
     TaskCenter {id:taskSheet;z:170;visible:desk.panel==="taskCenter"}
     InboxSheet {z:170;visible:desk.panel==="inbox"}
     RenameSheet {id:renameSheet;z:170;visible:desk.panel==="rename"}

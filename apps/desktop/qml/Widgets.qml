@@ -3,6 +3,7 @@ import QtQuick.Controls 2.15
 import "WidgetData.js" as Data
 import "ReminderSchedule.js" as Reminders
 import "ReminderStore.js" as Store
+import "TaskReceipts.js" as Receipts
 
 Item {
     id: widgets
@@ -217,16 +218,29 @@ Item {
         var removed=(state.reminderReceipts||[]).find(function(r){return r.id===id})
         return !removed?"missing":removed.revision===rev?"undone":"stale"
     }
+    function reminderSource(link) {
+        var lib=desk.library, wishes=desk.wishes
+        if(!Receipts.validLink(link) || remindersHidden || !lib || !wishes ||
+           !lib.savedPayload || bridge.read(lib.storageKey,"")!==lib.savedPayload ||
+           !wishes.savedPayload || bridge.read(wishes.storageKey,"{}")!==wishes.savedPayload)return null
+        return Receipts.resolve(lib,wishes,widgets,link)
+    }
     function createReminder(id,rev,record) {
         if(!Store.validRecord(record))return "stale"
         var status=reminderStatus(id,rev)
         if(status==="created"||status==="changed") {
             var old=tasks.find(function(t){return t.assistantId===id})
-            return old.date===record.date && old.time===record.time && old.text===record.text ? status : "stale"
+            return old.date===record.date && old.time===record.time && old.text===record.text &&
+                   Store.sameSource(old.link,record.link) ? status : "stale"
         }
         if(status!=="missing")return status
         if(!Store.future(record))return "stale"
         var task={date:record.date,time:record.time,text:record.text,done:false,assistantId:id,assistantRevision:rev}
+        if(record.link){
+            var source=reminderSource(record.link)
+            if(!source || Store.label(source)!==record.text)return "stale"
+            task.link=Object.assign({},record.link)
+        }
         task.assistantDigest=Store.digest(task)
         return saveTasks(tasks.concat([task]))?"created":"stale"
     }
@@ -247,6 +261,25 @@ Item {
                                     time:t.time,text:t.text,status:Store.status(t)}
         }
         return null
+    }
+    // Resolve both a notification and a calendar click through the current
+    // row. History carries no task IDs, saved permissions or executable action.
+    function reminderDestination(id,rev,delivered) {
+        var status=reminderStatus(id,rev)
+        if(status!=="created" && status!=="changed")return null
+        var task=tasks.find(function(t){return t.assistantId===id})
+        if(!task || (delivered && !task.notified) || task.assistantDigest!==Store.digest(task))return null
+        if(!task.link)return {calendar:true}
+        if(!reminderSource(task.link))return null
+        return {link:task.link}
+    }
+    function resumeTask(id,rev) {
+        if(remindersHidden || !sheet.visible || (section!=="calendar" && section!=="tasks"))return
+        var space=desk.spaceIndex
+        dismiss()
+        Qt.callLater(function(){
+            if(!sheet.visible && !desk.panel && space===desk.spaceIndex)desk.followReminder(id,rev,false)
+        })
     }
     function openReminder(id,rev) {
         var status=reminderStatus(id,rev)
@@ -270,7 +303,8 @@ Item {
         if(pending.due.length && saveTasks(pending.tasks)){
             pending.due.forEach(function(t){
                 var date=t.date===stamp.slice(0,10)?"":t.date.slice(5)+" "
-                desk.alert("card:calendar","日历提醒 · "+date+t.time,t.text)
+                var ref=t.assistantId ? {id:t.assistantId,revision:t.assistantRevision} : null
+                desk.alert("card:calendar","日历提醒 · "+date+t.time,t.text,ref)
             })
         }
         checkedMinute=stamp

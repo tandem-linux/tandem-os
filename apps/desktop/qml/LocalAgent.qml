@@ -209,6 +209,12 @@ Glass {
         field.forceActiveFocus()
         field.selectAll()
     }
+    function planReminder(link){
+        if(!visible || !reminder.available || !desk.widgets.reminderSource(link))return false
+        reminder.selectedSource=link
+        suggest("明天早上九点提醒我继续这项任务")
+        return true
+    }
     function forSelection(output,review,inbox,target){
         if(!bound || !origin.verifyTaskSelection()){
             feedback="请先在「文件」已建索引的目录里选中图片，再打开助手。本次没有搜索其他图片。"
@@ -268,6 +274,7 @@ Glass {
             listOrigin=currentList()
             listRecord=listOrigin?desk.wishes.records[listOrigin.appId]:null
             lastTask=latest()
+            reminder.lastSource=lastTask?reminder.reference(desk.tasks.history[0]):null
             origin=desk.taskView
             epoch=origin?origin.taskEpoch:-1
             renameEpoch=origin?origin.renameEpoch:-1
@@ -275,6 +282,8 @@ Glass {
             field.forceActiveFocus()
         }else{
             listOrigin=null;listRecord=null;lastTask=""
+            reminder.lastSource=null
+            reminder.selectedSource=null
             origin=null;epoch=-1;renameEpoch=-1
             if(busy && !granted)windowActions.stopHost()
             field.clear()

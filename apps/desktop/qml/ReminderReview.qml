@@ -2,6 +2,7 @@ import QtQuick 2.15
 import QtQuick.Window 2.15
 import "ReminderIntent.js" as Intent
 import "ReminderSchedule.js" as Schedule
+import "ReminderStore.js" as Store
 
 // One private calendar process per proposal. Only the two opaque references
 // go over the pipe. The desktop resolves them in this foreground view.
@@ -27,6 +28,19 @@ Column {
     property string refId:""
     property string revision:""
     property var record:null
+    property var lastSource:null
+    property var selectedSource:null
+    property var proposalSource:null
+    function reference(entry){
+        return entry?{taskId:entry.taskId,id:entry.id,listId:entry.listId}:null
+    }
+    function sameSource(){
+        if(!record || !record.link)return true
+        var source=desk.widgets.reminderSource(record.link)
+        return source && Store.label(source)===record.text &&
+            proposalSource && source.modified===proposalSource.modified &&
+            source.created===proposalSource.created
+    }
     property string message:""
     property int space:-1
     property double started:0
@@ -41,7 +55,7 @@ Column {
     }
     function reset(){
         phase="";operation="";approved=false;observed="";checked=false
-        refId="";revision="";record=null;message="";space=-1
+        refId="";revision="";record=null;proposalSource=null;message="";space=-1
         if(channel)channel.stop()
     }
     function close(clear){
@@ -76,6 +90,24 @@ Column {
         }
         var saved=recent?desk.widgets.latestReminder():null
         if(recent && !saved){hint("没有可查看的助手提醒。");return true}
+        if(draft){
+            var target=/^继续(上次|上一次|这项|当前)(?:的)?任务$/.exec(draft.text.replace(/\s/g,""))
+            if(target){
+                var latest=target[1]==="上次" || target[1]==="上一次"
+                var link=latest?lastSource:selectedSource
+                if(!link || !desk.taskCenterEnabled ||
+                   (latest && !Store.sameSource(link,reference(desk.tasks.history[0])))){
+                    hint(latest?"没有可确认的上次任务，请从任务中心选择结果。":"请从任务结果点「稍后提醒」，再设置时间。")
+                    return true
+                }
+                var source=desk.widgets.reminderSource(link)
+                if(!source){hint("原任务已变化，请在任务中心重新选择。");return true}
+                draft.link=link
+                draft.text=Store.label(source)
+                if(!Store.validRecord(draft)){hint("任务标题过长或含换行，请先修改标题。");return true}
+                proposalSource=source
+            }
+        }
         refId=recent?saved.id:channel.newId()
         revision=recent?saved.revision:channel.newId()
         record=recent?{date:saved.date,time:saved.time,text:saved.text}:draft
@@ -88,6 +120,7 @@ Column {
         if(!approving || !current || pending)return
         if(!fresh())return fail("时间已变化或确认已过期，请重新核对。")
         var undo=phase==="undo"
+        if(!undo && !sameSource())return fail("原任务已变化，请重新核对。")
         approved=true
         phase=undo?"removing":"saving"
         send(undo?"undo_reminder":"create_reminder")
@@ -112,11 +145,11 @@ Column {
             status=widgets.reminderStatus(refId,revision)
             checked=true
         }else if(action==="calendar.preview_reminder" && op==="preview_reminder" && !observed){
-            if(fresh() && widgets.reminderStatus(refId,revision)==="missing")status="ok"
+            if(fresh() && sameSource() && widgets.reminderStatus(refId,revision)==="missing")status="ok"
         }else if(approved && !observed && action==="calendar."+op){
             approved=false
             if(fresh()){
-                if(op==="create_reminder" && phase==="saving" && widgets.reminderStatus(refId,revision)==="missing")
+                if(op==="create_reminder" && phase==="saving" && sameSource() && widgets.reminderStatus(refId,revision)==="missing")
                     status=widgets.createReminder(refId,revision,record)
                 else if(op==="undo_reminder" && phase==="removing" && widgets.reminderStatus(refId,revision)==="created")
                     status=widgets.undoReminder(refId,revision)
@@ -185,6 +218,7 @@ Column {
              review.phase==="saving"?"正在保存并核对提醒…":
              review.phase==="removing"?"正在撤销并核对结果…":
              review.phase==="undo"?"从日历移除这条提醒？移除后将不再通知。":
+             review.phase==="draft" && review.record && review.record.link?"确认后将添加日历提醒。到时点通知可查看这项任务。":
              review.phase==="draft"?"确认后将在本机日历添加一条提醒。":
              review.phase==="created"?"已保存在本机日历。":
              review.phase==="changed"?"提醒已被修改或已到期，请在日历中查看。":

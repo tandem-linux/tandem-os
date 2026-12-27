@@ -608,7 +608,7 @@ Glass {
         Column {
             x:12;y:receipt.stacked?7:(parent.height-height)/2;spacing:2
             width:Math.max(1,(receipt.stacked?parent.width:receiptActions.x)-x-7)
-            Caption {text:sheet.recent?sheet.recent.name:"";strong:true;width:parent.width}
+            Caption {objectName:"task-receipt-title";text:sheet.recent?sheet.recent.name:"";strong:true;width:parent.width}
             Caption {text:sheet.receiptState(sheet.recent);px:12;color:desk.muted;width:parent.width}
         }
         Row {
@@ -696,6 +696,13 @@ Glass {
                 id:save;objectName:"task-save";visible:sheet.drafting
                 text:sheet.task.resuming?"确认补建清单":"确认保存"+sheet.outputName
                 enabled:!!title.text.trim();primary:true;onClicked:sheet.task.save(title.text.trim())
+            }
+            TaskButton {
+                objectName:"task-remind";text:"稍后提醒"
+                visible:sheet.phase==="saved" && !!sheet.recent && desk.assistantEnabled &&
+                        typeof calendarSession!=="undefined" && calendarSession.available &&
+                        bottom.width>=(sheet.handoff?416:302)
+                onClicked:desk.planReminder(sheet.recent)
             }
             TaskButton {
                 id:reviewInbox;objectName:"task-review-inbox"

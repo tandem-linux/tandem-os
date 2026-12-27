@@ -35,10 +35,14 @@ Item {
     property string output: "note"
     property bool resuming: false
     property string receiptId: ""
+    property var linkedReceipt: null
     property string noteBody: ""
     property var labels: []
     readonly property var history: Receipts.collect(desk.library,desk.wishes,desk.widgets)
-    readonly property var recent: receiptId ? history.find(function(item){return item.taskId===receiptId}) || null : history[0] || null
+    readonly property var recent: linkedReceipt ? Receipts.resolve(desk.library,desk.wishes,desk.widgets,linkedReceipt) :
+        receiptId ? history.find(function(item){return item.taskId===receiptId}) || null : history[0] || null
+    onRecentChanged: if(linkedReceipt && phase==="saved" && !recent)
+        fail("关联的任务结果已变化，请从历史记录重新选择")
     readonly property bool canUndo: !!recent && !recent.modified
     property string task: ""
     property string revision: ""
@@ -64,7 +68,7 @@ Item {
     }
     function cancel(){
         phase="idle";reset()
-        noteId="";receiptId="";output="note";error="";prompt="";title=""
+        noteId="";receiptId="";linkedReceipt=null;output="note";error="";prompt="";title=""
         if(desk.panel!=="taskCenter"){selection=[];selectedInbox=false;selectedTarget=null}
     }
     function prepare(text,sources,wanted,wantsInbox,target){
@@ -183,7 +187,22 @@ Item {
     function selectReceipt(id){
         if(!foreground || busy || !history.some(function(row){return row.taskId===id}))return
         if(phase==="saved")phase="idle"
-        receiptId=id
+        receiptId=id;linkedReceipt=null
+    }
+    function resumeLinkedReceipt(link){
+        if(!foreground || busy)return false
+        cancel()
+        selection=[];selectedInbox=false;selectedTarget=null
+        // An invalid link keeps the selection empty until an explicit new
+        // choice. Never substitute the most recent task for a missing target.
+        linkedReceipt=Receipts.validLink(link)?{taskId:link.taskId,id:link.id,listId:link.listId}:({})
+        var entry=recent
+        if(!entry){
+            fail("关联的任务结果已变化，请从历史记录重新选择")
+            return false
+        }
+        receiptId=entry.taskId;output=entry.output;phase="saved"
+        return true
     }
     function resumeReceipt(id){
         // Resume at the receipt. A persisted intent never restores an index
@@ -329,6 +348,8 @@ Item {
                 return taskSession.answer("stale",0)
             var listId=desk.wishes.createTaskList(task,title,labels,inboxStep,inboxStep?checklistTarget:null)
             if(!listId)error=desk.wishes.taskListError
+            else if(resuming && linkedReceipt)
+                linkedReceipt={taskId:task,id:noteId,listId:listId}
             return taskSession.answer(listId?"created":"failed",0)
         }
         if(!current())return taskSession.answer("stale",0)

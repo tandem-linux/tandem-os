@@ -52,9 +52,13 @@ Item {
         history=[r].concat(history.filter(function(row){return !r.remote||row.id!==r.id})).slice(0,100)
         if(!r.remote)save()
     }
-    function mark(id){
-        if(!history.some(function(r){return !r.read&&(!id||r.id===id)}))return
-        history=history.map(function(r){return !id||r.id===id?Object.assign({},r,{read:true}):r});save()
+    function matches(row,id,ref){
+        return (!id || row.id===id) && (!ref || (row.reminder && row.reminder.id===ref.id &&
+            row.reminder.revision===ref.revision))
+    }
+    function mark(id,ref){
+        if(!history.some(function(r){return !r.read && matches(r,id,ref)}))return
+        history=history.map(function(r){return matches(r,id,ref)?Object.assign({},r,{read:true}):r});save()
     }
     function clearRow(r,request){
         history=history.filter(function(e){return e.uid!==r.uid})
