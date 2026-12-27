@@ -1,5 +1,6 @@
 """Guest round trips on a real Wayland surface, without routing input to a host window."""
 import json
+import os
 import re
 import statistics
 import time
@@ -108,6 +109,37 @@ show(json.load(sys.stdin))'
             time.sleep(.06)
         print("Refresh",name,"packets,bytes,ms",json.dumps(records),flush=True)
         print("Median",name,*map(statistics.median,zip(*records)),flush=True)
+    if os.environ.get("TANDEM_QA_POINTER_BURST")=="1":
+        # Simulate a pipe already containing a burst of complete pointer
+        # positions. Time through the next key's verified pixels, alternating
+        # with an ordinary empty-queue control on the very same guest.
+        def form(count):
+            lines=[]
+            for n in range(count):
+                lines.append([{"type":"abs","data":{"axis":"x","value":12000+n*101}},
+                              {"type":"abs","data":{"axis":"y","value":15000+n*31}}])
+            lines.append([{"type":"key","data":{"down":down,"key":{"type":"qcode","data":"a"}}}
+                          for down in (True,False)])
+            return b"".join(json.dumps(line,separators=(",",":")).encode()+b"\n" for line in lines)
+        samples={0:[],32:[],64:[]}
+        batches={n:form(n) for n in samples}
+        sequence=list(samples)
+        green=False
+        for step in range(12):
+            for count in sequence:
+                green=not green
+                with viewer.ready:
+                    start=viewer.frames
+                stamp=time.perf_counter()
+                viewer.proc.stdin.write(batches[count])
+                viewer.proc.stdin.flush()
+                wait(start,(green,False,False))
+                samples[count].append(round((time.perf_counter()-stamp)*1000,2))
+                time.sleep(.08)
+            sequence=sequence[1:]+sequence[:1]
+        for count,values in samples.items():
+            print("Pointer burst",count,"median_ms",statistics.median(values),"samples",json.dumps(values),flush=True)
+        print("PASS 36 interleaved pointer bursts and terminal keypresses reached the expected pixels",flush=True)
     chord("q")
     assert vm["execute"](["swaymsg","-q","workspace","number","1"])[0]==0
     print("PASS 36 terminal updates, all three marks checked after each key",flush=True)

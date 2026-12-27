@@ -568,6 +568,53 @@ class PauseBridge:
             print("VM pause channel unavailable:",type(exc).__name__,file=sys.stderr,flush=True)
 
 
+def _gpu_motion(events):
+    """Only the exact two-axis absolute position emitted by the viewer."""
+    if not isinstance(events, list) or len(events) != 2:
+        return False
+    for event, axis in zip(events, ("x", "y")):
+        if not isinstance(event, dict) or len(event) != 2 or event.get("type") != "abs":
+            return False
+        data = event.get("data")
+        if not isinstance(data, dict) or len(data) != 2 or data.get("axis") != axis:
+            return False
+        value = data.get("value")
+        if type(value) is not int or not 0 <= value <= 32767:
+            return False
+    return True
+
+
+def gpu_batches(fd):
+    # Use unbuffered stdin so a disconnect cannot strand a buffered read lock.
+    # A busy monitor may leave several lines queued since the last QMP call.
+    # Collapse only adjacent pure motion in this read. Never wait for more.
+    pending = b""
+    while data := os.read(fd, 65536):
+        lines = (pending + data).split(b"\n")
+        pending = lines.pop()
+        motion = None
+        for line in lines:
+            try:
+                if len(line) > 65536:
+                    raise ValueError("Input batch too large")
+                events = json.loads(line)
+            except ValueError:
+                if motion is not None:
+                    yield motion
+                raise
+            if len(lines) > 1 and _gpu_motion(events):
+                motion = events
+                continue
+            if motion is not None:
+                yield motion
+                motion = None
+            yield events
+        if motion is not None:
+            yield motion
+        if len(pending) > 65536:
+            raise ValueError("Input batch too large")
+
+
 def stream_gpu():
     """One attached viewer. The guest sends JPEG damage rectangles over virtio."""
     import fcntl
@@ -585,25 +632,13 @@ def stream_gpu():
         else:
             execute(["systemctl", "--user", "stop", unit])
 
-    def read_batches():
-        # Do not hold a buffered stdin lock while the other thread exits on
-        # disconnect. Several short mouse events can arrive in the same read.
-        pending = b""
-        while data := os.read(sys.stdin.fileno(), 65536):
-            pending += data
-            while b"\n" in pending:
-                line, pending = pending.split(b"\n", 1)
-                yield json.loads(line)
-            if len(pending) > 65536:
-                raise ValueError("Input batch too large")
-
     closed = threading.Event()
     power = PauseBridge()
     power.start()
 
     def input_worker():
         try:
-            for events in read_batches():
+            for events in gpu_batches(sys.stdin.fileno()):
                 if not isinstance(events, list) or len(events) > 256:
                     break
                 if not events:
