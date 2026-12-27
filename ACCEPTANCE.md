@@ -2,6 +2,23 @@
 
 本次在 Windows 的 Ubuntu WSL2 环境使用 QEMU 10.2.1 和 KVM，客体为 Debian 13.8 amd64、Linux 6.12.117。虚拟机从 QCOW2 自带的 EXTLINUX、内核及 initramfs 启动。默认没有网卡，未把宿主个人目录映射进虚拟机。测试使用 Qt 生成的示例图和独立写入层。
 
+## 2026-12-27 文件管理器与 USB 移动卷
+
+[复测命令](DEVELOPMENT.md#移动设备)使用 `H:\tandem-linux\vm-login\debian13-20261227-232001-hvGilc`，对应桌面 `e03cee7`，包版本 `4.1.0~preview21+vm20261227152010`。UDisks2 为 `2.10.1-12.1+deb13u2`。内核启动时使用 `noresume`，避免构建环境的交换盘信息被当作本机休眠设备。Windows 和 WSL 分别校验以下文件。另核对 97 个桌面和 SDK 文件、两个索引单元、10 个登录文件和三个 GPU 服务文件。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| tandem.qcow2 | `9081c29c28bde873e5c05fddcdc46337467ac0f1aa403ffcfa66712df74c5b62` |
+| tandem-desktop-vm.deb | `1efce8546952c317787655bb321bd59ab54b9f2b022e0b581aae2b342e5c2543` |
+
+证据在 `H:\tandem-linux\vm-tests` 下的 `usb-login-20261227-232529-uX6SW9W1` 和 `usb-login-gpu-20261227-232529-JpO1HURW`。两轮均使用临时写入层、真实 SDDM 登录和桌面普通用户权限。测试通过 QEMU 动态接入并移除 USB 存储，宿主只创建普通文件。挂载与卸载由桌面调用客体的 UDisks2，未连接实体磁盘。
+
+- 打开文件窗口后插入第一卷，无需手动刷新。两个 FAT16 卷共用 `TANDEM_USB` 标签、USB 序列号和 `/dev/sda` 路径。确认框打开时将卷 ID 从 `5441-0001` 更换为 `5441-0002`，原按钮失效，点击未挂载。见 `usb-02-confirm.png` 和 `usb-03-replaced.png`。
+- 重新选中并确认后进入 `/media/tandem/TANDEM_USB`，核实第二卷的文件并从文件窗口创建 `usbtest` 文件夹。另一普通进程占用该目录时，卸载失败并保留挂载，见 `usb-07-busy.png`。释放占用后重试成功，文件窗口返回个人文件。断开设备后复查 FAT 文件系统、卷标、两个原始文件和新增目录。
+- 两版均继续通过主题调整、日期与时间、两种锁定、解锁、注销和再次登录。GPU 版还确认三次清屏、关闭和重新连接。两轮均确认关机、清理临时写入层和基盘摘要不变。
+
+本轮只测虚拟 FAT16 设备。镜像含 exFAT 工具，尚未验证 exFAT 读写、物理 U 盘、多分区、SMB 或 SFTP。核对状态与执行外部命令之间仍有时间间隔。
+
 ## 2026-12-27 GPU 开机登录版
 
 [启动与复验](DEVELOPMENT.md#独立登录版)使用 `H:\tandem-linux\vm-login\debian13-20261227-230730-KkofoU`，桌面包 `4.1.0~preview21+vm20261227150741`。Windows 与 WSL 均核对了基盘和安装包。另比对 97 个桌面与 SDK 文件、两个索引单元、10 个登录文件和三个 GPU 显示服务文件。

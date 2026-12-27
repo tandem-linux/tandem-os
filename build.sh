@@ -60,7 +60,8 @@ extras() {
     fi
     if [[ ${TANDEM_DESKTOP_SERVICES:-0} == 1 ]]; then
         optional+=(pipewire-audio pipewire-bin wireplumber pulseaudio-utils alsa-utils
-                   network-manager bluez systemd-timesyncd upower rtkit wpasupplicant wireless-regdb)
+                   network-manager bluez systemd-timesyncd upower rtkit wpasupplicant wireless-regdb
+                   udisks2 dosfstools exfatprogs)
     fi
     if [[ ${TANDEM_PINYIN:-0} == 1 ]]; then
         optional+=(fcitx5 fcitx5-pinyin fcitx5-frontend-qt5)

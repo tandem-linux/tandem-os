@@ -52,6 +52,13 @@ if [[ $image == /mnt/h/tandem-linux/vm-login/* ]]; then
     export TANDEM_VM_LOGIN=sddm
     if [[ $TANDEM_VM_GPU == 1 ]]; then kind=login-gpu; fi
 fi
+if [[ ${TANDEM_QA_USB:-0} == 1 ]]; then
+    [[ $TANDEM_VM_LOGIN == sddm ]] || { echo 'USB tests require an SDDM login image.' >&2; exit 2; }
+    for cmd in mkfs.fat mcopy mtype mdir fsck.fat; do
+        command -v "$cmd" >/dev/null || { echo "Missing test tool: $cmd" >&2; exit 2; }
+    done
+    kind=usb-$kind
+fi
 out=$(mktemp -d "$lab/$kind-$(date +%Y%m%d-%H%M%S)-XXXXXXXX")
 state=$(mktemp -d /tmp/tandem-qa-lock-XXXXXXXX)
 run="$state/run"
@@ -465,7 +472,8 @@ def desktop_frame(name):
     # report a live desktop while the stream is switching away from SDDM.
     def dock(p):
         return (sum(r>185 and r-g>45 and b<155 for r,g,b in region(p,-336,20,48,46))>200 and
-                sum(b>165 and b-r>55 for r,g,b in region(p,-253,20,48,46))>200)
+                any(sum(b>165 and b-r>55 for r,g,b in region(p,x,20,48,46))>200
+                    for x in (-253,-210)))
     result=wait_frame(name,dock,16)
     check_copier("tandem")
     return result
@@ -477,6 +485,21 @@ if gpu:
 original=sign_in("a") if manual else session()
 before=desktop_frame("00-desktop")
 require(not empty(before),"desktop was not ready before the shortcut")
+if os.environ.get("TANDEM_QA_USB")=="1":
+    def control(command,**params):
+        if not gpu:
+            return qmp.call(command,**params)
+        monitor=Channel("qmp")
+        with closing(monitor.s),closing(monitor.f):
+            return monitor.call(command,**params)
+    try:
+        runpy.run_path("tests/guest-usb.py")["exercise"](
+            control,guest,frame,save,click,chord,type_keys)
+    except Exception:
+        save("usb-unexpected",frame())
+        raise
+    require(original==session(),"USB tests changed the desktop session")
+    before=desktop_frame("00-after-usb")
 chord("ctrl","alt","l")
 idle=wait_frame("01-lock",lambda p: empty(p) and not alert(p),12)
 pid=locker()
@@ -517,11 +540,19 @@ def restored(pixels):
 wait_frame("09-unlocked",restored,10)
 print("PASS authenticated return to the original compositor, desktop and active session",flush=True)
 
-click(739,828)
-save("10-settings",frame())
-click(720,284)
+# Closing the restored Files window removes its extra Dock entry.
+click(911 if os.environ.get("TANDEM_QA_USB")=="1" else 739,828)
+settings_window=save("10-settings",frame())
+# A second open window shifts the placement down and right. Use the red
+# close dot as an anchor for both the theme picker and the date button.
+anchor=[(x,y) for y in range(141,201) for x in range(421,491)
+        for r,g,b in [settings_window[3*(W*y+x):3*(W*y+x)+3]]
+        if r>195 and r-g>80 and r-b>80]
+require(len(anchor)>32,"could not locate Settings title bar")
+left,top=(round(sum(axis)/len(axis)) for axis in zip(*anchor))
+click(left+265,top+118)
 settings=save("11-night",frame())
-click(976,374)
+click(left+513,top+192)
 time.sleep(1)
 day=save("12-date",frame())
 require(sum(abs(a-b)>45 for a,b in zip(day[::43],settings[::43]))>600,

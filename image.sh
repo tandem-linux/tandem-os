@@ -120,12 +120,13 @@ unlink "$mnt/tmp/payload.deb"
 printf 'tandem-vm\n' >"$mnt/etc/hostname"
 printf 'LANG=C.UTF-8\n' >"$mnt/etc/default/locale"
 if [[ ${TANDEM_DESKTOP_SERVICES:-0} == 1 ]]; then
-    for command in wpctl pipewire pipewire-pulse wireplumber pactl paplay nmcli bluetoothctl upower; do
+    for command in wpctl pipewire pipewire-pulse wireplumber pactl paplay nmcli bluetoothctl upower lsblk udisksctl; do
         test -x "$mnt/usr/bin/$command" || { echo "Install desktop service packages before building: $command missing" >&2; exit 1; }
     done
-    for service in NetworkManager bluetooth systemd-timesyncd upower wpa_supplicant rtkit-daemon; do
+    for service in NetworkManager bluetooth systemd-timesyncd upower wpa_supplicant rtkit-daemon udisks2; do
         test -f "$mnt/usr/lib/systemd/system/$service.service"
     done
+    test -x "$mnt/usr/sbin/fsck.fat" && test -x "$mnt/usr/sbin/fsck.exfat" || exit 1
     # Start BlueZ even on a machine without a physical adapter. Do not pass
     # through host devices or manufacture a simulated Bluetooth controller.
     install -d "$mnt/etc/modules-load.d"
@@ -135,8 +136,8 @@ if [[ ${TANDEM_DESKTOP_SERVICES:-0} == 1 ]]; then
     install -d "$mnt/etc/systemd/system/$display_unit.service.d"
     cat >"$mnt/etc/systemd/system/$display_unit.service.d/30-devices.conf" <<'UNITS'
 [Unit]
-Wants=bluetooth.service NetworkManager.service
-After=bluetooth.service NetworkManager.service
+Wants=bluetooth.service NetworkManager.service udisks2.service
+After=bluetooth.service NetworkManager.service udisks2.service
 UNITS
     # Keep the VM offline by default. A restricted test NIC does not imply
     # Internet access and should not trigger HTTP connectivity probes.
@@ -290,7 +291,7 @@ TIMEOUT 10
 LABEL tandem
     LINUX /boot/$k
     INITRD /boot/$i
-    APPEND root=LABEL=TANDEMROOT ro rootwait console=tty0 console=ttyS0,115200n8 quiet
+    APPEND root=LABEL=TANDEMROOT ro rootwait noresume console=tty0 console=ttyS0,115200n8 quiet
 CFG
 extlinux --install "$mnt/boot/extlinux"
 chroot "$mnt" dpkg-query -W >"$out/packages.tsv"

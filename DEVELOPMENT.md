@@ -47,6 +47,21 @@ sudo env TANDEM_QA_WAIT_LOGOUT=1 bash tests/lab-lock.sh "$disk" "$digest" gpu
 
 验收只在新写入层内生成临时测试密码。测试会确认登录前没有用户桌面，再验证登录页明暗切换、大小写提示、用户登录、输入法、音频和索引服务、锁屏、注销、再次登录和桌面设置持久性。不会读构建时的初始密码。
 
+### 移动设备
+
+启用桌面服务的镜像包括 UDisks2、dosfstools 和 exfatprogs。使用带这些组件的新基盘。只升级桌面安装包不会替旧基盘加装系统软件。打开「文件」，插入可识别的移动存储后，侧栏会显示「移动设备」。窄窗口点底部「设备」。确认挂载后进入卷内，卸载成功后返回个人文件。若文件正在使用，先关闭占用它的应用，再点「卸载」。虚拟机不会自动接入 Windows 实体磁盘。
+
+复测使用 Ubuntu WSL 的 `dosfstools` 和 `mtools`。GPU 模式另需带 JPEG 支持的 Python Pillow。以下两轮会从新写入层启动，完成开机登录、U 盘操作、锁屏和再次登录。把镜像路径和摘要替换为要复测的版本。
+
+```bash
+disk=/mnt/h/tandem-linux/vm-login/debian13-20261227-232001-hvGilc/tandem.qcow2
+digest=9081c29c28bde873e5c05fddcdc46337467ac0f1aa403ffcfa66712df74c5b62
+sudo env TANDEM_QA_USB=1 bash tests/lab-lock.sh "$disk" "$digest"
+sudo env TANDEM_QA_USB=1 bash tests/lab-lock.sh "$disk" "$digest" gpu
+```
+
+`tests/usb-fixture.py` 只在普通用户拥有的私有临时目录新建两个 32 MiB 文件。每个文件都是独立的 FAT16 文件系统。测试通过 QEMU 的 USB 存储设备接入，不需要宿主挂载或块设备直通。`tests/guest-usb.py` 在确认框打开时更换设备，并分别检查侧栏刷新、旧确认失效、挂载后写入、占用时卸载失败、释放后重试及原始文件内容。
+
 ## 集成预览版
 
 在本目录用 PowerShell 7 执行 `.\gpu.ps1 sessions` 查看已知的本地会话。命令不需 root，直接向各自的 QEMU 查询运行状态和 KVM，然后读取对应进程的常驻内存。数字含共享页，不能等同于 Windows 实际可回收的内存。仅有写入层目录不会被报告为正在运行。`no socket` 表示没有可查询的套接字，`unavailable` 表示无法核实状态。此命令不会启动、停止或连接任何查看器。
@@ -122,7 +137,7 @@ sudo env TANDEM_TEST_PHOTOS="$photos" bash tests/lab-index.sh "$disk" "$digest" 
 
 从 `4.1.0~preview21+vm20261227133116` 对应的预览基盘启动后，在控制中心调音量、切静音，在设置中查看输出设备、供电状态、有线链路和日期与时间。外部修改音量后，打开的面板会在约两秒内刷新。没有输出设备、无线网卡或蓝牙适配器时，界面会提示原因。仅安装桌面包不会补齐旧基盘的服务和虚拟硬件。
 
-用 `build-inbox.sh preview` 构建时默认启用 `TANDEM_DESKTOP_SERVICES=1`，安装 PipeWire、WirePlumber、RealtimeKit、NetworkManager、wpa_supplicant、BlueZ、UPower 和 systemd-timesyncd。构建和时区参数见[锁屏与系统时间](#锁屏与系统时间)。`preview` 和 `demo` 启动时检查镜像的 `packages.tsv` 和 WSLg 的 `/mnt/wslg/PulseServer`。具备条件时添加仅支持播放的虚拟 HDA 声卡，缺少条件时跳过声卡。直接使用 WSL 启动脚本时可指定 `TANDEM_VM_AUDIO=none` 关闭播放。
+用 `build-inbox.sh preview` 或 `build-inbox.sh login` 构建时默认启用 `TANDEM_DESKTOP_SERVICES=1`，安装 PipeWire、WirePlumber、RealtimeKit、NetworkManager、wpa_supplicant、BlueZ、UPower、UDisks2、FAT 和 exFAT 工具及 systemd-timesyncd。构建和时区参数见[锁屏与系统时间](#锁屏与系统时间)。`preview` 和 `demo` 启动时检查镜像的 `packages.tsv` 和 WSLg 的 `/mnt/wslg/PulseServer`。具备条件时添加仅支持播放的虚拟 HDA 声卡，缺少条件时跳过声卡。直接使用 WSL 启动脚本时可指定 `TANDEM_VM_AUDIO=none` 关闭播放。
 
 正常启动不添加网卡。需要测试有线链路时，先保存文件并正常关闭要测试的会话。在 PowerShell 7 中执行 `.\gpu.ps1 demo start-isolated` 创建新写入层，再执行 `.\gpu.ps1 demo view`。旧文件留在原写入层，后续恢复目标会切换到新写入层。若要沿用上次会话，改用 `.\gpu.ps1 demo resume-isolated`。也可将 `demo` 换成 `preview`。隔离模式只为本次开机添加受限的 QEMU 用户网络和 DHCP，不开通外网。下次普通恢复仍无网卡。
 
