@@ -26,6 +26,8 @@ FocusScope {
     // Separate from the four-photo album grant. Only an explicit selection
     // can bind task references, never a pathname restored by navigation.
     property var taskSelection:[]
+    readonly property bool allowNewTasks:desk.localPlanning!==false
+    onAllowNewTasksChanged:if(!allowNewTasks && taskSelection.length)taskSelection=[]
     property int taskEpoch:0
     onTaskSelectionChanged:taskEpoch++
     // Only a fresh, unfiltered directory listing may offer a manual
@@ -172,7 +174,7 @@ FocusScope {
     }
     function bindTaskPictures(paths,extend){
         var manual=manualScope && !desk.panel
-        if(!desk.tasks.available || (!indexed && !manual) || loading || !paths.length || paths.length>150 ||
+        if(!allowNewTasks || !desk.tasks.available || (!indexed && !manual) || loading || !paths.length || paths.length>150 ||
            (hits && !rowsGrant) || (rowsGrant && rowsGrant!==fileIndex.grantId))return []
         var root=manual?place:fileIndex.root, key=fileIndex.directoryKey(root), refs=[]
         if(!key || (manual && key!==manualRowsKey))return []
@@ -208,6 +210,7 @@ FocusScope {
         return refs
     }
     function taskScopeCurrent(){
+        if(!allowNewTasks)return false
         var ref=taskSelection[0]
         if(!ref || taskSelection.length!==selected.length)return false
         if(ref.manual===true)return manualScope && ref.root===place && ref.directoryKey===manualRowsKey

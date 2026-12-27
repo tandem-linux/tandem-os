@@ -10,9 +10,16 @@ Item {
     property bool accountOpen: false
     readonly property bool showLogin: typeof sddmSession!=="undefined" && sddmSession===true
     objectName: "settingsPane_"+appId
+    function showPlanning(){
+        if(!showLogin)return
+        accountOpen=true
+        Qt.callLater(function(){
+            if(pane.accountOpen)scroller.contentY=Math.max(0,scroller.contentHeight-scroller.height)
+        })
+    }
     function command(key){if(key==="settings"){desk.showApp("settings");return true}return false}
     readonly property var shortcuts: (desk.assistantInstalled ?
-        [["本机助手","Ctrl + Shift + K"]] : []).concat(desk.tasks.available?
+        [[desk.localPlanning?"本机助手":"本机助手（已关闭）","Ctrl + Shift + K"]] : []).concat(desk.tasks.available?
         [["任务中心","Ctrl + Shift + J"]] : []).concat([
         ["搜索","Ctrl + K"],["启动器","Alt + L"],["显示或恢复桌面","Alt + D"],
         ["任务总览","F3"],["总览中轮选窗口","Alt + Tab"],
@@ -80,7 +87,7 @@ Item {
                 Caption {visible:parent.width>300;text:pane.showLogin?accountName:"";color:desk.muted;px:13}
                 WishButton {
                     objectName:"settingsAction_account";text:"管理";implicitHeight:29
-                    Accessible.name:"管理密码与自动锁屏";onClicked:pane.accountOpen=true
+                    Accessible.name:"管理密码、自动锁屏与本机助手";onClicked:pane.accountOpen=true
                 }
             }
             RowLayout {
@@ -305,6 +312,33 @@ Item {
                     text:loginPreferences.minutes===loginPreferences.activeMinutes ?
                          "闲置 "+loginPreferences.activeMinutes+" 分钟后锁定屏幕。" :
                          "下次登录后生效。本次仍会在闲置 "+loginPreferences.activeMinutes+" 分钟后锁屏。"
+                }
+            }
+            Column {
+                spacing:7;width:parent.width
+                RowLayout {
+                    width:parent.width;spacing:10
+                    Caption {
+                        text:"本机助手与新图片任务";strong:true;px:16;Layout.fillWidth:true
+                        wrapMode:Text.Wrap;elide:Text.ElideNone
+                    }
+                    WishButton {
+                        id:planning
+                        objectName:"settings-local-planning"
+                        text:desk.localPlanning?"已开启":"已关闭"
+                        primary:desk.localPlanning;enabled:desk.canChangePlanning
+                        Accessible.name:"本机助手与新图片任务"
+                        Accessible.checkable:true;Accessible.checked:desk.localPlanning
+                        Accessible.description:planningHint.text
+                        onClicked:desk.changePlanning(!desk.localPlanning)
+                        onVisualFocusChanged:if(visualFocus)scroller.contentY=Math.max(0,scroller.contentHeight-scroller.height)
+                    }
+                }
+                Caption {
+                    id:planningHint;objectName:"settings-local-planning-detail"
+                    width:parent.width;wrapMode:Text.Wrap;elide:Text.ElideNone;px:13;lineHeight:1.2;color:desk.muted
+                    text:desk.planningBusy?"请先完成或取消当前操作，再更改此设置。":
+                        "关闭后不能用助手下指令或新建图片任务。已有提醒照常，任务中心仍可查看和撤销。索引、清单交付和窗口访问单独管理。"
                 }
             }
         }

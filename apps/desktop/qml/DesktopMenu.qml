@@ -81,7 +81,7 @@ Item {
         case "brand":
             doc.push(about,settings,keys)
             if(desk.assistantInstalled){
-                var assistant=action("本机助手",function(){
+                var assistant=action(desk.localPlanning?"本机助手":"本机助手（已关闭）",function(){
                     if(desk.assistantEnabled)desk.openPanel("assistant")
                 },"Ctrl Shift K",!desk.assistantEnabled)
                 assistant.objectName="brand-assistant"
@@ -110,7 +110,7 @@ Item {
                 if(id==="trash")return [op("还原所选项目","restore"),op("快速查看","quick"),op("手记废纸篓","library")]
                 if(id==="files"){
                     doc.push(op("新建文件夹","new-folder"),op("新建标签页","tab"),null)
-                    if(desk.tasks.available && !f.content.view.trash){
+                    if(desk.localPlanning && desk.tasks.available && !f.content.view.trash){
                         if(f.content.view.taskSelection.length)doc.push(op("将所选图片整理成手记…","task-selection"))
                         doc.push(op(f.content.view.query?"带搜索词去任务中心…":"任务中心…","task"),null)
                     }

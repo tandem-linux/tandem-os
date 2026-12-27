@@ -10,6 +10,8 @@ Item {
     id: control
     visible: false
     readonly property bool available: !!taskSession && taskSession.available
+    // Injected by the login desktop. Keep foreground and undo independent.
+    property bool planningAllowed: true
     property string phase: "idle"
     readonly property bool busy: phase==="searching" || phase==="saving" || phase==="undoing"
     property string prompt: ""
@@ -73,7 +75,7 @@ Item {
         if(desk.panel!=="taskCenter"){selection=[];selectedInbox=false;selectedTarget=null}
     }
     function prepare(text,sources,wanted,wantsInbox,target){
-        if(!foreground)return
+        if(!planningAllowed || !foreground)return
         cancel()
         selection=Array.isArray(sources)?JSON.parse(JSON.stringify(sources)):[]
         selectedOutput=selection.length && (wanted==="list" || wanted==="both")?wanted:"note"
@@ -103,7 +105,7 @@ Item {
             fileIndex.revision===indexRevision && fileIndex.root===rootName
     }
     function current(){
-        return foreground && expiry.running && scopeCurrent() && !!directoryKey &&
+        return planningAllowed && foreground && expiry.running && scopeCurrent() && !!directoryKey &&
             fileIndex.directoryKey(rootName)===directoryKey
     }
     function validSource(ref){
@@ -117,7 +119,7 @@ Item {
         })
     }
     function submit(text,target){
-        if(!foreground || busy)return
+        if(!planningAllowed || !foreground || busy)return
         var requested=selection.length?selectedTarget:target
         cancel()
         prompt=text
@@ -160,7 +162,7 @@ Item {
         phase="grant"
     }
     function authorize(){
-        if(phase!=="grant")return
+        if(!planningAllowed || phase!=="grant")return
         expiry.restart()
         if(!current())return fail(manualSelection?"选区或目录已更改，请重新选图":"索引目录或设置已更改，请重新查找")
         task=taskSession.newId()
@@ -271,7 +273,7 @@ Item {
     }
     function continueList(){
         var entry=recent
-        if(!foreground || !entry || busy || !entry.pendingList || entry.modified)return
+        if(!planningAllowed || !foreground || !entry || busy || !entry.pendingList || entry.modified)return
         var note=desk.library.get(entry.id)
         if(!note || !note.taskWantsList || !desk.library.taskUndoable(note.id) ||
            !Array.isArray(note.sources) || !note.sources.length || desk.wishes.taskList(entry.taskId))return
@@ -285,7 +287,7 @@ Item {
         formatPreview();expiry.restart();phase="draft"
     }
     function validProposal(){
-        if(!foreground || !reviewed || searchOnly || !expiry.running || !labels.length)return false
+        if(!planningAllowed || !foreground || !reviewed || searchOnly || !expiry.running || !labels.length)return false
         if(resuming){
             var n=desk.library.get(noteId)
             return output==="list" && status()==="created" && n.taskWantsList && listStatus()==="missing" &&
@@ -296,7 +298,7 @@ Item {
                references.every(validSource)
     }
     function save(name){
-        if(phase!=="draft" || !reviewed || searchOnly)return
+        if(!planningAllowed || phase!=="draft" || !reviewed || searchOnly)return
         if(!desk.library.savedPayload || !desk.wishes.savedPayload)
             return fail("本地资料无法读取，已停止写入，请先检查手记和清单资料库")
         if(!validProposal())return fail(resuming?"原手记已更改，请核对手记":"所选原图或目录已更改，请重新查找")

@@ -205,7 +205,7 @@ FocusScope {
             return !trash && !view.trash && allow && desk.renameEnabled &&
                    (k==="undo-prefix" || (view.renameScope && !!view.renameSelection.length))
         if(k==="task" || k==="task-selection")
-            return !trash && !view.trash && !overlay && desk.taskCenterEnabled &&
+            return !trash && !view.trash && !overlay && desk.localPlanning && desk.taskCenterEnabled &&
                    (k==="task" || !!view.taskSelection.length)
         if(k==="back")return view.past.length>0
         if(k==="forward")return view.future.length>0
@@ -372,7 +372,7 @@ FocusScope {
         }
         FileButton{objectName:"fm-image-search";visible:!fm.trash&&actions.room>=422;iconName:"scan";tip:"以图搜图";onClicked:fm.command("picture")}
         FileButton {
-            objectName:"fm-task";visible:desk.tasks.available&&!fm.trash&&!fm.view.trash&&actions.room>=530
+            objectName:"fm-task";visible:desk.localPlanning&&desk.tasks.available&&!fm.trash&&!fm.view.trash&&actions.room>=530
             readonly property bool bound:!!fm.view.taskSelection.length
             text:bound?"整理选图":"任务中心";tip:bound?"仅将所选图片整理成手记":"将搜索文字带入任务中心"
             prominent:true;quiet:true;enabled:fm.canCommand(bound?"task-selection":"task")
@@ -482,14 +482,14 @@ FocusScope {
         }
         MenuItem {
             objectName:"fm-action-task-selection";text:"将所选图片整理成手记…"
-            visible:desk.tasks.available&&!fm.trash&&!!fm.view.taskSelection.length
+            visible:desk.localPlanning&&desk.tasks.available&&!fm.trash&&!!fm.view.taskSelection.length
             height:visible?implicitHeight:0
             enabled:visible&&fm.canCommand("task-selection")
             onTriggered:fm.command("task-selection")
         }
         MenuItem {
             objectName:"fm-action-task";text:fm.view.query?"带搜索词去任务中心…":"任务中心…"
-            visible:desk.tasks.available&&!fm.trash&&!fm.view.trash
+            visible:desk.localPlanning&&desk.tasks.available&&!fm.trash&&!fm.view.trash
             height:visible?implicitHeight:0
             enabled:visible&&fm.canCommand("task")
             onTriggered:fm.command("task")

@@ -101,6 +101,7 @@ Item {
             wait(1)
         }
         function cleanup(){
+            controller.planningAllowed=true
             controller.prepare("",[])
             fileIndex.revision="revision"
             fileIndex.folderKey="folder";fileIndex.searches=0
@@ -108,6 +109,25 @@ Item {
             taskSession.sameFile=true;taskSession.manualReads=0;desk.taskSelectionValid=true
             desk.width=900;desk.dark=false
             wait(1)
+        }
+        function test_disabled_entry_and_repeated_requests(){
+            controller.planningAllowed=false
+            verify(control("planning-off").visible)
+            verify(control("open-settings").visible)
+            verify(!control("prompt").visible && !control("submit").visible && !control("configure").visible)
+            for(var i=0;i<2;i++){
+                controller.prepare("截图",[{path:"/fixture.png"}])
+                controller.submit("查找全部图片")
+                controller.authorize()
+                compare(controller.phase,"idle")
+                compare(controller.selection.length,0)
+                compare(controller.prompt,"")
+            }
+            compare(fileIndex.searches,0)
+            compare(taskSession.manualReads,0)
+            controller.planningAllowed=true
+            verify(control("prompt").visible && control("submit").visible)
+            search(["文件名"])
         }
         function test_mixed(){
             search(["文件名","图片文字","图文语义"])

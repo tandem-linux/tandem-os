@@ -106,7 +106,7 @@ Item {
     }
     readonly property real controlsX: top.controlsX
     Library {id:repository}
-    TaskController {id:taskRunner}
+    TaskController {id:taskRunner;planningAllowed:desk.localPlanning}
     InboxController {id:inboxRunner}
     DeliveryHistory {id:deliveryHistory}
     readonly property alias deliveries: deliveryHistory
@@ -167,8 +167,21 @@ Item {
         openPanel("rename")
         if(panel==="rename")renameSheet.begin(source,prefix,undo,move)
     }
+    // This setting only controls new local requests. Retain the task center
+    // for existing results, calendar links and explicit undo. A live external
+    // window connection retains its own stop control and authorization.
+    readonly property bool localPlanning: !loginDesktop || loginPreferences.localPlanning
+    readonly property bool planningBusy: !!panel || !!windowActions.localBusy || !!windowActions.pairingPid ||
+        windowReview.visible || recovery.deciding || taskRunner.busy || tiles.modalOpen
+    readonly property bool canChangePlanning: loginDesktop && ready && Window.active && !systemServices.locked &&
+        !inWelcome && !requestedPower && !menu.visible && !planningBusy && !loginPreferences.working
+    function changePlanning(allow){
+        if(!canChangePlanning || allow===localPlanning || !active || active.appId!=="settings" ||
+           !active.content || !active.content.accountOpen)return
+        if(!loginPreferences.chooseLocalPlanning(allow))toast("无法保存本机助手设置，请稍后重试")
+    }
     readonly property bool assistantInstalled: windowActions.localAvailable===true || taskRunner.available || renameAvailable
-    readonly property bool assistantEnabled: assistantInstalled && !windowActions.hosting && !desk.inWelcome && !systemServices.locked && !desk.requestedPower && !tiles.modalOpen
+    readonly property bool assistantEnabled: localPlanning && assistantInstalled && !windowActions.hosting && !desk.inWelcome && !systemServices.locked && !desk.requestedPower && !tiles.modalOpen
     readonly property bool canPreparePair: panel==="assistant" && ready && assistantEnabled && Window.active &&
         windowActions.localAvailable && windowActions.canHost && !windowActions.localBusy &&
         canActivatePreview && !pairedPreviews && !entry.visible && !menu.visible && !banner && !stage &&
@@ -195,6 +208,13 @@ Item {
         Qt.callLater(function(){if(panel!=="taskCenter")taskOrigin=null})
     function openTasks(text,selection,selectedOutput,review,selectedInbox,checklistTarget){
         if(!taskCenterEnabled)return
+        if(!localPlanning){
+            // The shortcut and linked receipts pass no input. Don't transfer
+            // even an implicit query from a foreground Files window.
+            if(!text && !(selection && selection.length) && !review && !selectedOutput &&
+               !selectedInbox && !checklistTarget)openPanel("taskCenter")
+            return
+        }
         var source=taskView, refs=selection || []
         if(refs.length && (!source || refs!==source.taskSelection || !source.verifyTaskSelection())){
             toast("图片或授权已变化，请重新选图")
@@ -410,6 +430,21 @@ Item {
         if(panel!=="overview")toggleOverview()
         overview.step(1)
     }
+    function focusFrame(f){
+        // Becoming frontmost can already have focused the file grid or
+        // the search field. Moving focus back to AppFrame loses Ctrl+A.
+        if(f.appId==="files" && f.content){
+            var fm=f.content
+            for(var item=Window.activeFocusItem;item && item!==f;item=item.parent)
+                if(item.parent===f)return
+            if(fm.ready && fm.allow && !fm.dialogOpen && !menu.visible &&
+               !systemServices.locked && fm.view && fm.view.live && fm.view.visible){
+                fm.view.forceActiveFocus()
+                return
+            }
+        }
+        f.forceActiveFocus()
+    }
     function focusWindow(f,restore){
         if(!f||f.closing)return
         if(f.space!==spaceIndex)switchSpace(f.space)
@@ -417,7 +452,7 @@ Item {
         f.minimized=false
         var changed=f!==active
         active=f;lastId=f.appId
-        if(changed)f.forceActiveFocus()
+        if(changed)focusFrame(f)
         f.order=++serial
         if(restore&&was)f.restore()
         readAlert(f.appId)
@@ -430,7 +465,7 @@ Item {
         active=next
         if(next)lastId=next.appId
         if(panel==="overview")overview.forceActiveFocus()
-        else if(next)next.forceActiveFocus()
+        else if(next)focusFrame(next)
         else forceActiveFocus()
         saveSoon()
     }
@@ -536,6 +571,7 @@ Item {
     function toggleStage(){dismiss();stage=!stage;if(stage&&localFrames.length<2)toast("打开其他窗口后，可在侧栏切换")}
     function dismiss(){if(panel)forceActiveFocus();panel="";if(menu.visible)menu.hide()}
     function openPanel(which){
+        if(which==="assistant" && !localPlanning)return
         var already=panel===which;dismiss()
         if((banner&&banner.remote)||which==="notifications"||which==="controls"||which==="taskCenter"||which==="inbox"||which==="rename"){bannerTimer.stop();banner=null}
         if(!already){panel=which;if(which==="search"||which==="launcher")finder.begin();else if(which==="overview")overview.begin()}

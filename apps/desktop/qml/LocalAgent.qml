@@ -33,7 +33,8 @@ Glass {
     property string feedback: ""
     readonly property bool modelReady: windowActions.localAvailable===true
     readonly property bool imageReady: desk.tasks.available
-    readonly property bool canSubmit: audio.available || reminder.available || desk.renameEnabled || desk.taskCenterEnabled || (modelReady && windowActions.canHost)
+    readonly property bool canSubmit: desk.localPlanning && (audio.available || reminder.available ||
+        desk.renameEnabled || desk.taskCenterEnabled || (modelReady && windowActions.canHost))
     property var origin: null
     property double epoch: -1
     property double renameEpoch: -1
@@ -61,7 +62,7 @@ Glass {
         },Intent.route,Plan.plan)
     }
     function offerGoal(){
-        if(!visible || busy || desk.panel!=="assistant" || field.text.length>160)return false
+        if(!desk.localPlanning || !visible || busy || desk.panel!=="assistant" || field.text.length>160)return false
         if(appLookup)return true
         var pair=Pair.preview(field.text,desk,Date.now())
         if(pair){
@@ -182,7 +183,7 @@ Glass {
         }
     }
     function chooseGoal(id){
-        if(!proposal || !visible || busy || desk.panel!=="assistant")return
+        if(!desk.localPlanning || !proposal || !visible || busy || desk.panel!=="assistant")return
         if(proposal.invalid || !planCurrent || field.text!==proposal.text)return staleGoal()
         if(preparingPair){
             if(id!=="open-pair")return
@@ -361,7 +362,7 @@ Glass {
         x:sheet.width-width-60;y:16;height:32;subtle:true;foreground:sheet.blue
         text:!field.text.trim() && sheet.bound?"整理选图":"任务中心"
         onClicked:{
-            if(!visible || sheet.proposal || sheet.appLookup || reminder.offer(field.text) ||
+            if(!desk.localPlanning || !visible || sheet.proposal || sheet.appLookup || reminder.offer(field.text) ||
                audio.offer(field.text) || sheet.offerGoal())return
             if(!field.text.trim()){
                 if(sheet.origin && sheet.epoch>=0 && sheet.bound)sheet.forSelection("note",false)

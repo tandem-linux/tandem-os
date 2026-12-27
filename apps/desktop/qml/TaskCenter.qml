@@ -7,6 +7,7 @@ Glass {
     objectName: "task-center"
     readonly property var task: desk.tasks
     readonly property string phase: task.phase
+    readonly property bool planning: task.planningAllowed
     readonly property bool inputStage: phase==="idle" || phase==="error"
     readonly property bool picking: phase==="select"
     readonly property bool drafting: phase==="draft"
@@ -49,7 +50,7 @@ Glass {
     readonly property int preferredHeight: {
         if(deliveryOpen)return Math.min(565,176+delivered.length*90)
         if(historyOpen)return Math.min(565,165+task.history.length*68)
-        if(inputStage)return (compact?308:334)+(showReceipt?receipt.height+14:0)+(task.error?42:0)-(boundCount?50:0)
+        if(inputStage)return (!planning?245:compact?308:334)+(showReceipt?receipt.height+14:0)+(task.error?42:0)-(boundCount?50:0)
         if(previewing)return 570
         if(picking){
             // Keep the action row stable when models add extra suggestions.
@@ -76,6 +77,11 @@ Glass {
         if(!visible)return
         if(deliveryOpen){deliveryList.forceActiveFocus();return}
         if(historyOpen){historyList.forceActiveFocus();return}
+        if(inputStage && !planning){
+            if(showReceipt)(hasNote?openNote:openList).forceActiveFocus()
+            else planningSettings.forceActiveFocus()
+            return
+        }
         if(shortError && partial && showReceipt){resumeList.forceActiveFocus();return}
         if(inputStage){
             setup.contentY=0
@@ -89,12 +95,12 @@ Glass {
         }else if(phase==="grant")approve.forceActiveFocus()
         else if(picking){results.currentIndex=0;results.forceActiveFocus()}
         else if(drafting){if(task.resuming || !title.text)title.text=task.title;title.forceActiveFocus()}
-        else if(phase==="saved" && showReceipt)(partial?resumeList:reviewInbox.visible&&reviewInbox.enabled?reviewInbox:hasNote?openNote:openList).forceActiveFocus()
+        else if(phase==="saved" && showReceipt)(resumeList.visible?resumeList:reviewInbox.visible&&reviewInbox.enabled?reviewInbox:hasNote?openNote:openList).forceActiveFocus()
         else closeButton.forceActiveFocus()
     }
     function receiptState(item){
         if(!item)return ""
-        if(item.pendingList && !item.modified)return "手记已保存 · 清单待确认"
+        if(item.pendingList && !item.modified)return planning?"手记已保存 · 清单待确认":"补建清单需开启新图片任务"
         var kind=item.id&&item.listId?"手记和清单":item.listId?"清单":"手记"
         if(item.inboxRequested && item.listId)return kind+" · 可核对"+(item.checklistTarget?item.checklistTarget.name:"本机待办")
         return item.modified?"已修改 · 保留"+kind:kind+" · 可撤销创建"
@@ -121,7 +127,7 @@ Glass {
         Qt.callLater(initialFocus)
     }
     function run(){
-        if(visible && inputStage && task.available && configured && request.text.trim()){
+        if(visible && planning && inputStage && task.available && configured && request.text.trim()){
             title.clear()
             if(request.text.length>200){task.fail("请将请求缩短到 200 字以内");return}
             task.submit(request.text.trim())
@@ -223,7 +229,7 @@ Glass {
             visible:width>45
             height:parent.height;px:12;color:desk.muted
             text:sheet.deliveryOpen?"交付记录":sheet.historyOpen?"保存记录":sheet.previewing?"查看原图 · "+(sheet.pictureIndex+1)+" / "+sheet.task.items.length:
-                 sheet.inputStage?(sheet.boundCount?"整理选图":"本机检索"):sheet.handoff?sheet.appName+" · 需单独核对":sheet.done?"已完成":sheet.phase==="grant"?"确认范围":
+                 sheet.inputStage?(!sheet.planning?"保存记录":sheet.boundCount?"整理选图":"本机检索"):sheet.handoff?sheet.appName+" · 需单独核对":sheet.done?"已完成":sheet.phase==="grant"?"确认范围":
                  sheet.drafting?"确认"+sheet.outputName:sheet.picking?"复核原图":"处理中"
         }
         TaskButton {
@@ -380,9 +386,22 @@ Glass {
         anchors.bottom:feedback.visible?feedback.top:receipt.visible?receipt.top:bottom.top
         anchors.bottomMargin:sheet.compact?8:13
 
+        Column {
+            objectName:"task-planning-off"
+            width:parent.width;anchors.verticalCenter:parent.verticalCenter;spacing:9
+            visible:sheet.inputStage && !sheet.planning && parent.height>=38
+            Caption {
+                text:"新图片任务已关闭";width:parent.width;strong:true;px:sheet.compact?17:20
+            }
+            Caption {
+                width:parent.width;visible:parent.parent.height>=height+38
+                px:13;color:desk.muted;wrapMode:Text.Wrap;elide:Text.ElideNone
+                text:sheet.recent?"仍可查看已保存的结果，或手动撤销未修改的内容。":"暂无保存记录。可在「账户与登录」重新开启。"
+            }
+        }
         Flickable {
             id:setup
-            anchors.fill:parent;visible:sheet.inputStage && !(sheet.shortError && sheet.showReceipt);enabled:visible
+            anchors.fill:parent;visible:sheet.planning && sheet.inputStage && !(sheet.shortError && sheet.showReceipt);enabled:visible
             clip:true;contentWidth:width;contentHeight:form.height;boundsBehavior:Flickable.StopAtBounds
             ScrollBar.vertical:ScrollBar{}
             Column {
@@ -659,10 +678,10 @@ Glass {
                 text:sheet.phase==="searching"?sheet.task.query:sheet.phase==="undone"?
                         (sheet.undoOutput==="both"?"可在手记废纸篓中还原手记，在许愿画室中恢复清单。":
                          sheet.undoOutput==="list"?"可在许愿画室中恢复清单，原图未改动。":"原图未改动。你可以在手记废纸篓中还原。"):
-                     sheet.phase==="saved"?(sheet.partial?"可以继续预览并确认补建清单。":
+                     sheet.phase==="saved"?(sheet.partial?(sheet.planning?"可以继续预览并确认补建清单。":"如需补建清单，请在「账户与登录」开启新图片任务。"):
                         sheet.handoff?(desk.inboxEnabled?(sheet.plannedApp?"下一步核对「"+sheet.appName+"」。确认前不会创建副本。":
                         "可按原任务编号核对待办状态。首次创建前会逐项预览。"):
-                        sheet.appName+"暂不可用。可稍后从助手继续上次任务。"):
+                        sheet.appName+"暂不可用。可稍后从任务记录继续核对。"):
                         sheet.hasList?"清单仅在本机编辑，手动修改后会保留。":"在手记底部点按原图名称，即可在文件中定位。"):
                      "原图保留在原位置。"
             }
@@ -718,7 +737,7 @@ Glass {
                 onClicked:sheet.task.openList()
             }
             TaskButton {
-                id:resumeList;objectName:"task-resume-list";visible:sheet.partial
+                id:resumeList;objectName:"task-resume-list";visible:sheet.planning && sheet.partial
                 height:sheet.compact?31:36;primary:true;text:"补建清单"
                 onClicked:sheet.task.continueList()
             }
@@ -735,7 +754,16 @@ Glass {
             onClicked:if(sheet.recent)sheet.task.resumeReceipt(sheet.recent.taskId)
         }
         TaskButton {
-            id:settings;objectName:"task-configure";visible:sheet.inputStage
+            id:planningSettings;objectName:"task-open-settings"
+            visible:!sheet.planning && sheet.inputStage
+            text:"账户与登录…";subtle:true;foreground:sheet.blue
+            onClicked:{
+                var f=desk.showApp("settings")
+                if(f && f.content)f.content.showPlanning()
+            }
+        }
+        TaskButton {
+            id:settings;objectName:"task-configure";visible:sheet.planning && sheet.inputStage
             text:sheet.boundCount?"重新选图":"搜索与索引…";subtle:sheet.configured;primary:!sheet.configured
             onClicked:if(sheet.boundCount)desk.dismiss();else sheet.configure()
         }
@@ -745,7 +773,7 @@ Glass {
         }
         TaskButton {
             objectName:"task-restart";text:sheet.boundCount?"重新选图":sheet.done?"新建任务":"重新查找"
-            visible:sheet.picking || (sheet.done && !sheet.boundCount)
+            visible:sheet.planning && (sheet.picking || (sheet.done && !sheet.boundCount))
             onClicked:sheet.restart()
         }
         TaskButton {

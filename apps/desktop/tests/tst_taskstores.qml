@@ -219,6 +219,34 @@ Item {
             compare(ctl.phase,"saved")
             compare(taskSession.calls,0)
         }
+        function test_planning_off_keeps_receipts_and_manual_undo(){
+            var id=uuid(29), link={taskId:id,id:note(id),listId:""}
+            var other=createPair(uuid(30))
+            var ctl=createTemporaryObject(receiptController,desk,{planningAllowed:false})
+            var writes=bridge.attempts
+            compare(ctl.history.length,2)
+            verify(ctl.resumeLinkedReceipt(link))
+            verify(ctl.recent.pendingList)
+            ctl.continueList()
+            ctl.submit("查找上周图片")
+            ctl.save("不应创建清单")
+            compare(ctl.phase,"saved")
+            compare(ctl.recent.id,link.id)
+            compare(bridge.attempts,writes)
+            compare(taskSession.calls,0)
+            verify(ctl.canUndo)
+            ctl.undo()
+            compare(taskSession.operation,"status")
+            ctl.finish("status","created",0)
+            compare(taskSession.operation,"undo")
+            ctl.dispatch("notes.undo","undo")
+            compare(taskSession.reply,"undone")
+            ctl.finish("undo","undone",0)
+            compare(ctl.phase,"undone")
+            verify(library.get(link.id).trashed)
+            verify(!library.get(other.note).trashed)
+            compare(ctl.history.length,1)
+        }
         function test_linked_partial_only_advances_on_explicit_save(){
             var id=uuid(28), link={taskId:id,id:note(id),listId:""}
             var ctl=createTemporaryObject(receiptController,desk), writes=bridge.attempts

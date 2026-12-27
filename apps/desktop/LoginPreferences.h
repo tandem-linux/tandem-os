@@ -1,5 +1,6 @@
 #pragma once
 #include "SystemServices.h"
+#include "PlanningPreference.h"
 #include <QFileInfo>
 #include <QQuickItem>
 #include <QQuickWindow>
@@ -17,11 +18,14 @@ class LoginPreferences final : public QObject {
     Q_PROPERTY(bool hasTerminal READ hasTerminal CONSTANT)
     Q_PROPERTY(bool working READ working NOTIFY changed)
     Q_PROPERTY(bool viewer READ viewer CONSTANT)
+    Q_PROPERTY(bool localPlanning READ localPlanning NOTIFY changed)
     QWindow *const window;
     SystemServices &system;
     static constexpr auto tool="/opt/tandem/session/password.sh";
     const QString file=QDir::homePath()+"/.config/tandem/idle-seconds";
     int next=activeMinutes();
+    QSettings desktop{QSettings::IniFormat,QSettings::UserScope,"tandem","desktop"};
+    bool planning=PlanningPreference::enabled(desktop);
     bool opening=false;
     bool terminalOpen=false;
     quint64 pending=0;
@@ -71,6 +75,13 @@ public:
             }
             owner->startTerminal();
         });
+    }
+    bool localPlanning() const {return planning;}
+    Q_INVOKABLE bool chooseLocalPlanning(bool allow){
+        if(!interactive() || opening || !PlanningPreference::save(desktop,allow))return false;
+        planning=allow;
+        emit changed();
+        return true;
     }
     Q_INVOKABLE bool chooseMinutes(int value){
         if(!interactive() || (value!=1 && value!=5 && value!=15))return false;
