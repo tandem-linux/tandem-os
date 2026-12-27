@@ -151,7 +151,7 @@ def stop(proc):
             proc.wait()
 
 
-def check(root, binaries):
+def check(root, binaries, *, workflow=False):
     python = root / "provider-python"
     # Scope the interpreter rule to a disposable copy in this isolated fixture.
     shutil.copyfile(Path(sys.executable).resolve(), python)
@@ -172,7 +172,8 @@ def check(root, binaries):
                   f'sha256="{hashlib.sha256(exe.read_bytes()).hexdigest()}"', sep="\n", file=stream)
         print('[[clients]]\nname="rust-cli"\naccess=["read"]', file=stream)
         print("executable=" + json.dumps(str(cli)), file=stream)
-        print('[[clients]]\nname="python-reader"\naccess=["read"]', file=stream)
+        access = ["read", "write"] if workflow else ["read"]
+        print('[[clients]]\nname="python-fixture"\naccess=' + json.dumps(access), file=stream)
         print("token=" + json.dumps(grant), file=stream)
 
     with ExitStack() as jobs:
@@ -190,8 +191,9 @@ def check(root, binaries):
             time.sleep(.02)
         launch(python, "-Bs", HERE / "groups.py")
         launch(normalizer, "--aci-serve-uds")
-        # Do not provide the application processes with the reader credential.
-        subprocess.run([python, "-Bs", Path(__file__).resolve(), "--client", binaries],
+        # Only the isolated test client receives this profile's temporary grant.
+        script = HERE / ("check_workflow.py" if workflow else "check.py")
+        subprocess.run([python, "-Bs", script, "--client", binaries],
                        cwd=root, env=env, input=grant, text=True, check=True, timeout=30)
 
 

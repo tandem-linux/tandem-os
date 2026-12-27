@@ -11,6 +11,7 @@ export ACI_BIN_DIR="$(realpath "${CARGO_TARGET_DIR:-target}/release")"
 python3 scripts/check_aci_errors.py
 python3 scripts/check_aci_uds.py
 python3 -B sdk/python/check.py "$ACI_BIN_DIR"
+python3 -B sdk/python/check_workflow.py "$ACI_BIN_DIR"
 bash scripts/check_dispatch.sh
 python3 providers/tandem-catalog/smoke.py "$ACI_BIN_DIR"
 if [[ $# == 1 ]]; then python3 scripts/check_qt.py "$desktop"; fi
