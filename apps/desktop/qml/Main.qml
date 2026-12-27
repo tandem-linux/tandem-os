@@ -801,6 +801,8 @@ Item {
     InboxSheet {z:170;visible:desk.panel==="inbox" && !inboxRunner.followup.open}
     CopyFollowupSheet {z:170;visible:desk.panel==="inbox" && inboxRunner.followup.open;control:inboxRunner.followup}
     RenameSheet {id:renameSheet;z:170;visible:desk.panel==="rename"}
+    BrowserLinks {id:links}
+    readonly property alias browserLinks:links
     Finder {id:finder;z:170;visible:desk.panel==="search"||desk.panel==="launcher"}
     Overview {id:overview;z:170;visible:desk.panel==="overview"}
     ActivityCenter {id:center;z:175}

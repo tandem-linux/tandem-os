@@ -48,7 +48,8 @@ FocusScope {
             finder.diskMatches=entries.slice(0,15)
             if(finder.openWhenReady===finder.seq){
                 finder.openWhenReady=-1
-                if(!error&&entries.length && finder.matches.length && !finder.matches[0].terminal)finder.pick(0)
+                var hit=finder.matches[0]
+                if(!error && entries.length && hit && !hit.terminal && !hit.browser)finder.pick(0)
             }
         }
         function onRefreshed(){if(finder.visible)finder.queueDisk()}
@@ -62,9 +63,13 @@ FocusScope {
             var a=apps[i]
             if(includes(a.title+" "+a.words))found.push({appId:a.key,arg:"",category:"应用",icon:desk.art(a.key),title:a.title})
         }
-        // This local action never goes through showApp, session restore or search results from disk.
+        // Local actions never go through showApp, session restore or delayed file results.
+        var slot=4
         if(login && login.hasTerminal && includes("终端 terminal foot 命令行"))
-            found.splice(4,0,{appId:"terminal",terminal:true,title:"终端",category:"应用 · Ctrl+D 退出",icon:"window"})
+            found.splice(slot++,0,{appId:"terminal",terminal:true,title:"终端",category:"应用 · Ctrl+D 退出",icon:"window"})
+        if(desk.browserLinks.installed && desk.browserLinks.foreground && includes("Firefox 浏览器 网页 web"))
+            found.splice(slot,0,{appId:"browser",browser:true,title:"Firefox 浏览器",category:"应用 · Firefox ESR",
+                                 iconSource:"file:///usr/share/icons/hicolor/48x48/apps/firefox-esr.png"})
         var docs=desk.wishes?desk.wishes.documents:[]
         docs.forEach(function(doc){if(includes(doc.title))found.push({appId:doc.id,arg:"",category:"生成窗口",icon:"studio",title:doc.title})})
         if(!launcher){
@@ -94,6 +99,7 @@ FocusScope {
         if(index<0||index>=matches.length)return
         var hit=matches[index]
         if(hit.terminal)return openTerminal()
+        if(hit.browser)return desk.browserLinks.openBrowser(finder)
         desk.dismiss();desk.showApp(hit.appId,hit.arg)
     }
     function move(step){
@@ -125,7 +131,10 @@ FocusScope {
                     id:field;objectName:"finderInput";anchors.left:parent.left;anchors.leftMargin:42;anchors.right:parent.right;anchors.rightMargin:10;anchors.verticalCenter:parent.verticalCenter;height:37
                     padding:0;font.pixelSize:16;color:desk.ink;placeholderTextColor:desk.muted;background:null;selectByMouse:true
                     placeholderText:finder.launcher?"查找应用或生成的窗口":"搜索应用、文件和窗口"
-                    onTextChanged:{finder.queueDisk();finder.selected=-1;grid.reset();results.positionViewAtBeginning()}
+                    onTextChanged:{
+                        if(desk.browserLinks.source===finder)desk.browserLinks.cancel()
+                        finder.queueDisk();finder.selected=-1;grid.reset();results.positionViewAtBeginning()
+                    }
                     Keys.onPressed:{
                         if(inputMethodComposing)return
                         if(finder.launcher&&grid.navigate(event.key)){event.accepted=true;return}
@@ -142,7 +151,8 @@ FocusScope {
             x:22;y:headAndField.y+headAndField.height+9;width:parent.width-44;height:Math.max(0,parent.height-y-14);clip:true;spacing:1
             model:finder.launcher?[]:finder.matches;ScrollBar.vertical:ScrollBar{}
             delegate:Rectangle{
-                id:row;objectName:modelData.terminal?"finder-terminal":String(modelData.arg||"").startsWith("show:")?"finder-file-"+modelData.title:""
+                id:row;objectName:modelData.terminal?"finder-terminal":modelData.browser?"finder-browser":
+                    String(modelData.arg||"").startsWith("show:")?"finder-file-"+modelData.title:""
                 width:results.width;height:50;radius:10
                 color:finder.selected===index||rowArea.containsMouse?(desk.dark?"#4b617d":"#dbe8f8"):"transparent"
                 Image{
@@ -151,7 +161,7 @@ FocusScope {
                     x:10;anchors.verticalCenter:parent.verticalCenter;width:34;height:34
                     visible:!modelData.terminal
                     source:photo?(finder.activeGrant && finder.visible?
-                        fileSupport.image(photo.path,photo.modified||0):""):desk.icon(modelData.icon)
+                        fileSupport.image(photo.path,photo.modified||0):""):modelData.iconSource||desk.icon(modelData.icon)
                     sourceSize:photo?Qt.size(96,96):Qt.size(-1,-1)
                     asynchronous:!!photo;cache:!photo
                     fillMode:Image.PreserveAspectFit;mipmap:true
@@ -170,6 +180,7 @@ FocusScope {
             filtering:!!field.text.trim()
             onReturnFocus:field.forceActiveFocus()
             onTerminalRequested:finder.openTerminal()
+            onBrowserRequested:desk.browserLinks.openBrowser(finder)
         }
         Caption{
             objectName:"finder-status";visible:finder.matches.length===0

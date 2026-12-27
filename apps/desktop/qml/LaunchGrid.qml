@@ -6,6 +6,7 @@ Item {
     property bool filtering:false
     signal returnFocus()
     signal terminalRequested()
+    signal browserRequested()
     property var folders: {
         var data=desk.stored("launcherFolders",[])
         return Array.isArray(data)?data.filter(function(f){return f&&f.id&&f.title&&Array.isArray(f.ids)}):[]
@@ -57,6 +58,7 @@ Item {
         folders=list
         bridge.write("launcherFolders",JSON.stringify(list))
     }
+    function icon(tile){return tile.iconSource || (tile.icon?desk.icon(tile.icon):"")}
     function activate(tile){
         if(!tile)return
         if(tile.folder){
@@ -65,6 +67,7 @@ Item {
             returnFocus()
             if(!reduceMotion)zoom.restart()
         }else if(tile.terminal)terminalRequested()
+        else if(tile.browser)browserRequested()
         else desk.showApp(tile.appId,tile.arg)
     }
     function rename(name){
@@ -173,7 +176,7 @@ Item {
                         width:Math.min(58,Math.max(30,parent.height-32));height:width
                         scale:tile.target?1.10:area.pressed?.93:tile.over?1.05:1
                         Behavior on scale {enabled:!reduceMotion;NumberAnimation{duration:137}}
-                        Image {anchors.fill:parent;source:tile.hit.icon?desk.icon(tile.hit.icon):"";mipmap:true
+                        Image {anchors.fill:parent;source:grid.icon(tile.hit);mipmap:true
                             visible:!tile.hit.terminal && (tile.hit.icon!=="settings"||tile.hit.appId==="settings")}
                         TerminalIcon {width:parent.width;visible:!!tile.hit.terminal}
                         Rectangle {
@@ -186,7 +189,7 @@ Item {
                             anchors.fill:parent;radius:width*.25;color:desk.dark?"#92a1b6d1":"#acb3cce7";visible:!!tile.hit.folder
                             Grid {anchors.centerIn:parent;columns:2;spacing:3
                                 Repeater {model:tile.hit.members?tile.hit.members.slice(0,4):[]
-                                    Image {width:Math.round(parent.parent.width*.34);height:width;source:desk.icon(modelData.icon);mipmap:true}
+                                    Image {width:Math.round(parent.parent.width*.34);height:width;source:grid.icon(modelData);mipmap:true}
                                 }
                             }
                         }
@@ -245,7 +248,7 @@ Item {
         TileButton {objectName:"launcher-next";symbol:"right";width:30;height:31;visible:grid.pages>1;enabled:grid.page+1<grid.pages;onClicked:grid.go(grid.page+1)}
     }
     Image {
-        visible:!!grid.dragged;source:grid.dragged?desk.icon(grid.dragged.icon):""
+        visible:!!grid.dragged;source:grid.dragged?grid.icon(grid.dragged):""
         x:grid.pointer.x-width/2;y:grid.pointer.y-height/2;width:60;height:60;mipmap:true
     }
 }

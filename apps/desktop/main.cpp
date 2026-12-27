@@ -368,7 +368,7 @@ int main(int argc,char **argv){
     const bool sddm=desktopLogin && qgetenv("TANDEM_SDDM_SESSION")=="1"
         && !args.contains("--windowed") && !args.contains("--aci-windows") && getuid()!=0;
     ctx->setContextProperty("sddmSession",sddm);
-    if(sddm)ctx->setContextProperty("loginPreferences",new LoginPreferences(&view,system));
+    if(sddm)ctx->setContextProperty("loginPreferences",new LoginPreferences(&view,system,cards));
     if(sddm && qgetenv("TANDEM_LOGIN_VIEWER")=="1")new WifiPrompt(&view,system);
     ctx->setContextProperty("taskSession",&taskSession);
     ctx->setContextProperty("calendarSession",&calendarSession);

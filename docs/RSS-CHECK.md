@@ -55,3 +55,7 @@ bash tests/public-feeds.sh --debian
 ## 2026-12-28 Debian 新闻复验
 
 在 Ubuntu WSL 中执行 `bash tests/public-feeds.sh --debian`，系统 curl 成功取得 [Debian 官方新闻](https://www.debian.org/News/news.en.rdf)。真实 Qt 解析器返回 7 个标题和 7 条同源 HTTPS 链接，只有一次网络传输，测试未打开链接，取消订阅后正常退出。上表的代理失败记录保留作历史对照。
+
+## 从标题打开原文
+
+Debian 13 的 SDDM 登录虚拟机在 VirGL 下使用无外网的独立测试层。通过控制中心添加新闻卡片，订阅一次性本机 RSS。在卡片中点击 MAPLE 后，Firefox ESR 在专用工作区打开解析出的 `/maple`，标题和页面颜色均符合预期。关闭后核对原窗口、工作区和全屏状态。这里验证的是内置卡片到[浏览器](../apps/desktop/SESSION.md#打开浏览器)的跳转，未访问 Debian 新闻原文。

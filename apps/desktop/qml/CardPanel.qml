@@ -331,8 +331,9 @@ Loader {
             Repeater {
                 model:widgetBackend.articles
                 WidgetsButton {
+                    id:article;objectName:"rss-article-"+index
                     width:parent.width;alignment:Text.AlignLeft;text:modelData.title;flat:true;enabled:!!modelData.link
-                    onClicked:Qt.openUrlExternally(modelData.link)
+                    onClicked:desk.browserLinks.visit(article,index)
                 }
             }
         }
