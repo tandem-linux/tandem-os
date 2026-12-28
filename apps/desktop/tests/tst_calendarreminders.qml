@@ -98,6 +98,7 @@ Rectangle {
             tryCompare(form,"status",Loader.Ready)
         }
         function init(){
+            failOnWarning(/invalid context|exception occurred during delayed function evaluation/)
             desk.dark=false
             desk.ready=true
             desk.inWelcome=false

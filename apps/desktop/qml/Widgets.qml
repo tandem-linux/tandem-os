@@ -497,6 +497,9 @@ Item {
     onTopInsetChanged: Qt.callLater(arrange)
     onUsableBottomChanged: Qt.callLater(arrange)
     onRowsChanged: Qt.callLater(arrange)
+    // Loader can release this instance before a queued arrange() runs.
+    // Stop at the ready guard before looking up any of its delegates.
+    Component.onDestruction: ready=false
     Component.onCompleted: {
         var state
         savedWidgets=bridge.read("widgets","")
