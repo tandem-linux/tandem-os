@@ -120,8 +120,8 @@ Item {
         if(panel==="inbox")inboxRunner.begin(id,target)
     }
     WishStore {id:wishStore}
-    readonly property var labels: ({files:"文件",notes:"手记",settings:"设置",studio:"许愿画室",trash:"废纸篓",about:"关于 tandem OS",keys:"键盘快捷键",guide:"使用台前调度",launcher:"启动器"})
-    readonly property var sizes: ({files:[1100,718],notes:[815,530],studio:[765,550],settings:[610,520],trash:[895,557],about:[475,330],keys:[500,430],guide:[490,320]})
+    readonly property var labels: ({files:"文件",notes:"手记",settings:"设置",studio:"许愿画室",about:"关于 tandem OS",keys:"键盘快捷键",guide:"使用台前调度",launcher:"启动器"})
+    readonly property var sizes: ({files:[1100,718],notes:[815,530],studio:[765,550],settings:[610,520],about:[475,330],keys:[500,430],guide:[490,320]})
     function generated(id){return id.indexOf("generated:")===0}
     function card(id){return id.indexOf("card:")===0}
     function appName(id){return card(id)?tiles.label(id.slice(5)):generated(id)?"许愿窗口":labels[id]||"桌面"}
@@ -195,7 +195,7 @@ Item {
         if(!active || active.appId!=="files" || active.closing || !active.visible ||
            active.minimized || active.parked || !active.content)return null
         var fm=active.content
-        return !fm.archive && !fm.overlay && fm.view && fm.view.live ? fm.view : null
+        return !fm.archive && !fm.overlay && fm.view && !fm.view.trash && fm.view.live ? fm.view : null
     }
     property var taskOrigin:null
     readonly property bool taskSelectionValid: !taskOrigin || (!!taskView &&
@@ -273,7 +273,7 @@ Item {
     readonly property int pages:Math.max(1,Math.ceil(allParked.length/perPage))
     readonly property var parked:allParked.slice(railPage*perPage,(railPage+1)*perPage)
     onPagesChanged:railPage=Math.min(pages-1,railPage)
-    onActiveChanged:railPage=0
+    onActiveChanged:{railPage=0;if(fileMenuOpen)menu.hide()}
     readonly property real railW: allParked.length?clamp(width*.12,112,183):0
     property var notices:[]
     property var banner:null
@@ -496,7 +496,7 @@ Item {
         for(var i=0;i<localFrames.length;i++){
             var w=localFrames[i]
             if(w.closing || w.moving || (w.minimized?w.visible:w.t!==0))return false
-            if(["files","notes","trash"].indexOf(w.appId)>=0 &&
+            if(["files","notes"].indexOf(w.appId)>=0 &&
                (!w.content || w.content.dialogOpen))return false
         }
         var f=lookup("files")
@@ -584,6 +584,7 @@ Item {
         if(panel!=="controls")openPanel("controls")
         controls.open("wifi",null)
     }
+    readonly property bool fileMenuOpen:menu.key.indexOf("file-")===0
     function openMenu(key,x,y){panel="";menu.present(key,x,y)}
     function saveSoon(){if(ready)saveTimer.restart()}
     function restorableWindow(id){return !generated(id)||wishStore.savedWindows[id]===true}
@@ -601,13 +602,25 @@ Item {
     Component.onCompleted:Qt.callLater(loadSession)
     function loadSession(){
         var session=stored("session",[{id:"files",min:true,arg:"local"}]), front="", stale=false
+        // Older sessions could have both windows. Keep the Files layout and
+        // put its previous folder in Back history when Trash was in front.
+        var hasFiles=session.some(function(s){return s&&s.id==="files"})
+        var showTrash=false
         for(var i=0;i<session.length;i++){
             var s=session[i]
             if(!s||typeof s.id!=="string"||!restorableWindow(s.id)){stale=true;continue}
+            if(s.id==="trash"){
+                stale=true
+                if(s.front){front="files";showTrash=true}
+                if(!hasFiles)showApp("files","trash:///",s)
+                hasFiles=true
+                continue
+            }
             if(s.front)front=s.id
             showApp(s.id,s.arg,s)
         }
-        if(front)focusWindow(lookup(front),false)
+        if(showTrash)showApp("files","trash:///")
+        else if(front)focusWindow(lookup(front),false)
         ready=true
         recovery.start()
         if(stale)saveSession()
@@ -646,7 +659,7 @@ Item {
     readonly property string requestPhotos: {
         if(!(windowActions.photoMode || trackingRequest) || !requestWindows || !active || active.appId!=="files")return ""
         var page=active.content
-        if(!page || page.archive || page.overlay || !page.view || page.view.loading)return ""
+        if(!page || page.archive || page.overlay || !page.view || page.view.trash || page.view.loading)return ""
         var v=page.view, selected=v.selected, photos=[]
         if(!selected.length || selected.length>4)return ""
         if(v.selectionGrant&&(!fileIndex.online||v.selectionGrant!==fileIndex.grantId))return ""
@@ -843,7 +856,7 @@ Item {
         NumberAnimation on scale {id:arrive;from:.93;to:1;duration:245;easing.type:Easing.OutCubic;running:false}
     }
     Timer {id:messageTimer;interval:2500;onTriggered:desk.message=""}
-    Rectangle {visible:!!desk.message;z:410;color:desk.dark?"#ef1f2c43":"#f2f6faff";radius:14;anchors.horizontalCenter:parent.horizontalCenter;y:desk.dockY-60;height:42;width:Math.min(desk.width-22,toastText.implicitWidth+36)
+    Rectangle {visible:!!desk.message&&!menu.visible;z:410;color:desk.dark?"#ef1f2c43":"#f2f6faff";radius:14;anchors.horizontalCenter:parent.horizontalCenter;y:desk.dockY-60;height:42;width:Math.min(desk.width-22,toastText.implicitWidth+36)
         Caption{id:toastText;anchors.centerIn:parent;width:parent.width-36;text:desk.message}}
     LayoutRestore {id:recovery;z:295}
     WindowReview {id:windowReview;z:300}

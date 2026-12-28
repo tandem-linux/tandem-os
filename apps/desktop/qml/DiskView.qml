@@ -145,7 +145,7 @@ FocusScope {
     function openState(o){
         detachedPlace=""
         request=""
-        if(probe||o.probe){rows=[];rowsGrant=""}
+        if(probe||o.probe||trash||o.place==="trash:///"){rows=[];rowsGrant=""}
         place=o.place;category=o.category||"";query=o.query||"";probe=o.probe||null
         selected=[];pending=o.selection||"";anchor=-1;grid.positionViewAtBeginning();groups.positionViewAtBeginning()
         if(current)host.syncView()
@@ -453,7 +453,7 @@ FocusScope {
         }else{
             if(event.key===Qt.Key_F2)cmd="rename"
             if(event.key===Qt.Key_Delete)cmd="delete"
-            if(event.key===Qt.Key_Backspace)cmd="up"
+            if(event.key===Qt.Key_Backspace)cmd=trash?"back":"up"
             if(event.key===Qt.Key_Return)cmd=trash?"restore":"open"
             if(event.key===Qt.Key_Space)cmd="quick"
             if(event.key===Qt.Key_Escape){escapeSearch();event.accepted=true;return}
@@ -470,14 +470,14 @@ FocusScope {
         Rectangle{width:parent.width;height:1;y:host.split?parent.height-1:0;color:desk.line}
         Row {
             id:nav;x:10;anchors.verticalCenter:parent.verticalCenter
-            FileButton{objectName:"fm-home";iconName:"home";tip:"个人文件";visible:!host.trash&&v.current&&trail.width>=218;onClicked:v.go(fileOps.home())}
+            FileButton{objectName:"fm-home";iconName:"home";tip:"个人文件";visible:v.current&&trail.width>=218;onClicked:v.go(fileOps.home())}
             FileButton{objectName:"fm-up-"+v.side;iconName:"arrowup";tip:"上一级";visible:!v.collection;enabled:!v.virtualPlace&&v.place!=="/";onClicked:{host.activate(v);host.command("up")}}
         }
         FileButton {
             readonly property string remoteAddress:host.networkAddress(v.place)
             objectName:"fm-path-"+v.side;leading:true;prominent:v.current&&host.split;tip:(remoteAddress||v.place)+"  ·  输入路径"
             anchors.verticalCenter:parent.verticalCenter;anchors.left:nav.right;anchors.right:folderTools.left;pixels:12
-            text:v.collection?v.header:v.recent?(v.reference?"以图搜图":v.query?"全部索引":"最近修改"):v.trash?"系统废纸篓":v.place===fileOps.home()?"个人文件":v.place.indexOf(fileOps.home()+"/")===0?"~"+v.place.slice(fileOps.home().length):remoteAddress||v.place
+            text:v.collection?v.header:v.recent?(v.reference?"以图搜图":v.query?"全部索引":"最近修改"):v.trash?"废纸篓":v.place===fileOps.home()?"个人文件":v.place.indexOf(fileOps.home()+"/")===0?"~"+v.place.slice(fileOps.home().length):remoteAddress||v.place
             onClicked:{host.activate(v);host.dialog("location")}
         }
         Row {
@@ -513,7 +513,14 @@ FocusScope {
     }
     MouseArea{
         parent:v.grouped?groups:grid;anchors.fill:parent;z:-1;acceptedButtons:Qt.LeftButton|Qt.RightButton
-        onClicked:{host.activate(v);v.selected=[];if(mouse.button===Qt.RightButton)host.context(false)}
+        onClicked:{
+            host.activate(v)
+            v.selected=[]
+            if(mouse.button===Qt.RightButton){
+                var p=mapToItem(desk,mouse.x,mouse.y)
+                desk.openMenu("file-folder",p.x,p.y)
+            }
+        }
     }
     GridView {
         id:grid;objectName:"fm-grid-"+v.side;clip:true;visible:!v.grouped;model:visible?v.shown:[]
@@ -598,7 +605,8 @@ FocusScope {
             Caption{
                 x:label.x;y:label.y+label.height;height:17;px:11;width:label.width;color:desk.muted
                 horizontalAlignment:label.horizontalAlignment
-                text:v.collection?host.name(fileOps.parent(entry.row.path)):entry.row.original||entry.row.snippet||(v.hits?v.displayFolder(entry.row.path):v.listing?host.kindName(entry.row.kind):entry.row.kind==="folder"?"文件夹":host.sizeText(entry.row.size))
+                elide:v.trash?Text.ElideMiddle:Text.ElideRight
+                text:v.trash&&entry.row.original?v.displayFolder(entry.row.original):v.collection?host.name(fileOps.parent(entry.row.path)):entry.row.snippet||(v.hits?v.displayFolder(entry.row.path):v.listing?host.kindName(entry.row.kind):entry.row.kind==="folder"?"文件夹":host.sizeText(entry.row.size))
             }
             Column{
                 visible:v.listing&&entry.width>=415;width:140
@@ -632,7 +640,10 @@ FocusScope {
                        ||(mouse.button===Qt.LeftButton && v.selected.length===1 &&
                           (entry.row.kind==="photo" || (v.renameScope && !v.renameSelection.length))))
                         v.choose(entry.row.path,mouse.modifiers)
-                    if(mouse.button===Qt.RightButton)host.context(true)
+                    if(mouse.button===Qt.RightButton){
+                        var p=mapToItem(desk,mouse.x,mouse.y)
+                        desk.openMenu("file-entry",p.x,p.y)
+                    }
                 }
                 onPositionChanged:{
                     if(!pressed||v.trash||!(mouse.buttons&Qt.LeftButton))return
@@ -671,22 +682,23 @@ FocusScope {
     Rectangle{anchors.fill:grid;radius:12;color:"transparent";border.width:2;border.color:desk.accent;visible:host.dropPath===v.place&&!!v.place}
     Column{
         visible:!v.shown.length;anchors.centerIn:grid;spacing:8;width:Math.max(45,v.width-40)
-        Mark{name:v.hits?"fm-search":"fm-folder";size:32;visible:grid.height>=108;anchors.horizontalCenter:parent.horizontalCenter}
+        Mark{name:v.hits?"fm-search":v.trash?"fm-trash":"fm-folder";size:32;visible:grid.height>=108;anchors.horizontalCenter:parent.horizontalCenter}
         Caption{width:parent.width;horizontalAlignment:Text.AlignHCenter;strong:true;text:v.error|| (v.loading?"正在读取…":v.recent&&!fileIndex.root?"选择文件夹后可搜索正文和图片":v.hits||v.category?"没有匹配的项目":v.trash?"废纸篓为空":v.used?host.historyStore.recording?"打开或预览个人文件后会显示在这里":"使用记录已关闭":v.collection?"右键文件可添加星标和标签":"此文件夹为空")}
         FileButton{anchors.horizontalCenter:parent.horizontalCenter;visible:grid.height>=67&&!v.loading&&(!!v.error||v.hits&&!v.indexed||!!v.category||!!v.query||v.used)
-            readonly property bool suggestIndex:v.hits&&!v.indexed&&!v.collection
+            readonly property bool suggestIndex:v.hits&&!v.indexed&&!v.collection&&!v.trash
             text:v.error?"返回个人文件":suggestIndex?"设置搜索索引":v.reference?(v.query?"清除文字":"移除参考图"):v.used&&!v.query&&!v.category?"管理使用记录":"清除筛选"
             onClicked:{if(v.error)v.go(fileOps.home());else if(suggestIndex)host.dialog("index");else if(v.reference)v.escapeSearch();else if(v.used&&!v.query&&!v.category)host.dialog("history");else{v.category="";v.search("");host.syncView()}}}
     }
     Item {
         id:status;anchors.bottom:parent.bottom;anchors.right:parent.right
         visible:!v.reference||v.height>=148;height:visible?43:0
-        width:host.split?v.width:Math.min(v.width*.5,viewTools.width+Math.min(215,count.implicitWidth)+(show.visible?show.width:0)+38)
+        // Keep the history button still while a collection refreshes after a sheet closes.
+        width:host.split?v.width:Math.min(v.width*.5,viewTools.width+(v.collection?180:Math.min(215,count.implicitWidth))+(show.visible?show.width:0)+38)
         Rectangle{height:1;width:parent.width;color:desk.line}
         Row {
             id:viewTools;anchors.verticalCenter:parent.verticalCenter;x:host.split?10:0
-            FileButton{objectName:"fm-tab-add";visible:!host.trash&&v.current&&v.width>=440;iconName:"folder";tip:"新标签页  Ctrl+T";enabled:host.canCommand("tab");onClicked:host.command("tab")}
-            FileButton{objectName:"fm-split";visible:!host.trash&&v.current&&host.canSplit;iconName:"split";tip:"双栏  F6";on:host.split;onClicked:host.command("split")}
+            FileButton{objectName:"fm-tab-add";visible:v.current&&v.width>=440;iconName:"folder";tip:"新标签页  Ctrl+T";enabled:host.canCommand("tab");onClicked:host.command("tab")}
+            FileButton{objectName:"fm-split";visible:v.current&&host.canSplit;iconName:"split";tip:"双栏  F6";on:host.split;onClicked:host.command("split")}
         }
         Caption {
             id:count;px:12;color:desk.muted;height:parent.height

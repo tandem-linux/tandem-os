@@ -164,7 +164,7 @@ Item {
                 anchors.bottom:parent.bottom
                 width:parent.width
                 clip:true
-                sourceComponent:desk.card(frame.appId)?cardPage:frame.appId==="studio"?studioPage:desk.generated(frame.appId)?wishPage:["files","notes","trash"].indexOf(frame.appId)>=0?filePage:settingsPage
+                sourceComponent:desk.card(frame.appId)?cardPage:frame.appId==="studio"?studioPage:desk.generated(frame.appId)?wishPage:["files","notes"].indexOf(frame.appId)>=0?filePage:settingsPage
             }
             Component{id:filePage;FileManager{appId:frame.appId;front:frame.front;windowBar:header}}
             Component{id:studioPage;StudioPane{windowBar:header}}

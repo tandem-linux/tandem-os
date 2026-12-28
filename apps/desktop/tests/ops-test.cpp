@@ -193,10 +193,18 @@ int main(int argc,char **argv) {
     CHECK(!QFileInfo(dst).exists());
     CHECK(QDir(out).entryList({".tandem-copy-*"},QDir::Dirs|QDir::Hidden).isEmpty());
     std::cout<<"PASS listing, bookmarks, creation, clipboard copy/cut, no-clobber moves, symlink safety, permissions, cancellation\n";
+    const auto previousMask=::umask(0002);
     ops.trash({src});check();
+    CHECK(::umask(previousMask)==0002);
     CHECK(!QFileInfo(src).exists());scan("trash:///");
     CHECK(list.size()==1&&list[0].toMap()["original"]==src);
     auto bin=list[0].toMap()["path"].toString();
+    const auto meta=QFile::encodeName(data+"/Trash/info/"+QFileInfo(bin).fileName()+".trashinfo");
+    struct stat record{};
+    CHECK(!::stat(meta.constData(),&record)&&!(record.st_mode&0077));
+    CHECK(!::chmod(meta.constData(),0664));
+    ops.restore({bin});check(false);CHECK(!QFileInfo(src).exists()&&readAll(bin)=="hello");
+    CHECK(!::chmod(meta.constData(),0600));
     put(src,"replacement");
     ops.restore({bin});check(false);CHECK(readAll(src)=="replacement"&&readAll(bin)=="hello");
     ops.rename(src,"replacement.txt");check();

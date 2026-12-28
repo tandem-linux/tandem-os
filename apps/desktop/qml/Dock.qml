@@ -40,7 +40,7 @@ Item {
         reorder(from,to)
     }
     function targetFor(id){
-        var i=entries.indexOf(id),it=i>=0?icons.itemAt(i):id==="trash"?trash:task
+        var i=entries.indexOf(id),it=i>=0?icons.itemAt(i):task
         return it?it.mapToItem(desk,it.width/2,it.height/2):Qt.point(desk.width/2,desk.dockY)
     }
     function launch(id){var i=entries.indexOf(id);if(i>=0&&!reduceMotion)icons.itemAt(i).launch()}
@@ -244,6 +244,11 @@ Item {
         anchors.verticalCenter:parent.verticalCenter;width:desk.clamp(desk.width*.029,36,47);height:width
         source:desk.icon("trash");sourceSize:Qt.size(96,96);scale:trashHit.containsMouse?1.12:1
         Behavior on scale {enabled:!reduceMotion;NumberAnimation{duration:140}}
-        MouseArea{id:trashHit;anchors.fill:parent;hoverEnabled:true;onClicked:desk.showApp("trash")}
+        MouseArea{
+            id:trashHit;objectName:"dock-trash";anchors.fill:parent;hoverEnabled:true
+            Accessible.role:Accessible.Button;Accessible.name:"在文件中打开废纸篓"
+            Accessible.onPressAction:desk.showApp("files","trash:///")
+            onClicked:desk.showApp("files","trash:///")
+        }
     }
 }

@@ -8,7 +8,7 @@ FocusScope {
     property string appId: "files"
     property var library: desk.library
     readonly property bool isNotes:appId==="notes"
-    readonly property bool isTrash:appId==="trash"
+    readonly property bool isTrash:!isNotes&&place==="legacy-trash"
     property string place:"home"
     property string selection:""
     property string query:""
@@ -19,7 +19,7 @@ FocusScope {
     readonly property real windowSidebarWidth: noteLoader.item ? noteLoader.item.windowSidebarWidth : side.visible ? side.width : 0
     readonly property var folderObject:{var rev=library?library.revision:0;return library?library.get(place):null}
     readonly property bool preview:!isTrash&&!isNotes&&folderObject&&folderObject.type==="image"
-    readonly property string heading:isTrash?"废纸篓":place==="recent"?"最近使用":folderObject?folderObject.name:"个人空间"
+    readonly property string heading:isTrash?"手记废纸篓":place==="recent"?"最近使用":folderObject?folderObject.name:"个人空间"
     readonly property var rows:{
         var r=library?library.revision:0
         if(!library||!library.ready||isNotes||preview)return []
@@ -35,12 +35,12 @@ FocusScope {
     property string dialogParent:"home"
     property string errorText:""
     property string queuedNote:""
-    readonly property string locationId:isNotes?(noteLoader.item?noteLoader.item.activeNoteId:""):isTrash?"":place
+    readonly property string locationId:isNotes?(noteLoader.item?noteLoader.item.activeNoteId:""):place
     onLocationIdChanged:if(desk.ready&&typeof desk.saveSoon==="function")desk.saveSoon()
 
     function reconcile() {
         if(!library||!library.ready||isNotes)return
-        if(place!=="home"&&place!=="recent"&&(!library.get(place)||library.hidden(library.get(place))))place="home"
+        if(!isTrash&&place!=="home"&&place!=="recent"&&(!library.get(place)||library.hidden(library.get(place))))place="home"
         if(!rows.some(function(o){return o.id===selection}))selection=isTrash&&rows.length?rows[0].id:""
         desk.setTitle(appId,heading)
     }
@@ -48,7 +48,7 @@ FocusScope {
     Connections{target:pane.library;function onRevisionChanged(){pane.reconcile()}}
     function go(key,remember) {
         if(!key||!library)return
-        if(key!=="home"&&key!=="recent"){
+        if(key!=="home"&&key!=="recent"&&key!=="legacy-trash"){
             var obj=library.get(key)
             if(!obj||library.hidden(obj))key="home"
             else if(obj.type==="note"){desk.showApp("notes",key);return}
@@ -58,7 +58,6 @@ FocusScope {
     }
     function navigate(key) {
         if(isNotes){if(noteLoader.item)noteLoader.item.navigate(key||"");else queuedNote=key||""}
-        else if(isTrash)reconcile()
         else go(key||"home",true)
     }
     function destination(){return place==="recent"?"home":place}
@@ -79,11 +78,11 @@ FocusScope {
     function canCommand(key) {
         if(dialogMode||!library||!library.ready)return false
         if(isNotes)return noteLoader.item?noteLoader.item.canCommand(key):false
+        if(key==="back")return backStack.length>0||!!folderObject
+        if(key==="forward")return nextStack.length>0
         if(isTrash)return (key==="empty-trash"&&rows.length>0)||(key==="restore"&&!!current)
         switch(key){
         case "new-folder":case "new-note":case "import":case "search":return !preview
-        case "back":return backStack.length>0||!!folderObject
-        case "forward":return nextStack.length>0
         case "grid":case "list":return !preview&&viewStyle!==key
         case "open":return !!current&&!preview
         case "rename":case "delete":case "cut":case "copy":return !!current&&!library.hidden(current)
@@ -151,7 +150,7 @@ FocusScope {
         id:navigation
         parent:pane.windowBar.leading
         anchors.verticalCenter:parent.verticalCenter
-        visible:pane.visible&&!pane.isNotes&&!pane.isTrash
+        visible:pane.visible&&!pane.isNotes
         enabled:!pane.dialogMode
         FileButton{iconName:"back";tip:"后退";visible:pane.windowBar.availableWidth>=180;enabled:pane.canCommand("back");onClicked:pane.command("back")}
         FileButton{iconName:"next";tip:"前进";visible:pane.windowBar.availableWidth>=240;enabled:pane.canCommand("forward");onClicked:pane.command("forward")}
@@ -181,7 +180,7 @@ FocusScope {
             onLoaded:{if(pane.queuedNote){item.navigate(pane.queuedNote);pane.queuedNote=""}}
         }
         Item{
-            id:side;visible:!pane.isNotes&&!pane.isTrash&&!pane.small
+            id:side;visible:!pane.isNotes&&!pane.small
             anchors.left:parent.left;anchors.top:parent.top;anchors.bottom:parent.bottom;width:Math.round(Math.min(190,Math.max(136,parent.width*.22)))
             Flickable{
                 anchors.fill:parent;anchors.margins:8;anchors.bottomMargin:45;contentHeight:sideCol.height;clip:true
@@ -201,7 +200,7 @@ FocusScope {
                     }
                 }
             }
-            FilesButton{x:8;anchors.bottom:parent.bottom;anchors.bottomMargin:9;width:parent.width-16;leftAlign:true;symbol:"⌫";text:"废纸篓";onClicked:desk.showApp("trash")}
+            FilesButton{x:8;anchors.bottom:parent.bottom;anchors.bottomMargin:9;width:parent.width-16;leftAlign:true;symbol:"⌫";text:"手记废纸篓";checkedState:pane.isTrash;onClicked:pane.go("legacy-trash")}
         }
         Item{
             id:main;visible:!pane.isNotes;anchors.left:side.visible?side.right:parent.left;anchors.right:parent.right;anchors.top:parent.top;anchors.bottom:parent.bottom;anchors.bottomMargin:rail.height
@@ -284,7 +283,7 @@ FocusScope {
         Rectangle{
             width:Math.min(325,parent.width-24);height:158;radius:14;anchors.centerIn:parent;color:desk.paper;border.color:desk.line
             MouseArea{anchors.fill:parent}
-            Text{x:19;y:17;text:pane.dialogMode==="empty-trash"?"清空废纸篓？":pane.dialogMode==="rename"?"重命名":"新建文件夹";font.pixelSize:18;font.bold:true;color:desk.ink}
+            Text{x:19;y:17;text:pane.dialogMode==="empty-trash"?"清空手记废纸篓？":pane.dialogMode==="rename"?"重命名":"新建文件夹";font.pixelSize:18;font.bold:true;color:desk.ink}
             Text{visible:pane.dialogMode==="empty-trash";x:19;y:55;text:"这些项目将被永久删除。";color:desk.muted;font.pixelSize:13}
             TextField{id:nameInput;objectName:"fileNameInput";visible:pane.dialogMode!=="empty-trash";x:19;y:47;width:parent.width-38;height:33;maximumLength:100;selectByMouse:true;color:desk.ink
                 background:Rectangle{radius:7;color:desk.paper;border.color:nameInput.activeFocus?desk.accent:desk.line}

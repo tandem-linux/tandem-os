@@ -168,7 +168,16 @@ try:
     time.sleep(1.4)
     generated = run()["active"]
     assert generated.startswith("generated:")
+    # Trash is a Files location. Seven built-ins plus two generated
+    # windows put the older one on page two, sorted by modification time.
+    click("menu-wish")
+    click("新建许愿窗口")
+    click("旅行清单")
+    click("studioSubmit")
+    time.sleep(1.4)
+    assert run()["active"].startswith("generated:") and run()["active"] != generated
     click("dock-launcher")
+    assert all(obj != "launch-trash" for obj, *_ in run("items"))
     click("launcher-next")
     find("launch-" + generated)
     image("launcher-page2")

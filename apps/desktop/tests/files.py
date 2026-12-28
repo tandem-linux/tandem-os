@@ -632,13 +632,58 @@ try:
     tap('fm-entry-1-清单副本.md')
     key(0x01000007);tap('fm-accept')
     wait(lambda:not (home/'归档/清单副本.md').exists())
-    tap('fm-split');tap('fm-side-trash',.55)
+    original=home/'归档/清单副本.md'
+    def in_trash(side=0):
+        state=cmd()
+        ids=[frame[0] for frame in state['frames']]
+        assert state['active']=='files' and ids.count('files')==1 and 'trash' not in ids, state
+        assert state['files']['folder']=='trash:///' and state['files']['current']==side, state
+        assert not state['files']['taskRefs'] and not state['files']['renameRefs']
+    tap('fm-side-trash')
+    wait(lambda:find('fm-entry-1-清单副本.md',True))
+    in_trash(1)
+    tap('fm-back')
+    wait(lambda:f()['folder']==str(home/'归档'))
+    tap('fm-split')
+    assert not f()['split'] and f()['folder']==str(home)
+    tap('dock-trash')
     wait(lambda:find('fm-entry-0-清单副本.md',True))
+    in_trash()
+    tap('fm-entry-0-清单副本.md',right=True)
+    assert not find('fm-action-delete',True) and not find('fm-action-move',True)
+    grab('trash-menu')
+    tap('fm-action-restore')
+    assert f()['overlay']=='restore'
+    tap('fm-cancel')
+    assert not original.exists()
+    tap('fm-back')
+    wait(lambda:f()['folder']==str(home))
+    tap('fm-forward')
+    in_trash()
+    tap('fm-footer-action')
+    wait(lambda:find('fm-return',True))
+    assert cmd()['active']=='files'
+    tap('fm-return')
+    wait(lambda:find('fm-entry-0-清单副本.md',True))
+    in_trash()
+    tap('fm-tab-add')
+    wait(lambda:f()['tabs']==2 and f()['folder']==str(home))
+    tap('fm-close-tab-1')
+    wait(lambda:find('fm-entry-0-清单副本.md',True))
+    in_trash()
     tap('fm-entry-0-清单副本.md');grab('trash')
     tap('fm-show-0');tap('fm-accept')
-    wait(lambda:(home/'归档/清单副本.md').exists())
-    tap('trash-close',.35)
-    tap('fm-home');tap(entry+'白崖海岸.jpg',right=True)
+    wait(lambda:original.exists() and not f()['working'])
+    assert original.read_bytes()==(home/'拍摄清单.md').read_bytes()
+    tap('fm-side-home')
+    wait(lambda:f()['folder']==str(home))
+    tap('status-search');typein('回收站')
+    tap('finder-trash')
+    in_trash()
+    tap('fm-back')
+    wait(lambda:find(entry+'白崖海岸.jpg',True))
+    tap(entry+'白崖海岸.jpg',right=True)
+    grab('file-menu')
     tap('fm-action-similar',.46)
     wait(lambda:f()['shown']>=2 and f()['category']=='photo')
     grab('similar')
@@ -667,6 +712,21 @@ try:
     tap('fm-index');tap('fm-forget');tap('fm-accept')
     wait(lambda:not f()['indexRoot'] and not cmd()['album'])
     print('PASS QML real browsing, preview, search, tabs, split drag, permissions, clipboard, rename, trash/restore, visual search, global pinyin, restart and clear',flush=True)
+    # Both old window IDs could be saved, in either order. Only use
+    # synthetic settings in this test's private XDG_CONFIG_HOME.
+    settings=sandbox/'config/tandem/desktop.ini'
+    old_files={'id':'files','arg':str(home/'归档'),'min':True}
+    old_trash={'id':'trash','front':True}
+    for legacy in ([old_files,old_trash],[old_trash,old_files],[old_trash]):
+        stop()
+        settings.write_text('[General]\nsession='+json.dumps(json.dumps(legacy))+'\n')
+        app=start()
+        wait(lambda:f() and f()['folder']=='trash:///' and cmd()['active']=='files')
+        in_trash()
+        time.sleep(.8)
+        tap('fm-back')
+        wait(lambda:f()['folder']==str(home/'归档' if old_files in legacy else home))
+    print('PASS legacy standalone Trash and dual-window sessions restore a single Files window with Back history',flush=True)
 finally:
     try:
         if movie:movie.finish()
