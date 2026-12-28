@@ -1,4 +1,4 @@
-import QtQuick 2.15
+import QtQuick
 
 // Two real previews. Only the private compositor placement tag and dimensions
 // are overridden. The normal previewSlot mapping selects the two photos.

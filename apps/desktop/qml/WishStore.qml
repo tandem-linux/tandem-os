@@ -1,4 +1,4 @@
-import QtQuick 2.15
+import QtQuick
 import "WishEngine.js" as Engine
 import "ChecklistTarget.js" as Targets
 

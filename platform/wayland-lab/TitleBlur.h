@@ -1,6 +1,6 @@
 #pragma once
 
-// Optional lab adapter for Qt 5 Wayland. Own only the protocol objects we
+// Optional lab adapter for Qt 6 Wayland. Own only the protocol objects we
 // create. Qt owns the display, wl_surface, rendering queue and frame commits.
 #include <QGuiApplication>
 #include <QPlatformSurfaceEvent>

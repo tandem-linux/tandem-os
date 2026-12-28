@@ -1,5 +1,5 @@
-import QtQuick 2.15
-import QtQuick.Window 2.15
+import QtQuick
+import QtQuick.Window
 
 // CSD for a self-owned Wayland toplevel. The view supplies content and a
 // title. Without a managed task the commands remain standard xdg-shell calls.

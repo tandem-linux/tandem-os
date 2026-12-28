@@ -1,5 +1,5 @@
-import QtQuick 2.15
-import QtQuick.Window 2.15
+import QtQuick
+import QtQuick.Window
 
 // Only foreground controls can request an external window. The login
 // launcher accepts a fixed blank page, a feed row or the weather source.

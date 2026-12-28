@@ -14,13 +14,13 @@ if [ -z "$runtime" ] && [ -d "$app_dir/runtime" ]; then runtime="$app_dir/runtim
 if [ -n "$runtime" ]; then
     for part in lib plugins qml; do
         if [ ! -d "$runtime/$part" ]; then
-            echo "Incomplete Qt 5 runtime: $runtime/$part is missing." >&2
+            echo "Incomplete Qt 6 runtime: $runtime/$part is missing." >&2
             exit 1
         fi
     done
     export LD_LIBRARY_PATH="$runtime/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     export QT_PLUGIN_PATH="$runtime/plugins${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"
-    export QML2_IMPORT_PATH="$runtime/qml${QML2_IMPORT_PATH:+:$QML2_IMPORT_PATH}"
+    export QML_IMPORT_PATH="$runtime/qml${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}"
 fi
 
 if [ -z "${QT_QPA_PLATFORM:-}" ]; then

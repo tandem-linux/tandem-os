@@ -1,6 +1,6 @@
 # tandem OS 4 · 原生桌面
 
-桌面由 C++17、Qt Quick 5.15 与 QML 实现，面向 Debian 13 amd64。可在现有桌面内运行，也可安装 deb，从显示管理器选择独立 Sway 会话。多桌面、窗口调度与许愿改造作用于 tandem 自有应用。
+桌面由 C++17、Qt Quick 6 与 QML 实现，面向 Debian 13 amd64。可在现有桌面内运行，也可安装 deb，从显示管理器选择独立 Sway 会话。多桌面、窗口调度与许愿改造作用于 tandem 自有应用。
 
 - [独立会话、登录主题、锁屏与卸载](SESSION.md) · 开机主题与回滚见源码中的 platform/boot/README.md
 - [卡片、智能叠放与数据接入](WIDGETS.md) · [桌面、窗口、Dock 和启动器](SPACES.md)
@@ -78,10 +78,10 @@ cd tandem-os-4.0-linux-x86_64
 在 Debian 13 解开源码，进入 tandem-os/apps/desktop。以下命令只编译桌面与索引。编译 Go 网关请在仓库根目录执行 ./build.sh --gateway。系统 Qt 和随包 Qt 可以独立使用。图标素材已经编译成 PNG，原始 SVG 也在 assets 中。
 
 ```sh
-sudo apt install build-essential pkg-config qtbase5-dev qtdeclarative5-dev \
-  qml-module-qtquick2 qml-module-qtquick-window2 qml-module-qtquick-layouts \
-  qml-module-qtquick-controls2 qml-module-qtquick-templates2 qtwayland5 \
-  libqt5svg5 libsqlite3-dev libicu76 libglib2.0-bin util-linux fonts-noto-cjk curl ca-certificates
+sudo apt install build-essential pkg-config qt6-base-dev qt6-declarative-dev \
+  qt6-shader-baker qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtquick-layouts \
+  qml6-module-qtquick-controls qml6-module-qtquick-templates qt6-wayland \
+  qt6-svg-plugins libsqlite3-dev libicu76 libglib2.0-bin util-linux fonts-noto-cjk curl ca-certificates
 ./build.sh
 ./run.sh --windowed
 ```

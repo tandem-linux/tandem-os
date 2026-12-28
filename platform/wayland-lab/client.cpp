@@ -3,6 +3,7 @@
 #include <QGuiApplication>
 #include <QQmlContext>
 #include <QQuickItem>
+#include <QQuickStyle>
 #include <QQuickView>
 #include <QScreen>
 #include <QDebug>
@@ -65,6 +66,8 @@ int main(int argc, char *argv[])
             return 2;
         qunsetenv("TANDEM_LAB_FOCUS_FD");
     }
+    if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE"))
+        QQuickStyle::setStyle("Basic");
     QGuiApplication app(argc, argv);
     if (!QGuiApplication::platformName().startsWith("wayland"))
         return 2;

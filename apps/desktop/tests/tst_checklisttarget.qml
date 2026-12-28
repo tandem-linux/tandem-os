@@ -1,8 +1,8 @@
 // Exercise the real controller against a delayed catalog and an in-memory
 // document. No filesystem, ACI manager or desktop process is required.
-import QtQuick 2.15
-import QtQuick.Window 2.15
-import QtTest 1.2
+import QtQuick
+import QtQuick.Window
+import QtTest
 import "../qml"
 
 Item {

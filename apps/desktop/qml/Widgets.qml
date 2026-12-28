@@ -1,5 +1,5 @@
-import QtQuick 2.15
-import QtQuick.Controls 2.15
+import QtQuick
+import QtQuick.Controls
 import "WidgetData.js" as Data
 import "ReminderSchedule.js" as Reminders
 import "ReminderStore.js" as Store

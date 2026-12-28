@@ -18,6 +18,7 @@
 #include <QQuickView>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QQuickStyle>
 #include <QSocketNotifier>
 #include <QTimer>
 #include <QIcon>
@@ -214,7 +215,7 @@ public:
         }
         if(watched==view&&event->type()==QEvent::MouseButtonPress&&view->rootObject()){
             auto m=static_cast<QMouseEvent*>(event);
-            QMetaObject::invokeMethod(view->rootObject(),"pointerStart",Q_ARG(QVariant,m->localPos().x()),Q_ARG(QVariant,m->localPos().y()));
+            QMetaObject::invokeMethod(view->rootObject(),"pointerStart",Q_ARG(QVariant,m->position().x()),Q_ARG(QVariant,m->position().y()));
         }
         return false;
     }
@@ -262,7 +263,7 @@ static void handleInput(QQuickView &view,QSocketNotifier &input) {
                   action=="doubleClick"?QEvent::MouseButtonDblClick:QEvent::MouseButtonRelease;
         auto button=msg["right"].toBool()?Qt::RightButton:Qt::LeftButton;
         auto held=action=="press"||action=="doubleClick"||msg["held"].toBool();
-        QMouseEvent ev(type,point,point,view.mapToGlobal(point.toPoint()),action=="move"?Qt::NoButton:button,
+        QMouseEvent ev(type,point,view.mapToGlobal(point),action=="move"?Qt::NoButton:button,
                        held?button:Qt::NoButton,Qt::KeyboardModifiers(msg["mod"].toInt()));
         QApplication::sendEvent(&view,&ev);
     }else if(action=="capture"){
@@ -275,7 +276,7 @@ static void handleInput(QQuickView &view,QSocketNotifier &input) {
 }
 
 int main(int argc,char **argv){
-    QCoreApplication::setAttribute(Qt::AA_EnableHighDpiScaling);
+    if(qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE"))QQuickStyle::setStyle("Basic");
     QApplication app(argc,argv);
     app.setApplicationName("tandem OS"); app.setOrganizationName("tandem");
     QFont font("Noto Sans CJK SC");font.setPixelSize(14);app.setFont(font);

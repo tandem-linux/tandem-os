@@ -1,4 +1,4 @@
-import QtQuick 2.15
+import QtQuick
 
 // The software scene graph cannot sample the live backdrop. Paint the two
 // large desktop surfaces once per size / palette change, never per frame.

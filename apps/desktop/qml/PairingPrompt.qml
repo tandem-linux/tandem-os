@@ -1,5 +1,5 @@
-import QtQuick 2.15
-import QtQuick.Window 2.15
+import QtQuick
+import QtQuick.Window
 
 // Only compare a number already shown on the other device. No PIN collection.
 FocusScope {

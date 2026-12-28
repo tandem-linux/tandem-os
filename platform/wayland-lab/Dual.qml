@@ -1,5 +1,5 @@
-import QtQuick 2.15
-import QtQuick.Window 2.15
+import QtQuick
+import QtQuick.Window
 import "MoveFromBar.js" as MoveFromBar
 import "file:///project/apps/desktop/qml" as Tandem
 

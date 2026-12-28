@@ -1,8 +1,8 @@
 // QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software qmltestrunner -input tests/tst_taskreview.qml
 // Exercise the real task controller and selection controls without an index,
 // model, user files or a write-capable broker.
-import QtQuick 2.15
-import QtTest 1.2
+import QtQuick
+import QtTest
 import "../qml"
 
 Item {

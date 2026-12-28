@@ -1,4 +1,4 @@
-// c++ -std=c++17 -fPIC tests/browser-workspace.cpp $(pkg-config --cflags --libs Qt5Core) -o /tmp/browser-workspace-test
+// c++ -std=c++17 -fPIC tests/browser-workspace.cpp $(pkg-config --cflags --libs Qt6Core) -o /tmp/browser-workspace-test
 #include "../BrowserWorkspace.h"
 #include <cstdio>
 

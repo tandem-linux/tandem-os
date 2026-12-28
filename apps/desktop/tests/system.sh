@@ -25,13 +25,18 @@ cleanup() {
     rmdir "$tmp"
 }
 trap cleanup EXIT
-: "${QT_MOC:=moc}"
-"$QT_MOC" SystemServices.h -o "$tmp/moc_system.cpp"
-if pkg-config --exists Qt5DBus Qt5Core; then
-    set -- $(pkg-config --cflags --libs Qt5DBus Qt5Core)
+moc=${QT_MOC:-}
+if [ -z "$moc" ]; then
+    if [ -x /usr/lib/qt6/libexec/moc ]; then moc=/usr/lib/qt6/libexec/moc
+    else moc=$(command -v moc-qt6 || command -v moc || true)
+    fi
+fi
+"$moc" SystemServices.h -o "$tmp/moc_system.cpp"
+if pkg-config --exists Qt6DBus Qt6Core; then
+    set -- $(pkg-config --cflags --libs Qt6DBus Qt6Core)
 else
-    base=${QT_BASE_INCLUDE:?Install qtbase5-dev}
-    set -- -I"$base" -I"$base/QtDBus" -I"$base/QtCore" -l:libQt5DBus.so.5 -l:libQt5Core.so.5
+    base=${QT_BASE_INCLUDE:?Install qt6-base-dev}
+    set -- -I"$base" -I"$base/QtDBus" -I"$base/QtCore" -l:libQt6DBus.so.6 -l:libQt6Core.so.6
 fi
 c++ -std=c++17 -DTANDEM_SYSTEM_TEST -fPIC -Wall -Wextra -I. -I"$tmp" tests/system-test.cpp -o "$tmp/system-test" "$@"
 if test "$mode" = --build-devices; then

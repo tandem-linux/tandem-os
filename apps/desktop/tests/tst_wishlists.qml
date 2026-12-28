@@ -1,7 +1,7 @@
 // QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software qmltestrunner -input tests/tst_wishlists.qml
 // Requires Qt Quick Test (qml-module-qttest). No desktop session, model or network.
-import QtQuick 2.15
-import QtTest 1.2
+import QtQuick
+import QtTest
 import "../qml"
 
 Item {

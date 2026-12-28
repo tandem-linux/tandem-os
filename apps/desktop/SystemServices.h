@@ -175,10 +175,10 @@ public:
             const auto values=map(reply);
             QVariantMap info{{"available",ok(reply)}};
             const auto zone=values.value("Timezone");
-            if (zone.type()==QVariant::String && !zone.toString().isEmpty())
+            if (zone.typeId()==QMetaType::QString && !zone.toString().isEmpty())
                 info.insert("Timezone",zone);
             for (QString key : {"CanNTP","NTP","NTPSynchronized"})
-                if (values.value(key).type()==QVariant::Bool) info.insert(key,values.value(key));
+                if (values.value(key).typeId()==QMetaType::Bool) info.insert(key,values.value(key));
             put("timeInfo",info);
             put("timeBusy",false);
         },3500,false,true);
@@ -477,6 +477,13 @@ private:
     void listNames(Handler handler) {
         call(session,"org.freedesktop.DBus","/org/freedesktop/DBus","org.freedesktop.DBus","ListNames",{},handler);
     }
+    void resolveOwner(Bus bus,const QString &name,std::function<void(const QString &)> handler) {
+        call(bus,"org.freedesktop.DBus","/org/freedesktop/DBus","org.freedesktop.DBus","GetNameOwner",{name},
+             [handler](Reply r){
+            const QString owner=ok(r) ? first(r).toString() : QString();
+            handler(owner.startsWith(':') ? owner : QString());
+        });
+    }
     void all(Bus bus,QString service,QString path,QString iface,Handler handler) {
         call(bus,service,path,properties,"GetAll",{iface},handler);
     }
@@ -726,44 +733,47 @@ private:
     }
     void readNetworks(int gen,QString dev,qint64 last,int remaining) {
         if (gen!=discovery) return;
-        all(system,nm,dev,nm+".Device.Wireless",[this,gen,dev,last,remaining](Reply r){
+        resolveOwner(system,nm,[this,gen,dev,last,remaining](const QString &owner){
             if (gen!=discovery) return;
-            if (!ok(r)||wifiDevice!=dev) return showDevices("网卡状态已变化，请重新扫描");
-            auto m=map(r);
-            if (m.value("LastScan").toLongLong()<=last) {
-                if (remaining<=0) return showDevices("等待扫描结果超时，请稍后重试");
-                QTimer::singleShot(750,this,[this,gen,dev,last,remaining]{readNetworks(gen,dev,last,remaining-1);});
-                return;
-            }
-            auto paths=decode<QList<QDBusObjectPath>>(m.value("AccessPoints")).mid(0,64);
-            auto active=m.value("ActiveAccessPoint").value<QDBusObjectPath>().path();
-            if (paths.isEmpty()) return showDevices("未发现可用网络");
-            auto left=std::make_shared<int>(paths.size());
-            const QString owner=r.service();
-            for (auto p:paths) all(system,owner,p.path(),nm+".AccessPoint",[this,gen,dev,active,p,left,owner](Reply data){
+            if (owner.isEmpty()||wifiDevice!=dev) return showDevices("网卡状态已变化，请重新扫描");
+            all(system,owner,dev,nm+".Device.Wireless",[this,gen,dev,last,remaining,owner](Reply r){
                 if (gen!=discovery) return;
-                Target t=network(p.path(),dev,map(data));
-                if (!t.label.isEmpty()) {
-                    if (p.path()==active) { t.detail="已连接";t.action.clear();t.strength=101; }
-                    // Separate encrypted and open networks sharing a name.
-                    auto match=std::find_if(targets.begin(),targets.end(),[&](const Target &other){
-                        return other.identity==t.identity&&other.security==t.security;
-                    });
-                    if (match==targets.end()) targets.append(t);
-                    else if (t.strength>match->strength) *match=t;
+                if (!ok(r)||wifiDevice!=dev) return showDevices("网卡状态已变化，请重新扫描");
+                auto m=map(r);
+                if (m.value("LastScan").toLongLong()<=last) {
+                    if (remaining<=0) return showDevices("等待扫描结果超时，请稍后重试");
+                    QTimer::singleShot(750,this,[this,gen,dev,last,remaining]{readNetworks(gen,dev,last,remaining-1);});
+                    return;
                 }
-                if (--*left) return;
-                std::sort(targets.begin(),targets.end(),[](const Target &a,const Target &b){return a.strength>b.strength;});
-                if (targets.isEmpty()) return showDevices("未发现可显示的网络");
-                if (targets.first().path!=active) return showDevices("仅本次连接。密码由系统认证窗口处理。");
-                all(system,owner,dev,nm+".Device",[this,gen,owner](Reply device){
+                auto paths=decode<QList<QDBusObjectPath>>(m.value("AccessPoints")).mid(0,64);
+                auto active=m.value("ActiveAccessPoint").value<QDBusObjectPath>().path();
+                if (paths.isEmpty()) return showDevices("未发现可用网络");
+                auto left=std::make_shared<int>(paths.size());
+                for (auto p:paths) all(system,owner,p.path(),nm+".AccessPoint",[this,gen,dev,active,p,left,owner](Reply data){
                     if (gen!=discovery) return;
-                    const auto d=map(device);
-                    const QString current=d.value("ActiveConnection").value<QDBusObjectPath>().path();
-                    if (!activeWireless(d) || current.size()<2 || !owner.startsWith(':'))
-                        return wifiResult("无法核对当前连接，请重新扫描");
-                    enableDisconnect(targets.first(),owner,current);
-                    showDevices("断开当前连接不会关闭 Wi-Fi。");
+                    Target t=network(p.path(),dev,map(data));
+                    if (!t.label.isEmpty()) {
+                        if (p.path()==active) { t.detail="已连接";t.action.clear();t.strength=101; }
+                        // Separate encrypted and open networks sharing a name.
+                        auto match=std::find_if(targets.begin(),targets.end(),[&](const Target &other){
+                            return other.identity==t.identity&&other.security==t.security;
+                        });
+                        if (match==targets.end()) targets.append(t);
+                        else if (t.strength>match->strength) *match=t;
+                    }
+                    if (--*left) return;
+                    std::sort(targets.begin(),targets.end(),[](const Target &a,const Target &b){return a.strength>b.strength;});
+                    if (targets.isEmpty()) return showDevices("未发现可显示的网络");
+                    if (targets.first().path!=active) return showDevices("仅本次连接。密码由系统认证窗口处理。");
+                    all(system,owner,dev,nm+".Device",[this,gen,owner](Reply device){
+                        if (gen!=discovery) return;
+                        const auto d=map(device);
+                        const QString current=d.value("ActiveConnection").value<QDBusObjectPath>().path();
+                        if (!activeWireless(d) || current.size()<2 || !owner.startsWith(':'))
+                            return wifiResult("无法核对当前连接，请重新扫描");
+                        enableDisconnect(targets.first(),owner,current);
+                        showDevices("断开当前连接不会关闭 Wi-Fi。");
+                    });
                 });
             });
         });
@@ -843,41 +853,45 @@ private:
         return t.security=="wpa-psk" || t.security=="sae";
     }
     void connectNetwork(int gen,Target t) {
-        all(system,nm,t.path,nm+".AccessPoint",[this,gen,t](Reply r){
+        resolveOwner(system,nm,[this,gen,t](const QString &owner){
             if (gen!=discovery) return;
-            auto now=network(t.path,t.parent,map(r));
-            if (!wifi()||wifiDevice!=t.parent||now.identity!=t.identity||now.address!=t.address||now.security!=t.security)
-                return showDevices("网络已变化，请重新扫描");
-            // NetworkManager treats profiles without permissions as system-wide,
-            // even when they live only for the duration of this connection.
-            const auto *account=getpwuid(getuid());
-            const auto name=account ? QString::fromLocal8Bit(account->pw_name) : QString();
-            if (name.isEmpty() || name.contains(':') || name.contains(QChar::ReplacementCharacter))
-                return showDevices("无法确认当前用户，请重新登录");
-            TandemInterfaces profile;
-            profile["connection"]={{"type","802-11-wireless"},{"autoconnect",false},
-                                   {"permissions",QStringList{QStringLiteral("user:%1:").arg(name)}}};
-            profile["802-11-wireless"]={{"ssid",t.identity}};
-            if (!t.security.isEmpty()) {
-                auto &sec=profile["802-11-wireless-security"];
-                sec["key-mgmt"]=t.security;
-                if (t.security!="owe") sec["psk-flags"]=uint(2); // NM_SETTING_SECRET_FLAG_NOT_SAVED
-            }
-            if (requiresPassword(t) && wifiPrompt) {
-                if (!wifiPrompt()) return showDevices("系统无线密码窗口不可用，请检查登录版配置");
-                put("deviceStatus","请在系统窗口输入无线密码，按 Esc 可取消");
-            } else put("deviceStatus","等待系统确认连接…");
-            call(system,nm,nmPath,nm,"AddAndActivateConnection2",
-                {QVariant::fromValue(profile),QVariant::fromValue(QDBusObjectPath(t.parent)),
-                 QVariant::fromValue(QDBusObjectPath(t.path)),QVariantMap{{"persist","volatile"}}},
-                [this,gen,t](Reply result){
-                    if (gen!=discovery) return;
-                    const auto active=result.arguments().value(1).value<QDBusObjectPath>().path();
-                    if (!ok(result)||active.size()<2) return showDevices("连接请求失败 · "+error(result));
-                    auto target=t;
-                    target.owner=result.service();
-                    checkNetwork(gen,target,active,90);
-                },90000,true);
+            if (owner.isEmpty()) return showDevices("网络已变化，请重新扫描");
+            all(system,owner,t.path,nm+".AccessPoint",[this,gen,t,owner](Reply r){
+                if (gen!=discovery) return;
+                auto now=network(t.path,t.parent,map(r));
+                if (!wifi()||wifiDevice!=t.parent||now.identity!=t.identity||now.address!=t.address||now.security!=t.security)
+                    return showDevices("网络已变化，请重新扫描");
+                // NetworkManager treats profiles without permissions as system-wide,
+                // even when they live only for the duration of this connection.
+                const auto *account=getpwuid(getuid());
+                const auto name=account ? QString::fromLocal8Bit(account->pw_name) : QString();
+                if (name.isEmpty() || name.contains(':') || name.contains(QChar::ReplacementCharacter))
+                    return showDevices("无法确认当前用户，请重新登录");
+                TandemInterfaces profile;
+                profile["connection"]={{"type","802-11-wireless"},{"autoconnect",false},
+                                       {"permissions",QStringList{QStringLiteral("user:%1:").arg(name)}}};
+                profile["802-11-wireless"]={{"ssid",t.identity}};
+                if (!t.security.isEmpty()) {
+                    auto &sec=profile["802-11-wireless-security"];
+                    sec["key-mgmt"]=t.security;
+                    if (t.security!="owe") sec["psk-flags"]=uint(2); // NM_SETTING_SECRET_FLAG_NOT_SAVED
+                }
+                if (requiresPassword(t) && wifiPrompt) {
+                    if (!wifiPrompt()) return showDevices("系统无线密码窗口不可用，请检查登录版配置");
+                    put("deviceStatus","请在系统窗口输入无线密码，按 Esc 可取消");
+                } else put("deviceStatus","等待系统确认连接…");
+                call(system,owner,nmPath,nm,"AddAndActivateConnection2",
+                    {QVariant::fromValue(profile),QVariant::fromValue(QDBusObjectPath(t.parent)),
+                     QVariant::fromValue(QDBusObjectPath(t.path)),QVariantMap{{"persist","volatile"}}},
+                    [this,gen,t,owner](Reply result){
+                        if (gen!=discovery) return;
+                        const auto active=result.arguments().value(1).value<QDBusObjectPath>().path();
+                        if (!ok(result)||active.size()<2) return showDevices("连接请求失败 · "+error(result));
+                        auto target=t;
+                        target.owner=owner;
+                        checkNetwork(gen,target,active,90);
+                    },90000,true);
+            });
         });
     }
     void checkNetwork(int gen,Target t,const QString &active,int retries) {
@@ -920,32 +934,39 @@ private:
 #endif
             QTimer::singleShot(delay,this,[this,dev,gen]{
                 if (gen!=discovery) return;
-                call(system,"org.bluez","/","org.freedesktop.DBus.ObjectManager","GetManagedObjects",{},[this,dev,gen](Reply reply){
+                resolveOwner(system,"org.bluez",[this,dev,gen](const QString &owner){
                     if (gen!=discovery) return;
-                    stopDiscovery();
-                    if (!ok(reply)||dev!=adapter||!bluetooth()) return showDevices("蓝牙服务不可用");
-                    const auto tree=decode<TandemDevices>(first(reply));
-                    for (auto it=tree.cbegin();it!=tree.cend();++it) {
-                        const auto props=it.value().value("org.bluez.Device1");
-                        Target t;
-                        t.parent=dev;t.path=it.key().path();
-                        t.label=props.value("Alias",props.value("Name")).toString();
-                        t.address=props.value("Address").toString();
-                        if (!t.path.startsWith(dev+"/")||t.address.isEmpty()||!displayName(t.label)||
-                            props.value("Blocked").toBool()) continue;
-                        const bool paired=props.value("Paired").toBool(),live=props.value("Connected").toBool();
-                        if (!paired&&!live&&!props.contains("RSSI")) continue;
-                        t.owner=reply.service();
-                        t.paired=paired;
-                        if (live) {
-                            if (t.owner.startsWith(':') && sameBluetoothDevice(t,props)) t.action="断开";
-                        } else t.action=paired?"连接":"配对";
-                        t.detail=t.address.right(5)+(live?" · 已连接":paired?" · 已配对":" · 附近设备");
-                        targets.append(t);
+                    if (owner.isEmpty()||dev!=adapter||!bluetooth()) {
+                        stopDiscovery();
+                        return showDevices("蓝牙服务不可用");
                     }
-                    showDevices(targets.isEmpty()?"没有找到设备，请先使设备进入配对模式":
-                        std::any_of(targets.cbegin(),targets.cend(),[](const Target &t){return t.action=="断开";})
-                        ?"断开设备会停止它的所有蓝牙连接，保留配对。":"配对时请在系统窗口中确认。");
+                    call(system,owner,"/","org.freedesktop.DBus.ObjectManager","GetManagedObjects",{},[this,dev,gen,owner](Reply reply){
+                        if (gen!=discovery) return;
+                        stopDiscovery();
+                        if (!ok(reply)||dev!=adapter||!bluetooth()) return showDevices("蓝牙服务不可用");
+                        const auto tree=decode<TandemDevices>(first(reply));
+                        for (auto it=tree.cbegin();it!=tree.cend();++it) {
+                            const auto props=it.value().value("org.bluez.Device1");
+                            Target t;
+                            t.parent=dev;t.path=it.key().path();
+                            t.label=props.value("Alias",props.value("Name")).toString();
+                            t.address=props.value("Address").toString();
+                            if (!t.path.startsWith(dev+"/")||t.address.isEmpty()||!displayName(t.label)||
+                                props.value("Blocked").toBool()) continue;
+                            const bool paired=props.value("Paired").toBool(),live=props.value("Connected").toBool();
+                            if (!paired&&!live&&!props.contains("RSSI")) continue;
+                            t.owner=owner;
+                            t.paired=paired;
+                            if (live) {
+                                if (t.owner.startsWith(':') && sameBluetoothDevice(t,props)) t.action="断开";
+                            } else t.action=paired?"连接":"配对";
+                            t.detail=t.address.right(5)+(live?" · 已连接":paired?" · 已配对":" · 附近设备");
+                            targets.append(t);
+                        }
+                        showDevices(targets.isEmpty()?"没有找到设备，请先使设备进入配对模式":
+                            std::any_of(targets.cbegin(),targets.cend(),[](const Target &t){return t.action=="断开";})
+                            ?"断开设备会停止它的所有蓝牙连接，保留配对。":"配对时请在系统窗口中确认。");
+                    });
                 });
             });
         },10000,true);
@@ -953,8 +974,8 @@ private:
     static bool sameBluetoothDevice(const Target &t,const QVariantMap &data) {
         return data.value("Adapter").value<QDBusObjectPath>().path()==t.parent &&
                data.value("Address")==t.address && data.value("Alias",data.value("Name")).toString()==t.label &&
-               data.value("Paired").type()==QVariant::Bool && data.value("Paired").toBool()==t.paired &&
-               data.value("Connected").type()==QVariant::Bool && !data.value("Blocked").toBool();
+               data.value("Paired").typeId()==QMetaType::Bool && data.value("Paired").toBool()==t.paired &&
+               data.value("Connected").typeId()==QMetaType::Bool && !data.value("Blocked").toBool();
     }
     void bluetoothResult(const QString &message) {
         ++discovery;
@@ -1410,7 +1431,7 @@ private:
             const auto level=data.value("Percentage");
             const int kind=data.value("Type").toInt();
             if (data.value("IsPresent").toBool() && (kind==2 || kind==3) &&
-                level.type()==QVariant::Double && level.toDouble()>=0 && level.toDouble()<=100) {
+                level.typeId()==QMetaType::Double && level.toDouble()>=0 && level.toDouble()<=100) {
                 const int percent=qRound(level.toDouble());
                 const int mode=data.value("State").toInt();
                 put("batteryAvailable",true);put("batteryPercent",percent);put("charging",mode==1);
@@ -1446,7 +1467,7 @@ private:
         }
         int percent=count?qRound(double(sum)/count):-1;
         put("batteryAvailable",count>0); put("batteryPercent",percent); put("charging",mains);
-        const QString supply=onBattery.type()!=QVariant::Bool?"未检测到电池":
+        const QString supply=onBattery.typeId()!=QMetaType::Bool?"未检测到电池":
             onBattery.toBool()?"电池供电":"未使用电池供电";
         put("batteryStatus",!count?supply:
             (mains?QString("充电中 · "):full?QString("已充满 · "):QString())+QString::number(percent)+"%");
@@ -1640,7 +1661,7 @@ private:
         invalidateSession();
     }
     static bool refusedPower(Reply r) {
-        if (r.type()!=QDBusMessage::ErrorMessage || r.service().isEmpty()) return false;
+        if (r.type()!=QDBusMessage::ErrorMessage) return false;
         // Generic failures are ambiguous: keep access closed until a
         // complete transition or an authoritative new login1 instance.
         const auto name=r.errorName();
@@ -1652,8 +1673,8 @@ private:
     static bool idlePower(Reply r) {
         const auto m=map(r);
         const auto sleep=m.value("PreparingForSleep"),shutdown=m.value("PreparingForShutdown");
-        return sleep.type()==QVariant::Bool && !sleep.toBool() &&
-               shutdown.type()==QVariant::Bool && !shutdown.toBool();
+        return sleep.typeId()==QMetaType::Bool && !sleep.toBool() &&
+               shutdown.typeId()==QMetaType::Bool && !shutdown.toBool();
     }
     void readPower() {
         for (QString action : {"Suspend","Reboot","PowerOff"}) {
@@ -1678,19 +1699,19 @@ private:
             !saverName.isEmpty()?"使用系统锁屏服务":available?"请求当前会话锁定":"未找到可用的锁屏服务");
     }
     static bool localWayland(const QVariantMap &m) {
-        return m.value("Type").type()==QVariant::String && m.value("Type")=="wayland"
-            && m.value("Remote").type()==QVariant::Bool && !m.value("Remote").toBool();
+        return m.value("Type").typeId()==QMetaType::QString && m.value("Type")=="wayland"
+            && m.value("Remote").typeId()==QMetaType::Bool && !m.value("Remote").toBool();
     }
     static bool localUnlocked(const QVariantMap &m) {
         // A greeter or a separate lock UI can also be active, local and
         // report LockedHint=false. Require a completed user login both on
         // initial discovery and on the fresh GetAll before each approval.
         const auto kind=m.value("Class");
-        if(kind.type()!=QVariant::String)return false;
+        if(kind.typeId()!=QMetaType::QString)return false;
         const auto name=kind.toString();
         return (name=="user" || name=="user-early" || name=="user-light" || name=="user-early-light")
-            && localWayland(m) && m.value("Active").type()==QVariant::Bool && m.value("Active").toBool()
-            && m.value("LockedHint").type()==QVariant::Bool && !m.value("LockedHint").toBool();
+            && localWayland(m) && m.value("Active").typeId()==QMetaType::Bool && m.value("Active").toBool()
+            && m.value("LockedHint").typeId()==QMetaType::Bool && !m.value("LockedHint").toBool();
     }
     void readSession() {
         int gen=++sessionGeneration;
@@ -1727,8 +1748,8 @@ private:
         // Don't disable the lock operation if Class is missing. Only Agent
         // access and local recovery depend on the stricter check above.
         const bool local=localWayland(m);
-        activeSession=local && m.value("Active").type()==QVariant::Bool && m.value("Active").toBool();
-        hintKnown=local && m.value("LockedHint").type()==QVariant::Bool;
+        activeSession=local && m.value("Active").typeId()==QMetaType::Bool && m.value("Active").toBool();
+        hintKnown=local && m.value("LockedHint").typeId()==QMetaType::Bool;
         lockedHint=hintKnown && m.value("LockedHint").toBool();
         refreshLockStatus();
         readLight();
@@ -1757,7 +1778,7 @@ private:
         auto pair=candidates.takeFirst();
         call(session,pair.first,pair.second,pair.first,"GetActive",{},[this,gen,candidates,pair](Reply r){
             if (gen!=lockerGeneration) return;
-            if (first(r).type()!=QVariant::Bool) return probeSaver(gen,candidates);
+            if (first(r).typeId()!=QMetaType::Bool) return probeSaver(gen,candidates);
             saverName=pair.first; saverPath=pair.second; saverActive=first(r).toBool();
             refreshLockStatus();
         });

@@ -354,6 +354,7 @@ class FileOps final : public QObject {
         env.remove("LD_LIBRARY_PATH");
         env.remove("QT_PLUGIN_PATH");
         env.remove("QML2_IMPORT_PATH");
+        env.remove("QML_IMPORT_PATH");
         p.setProcessEnvironment(env);
         p.setStandardInputFile(QProcess::nullDevice());
         if (!output) p.setStandardOutputFile(QProcess::nullDevice());

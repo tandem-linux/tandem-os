@@ -1,5 +1,5 @@
-import QtQuick 2.15
-import QtQuick.Window 2.15
+import QtQuick
+import QtQuick.Window
 import "ChecklistTarget.js" as Target
 import "ChecklistDiff.js" as Diff
 

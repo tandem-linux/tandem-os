@@ -1,4 +1,4 @@
-import QtQuick 2.15
+import QtQuick
 Item {
     id: frame
     property string appId
@@ -132,23 +132,9 @@ Item {
             layer.effect:ShaderEffect {
                 property real corner:frame.corner
                 property size box:Qt.size(frame.width,frame.height)
-                property variant source
+                property var source
                 property real waist:Math.pow(Math.sin(Math.PI*frame.t),2)*.089
-                fragmentShader:"
-                    varying highp vec2 qt_TexCoord0;
-                    uniform sampler2D source;
-                    uniform highp float corner;
-                    uniform highp float waist;
-                    uniform highp vec2 box;
-                    uniform lowp float qt_Opacity;
-                    void main(){
-                        highp vec2 uv=qt_TexCoord0;
-                        uv.x=(uv.x-.5)/(1.-waist*sin(3.14159265*uv.y))+.5;
-                        highp vec2 d=abs((uv-.5)*box)-box*.5+corner;
-                        highp float edge=length(max(d,0.))+min(max(d.x,d.y),0.)-corner;
-                        lowp vec4 col=texture2D(source,uv);
-                        gl_FragColor=qt_Opacity*col*(1.-smoothstep(-1.3,.1,edge));
-                    }"
+                fragmentShader:Qt.resolvedUrl("shaders/frame.frag.qsb")
             }
             MouseArea {anchors.fill:parent;acceptedButtons:Qt.AllButtons;onWheel:wheel.accepted=true}
             WindowBar {

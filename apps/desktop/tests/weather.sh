@@ -7,20 +7,26 @@ tmp=$(mktemp -d /dev/shm/tandem-weather.XXXXXXXX)
 trap 'rm -rf -- "$tmp"' EXIT
 export TMPDIR="$tmp"
 cp qml/{WeatherStore.qml,WidgetData.js} tests/weather-test.qml "$tmp/"
-"${QT_MOC:-moc}" WeatherNetwork.h -o "$tmp/moc_weather.cpp"
-if pkg-config --exists Qt5Quick Qt5Qml Qt5Gui Qt5Network; then
-    read -ra libs <<<"$(pkg-config --cflags --libs Qt5Quick Qt5Qml Qt5Gui Qt5Network)"
+moc=${QT_MOC:-}
+if [ -z "$moc" ]; then
+    if [ -x /usr/lib/qt6/libexec/moc ]; then moc=/usr/lib/qt6/libexec/moc
+    else moc=$(command -v moc-qt6 || command -v moc || true)
+    fi
+fi
+"$moc" WeatherNetwork.h -o "$tmp/moc_weather.cpp"
+if pkg-config --exists Qt6Quick Qt6Qml Qt6Gui Qt6Network; then
+    read -ra libs <<<"$(pkg-config --cflags --libs Qt6Quick Qt6Qml Qt6Gui Qt6Network)"
 else
-    base=${QT_BASE_INCLUDE:?Install qtbase5-dev}
-    decl=${QT_DECL_INCLUDE:?Install qtdeclarative5-dev}
+    base=${QT_BASE_INCLUDE:?Install qt6-base-dev}
+    decl=${QT_DECL_INCLUDE:?Install qt6-declarative-dev}
     libs=(-I"$base" -I"$base/QtCore" -I"$base/QtGui" -I"$base/QtNetwork" -I"$decl" -I"$decl/QtQml"
-          -l:libQt5Quick.so.5 -l:libQt5Qml.so.5 -l:libQt5Gui.so.5 -l:libQt5Network.so.5 -l:libQt5Core.so.5)
+          -l:libQt6Quick.so.6 -l:libQt6Qml.so.6 -l:libQt6Gui.so.6 -l:libQt6Network.so.6 -l:libQt6Core.so.6)
 fi
 "${CXX:-c++}" -std=c++17 -fPIC -Wall -Wextra -I. -I"$tmp" tests/weather-test.cpp -o "$tmp/test" "${libs[@]}"
 runtime=()
 if [[ -n ${TANDEM_QT_RUNTIME:-} ]]; then
     runtime=(LD_LIBRARY_PATH="$TANDEM_QT_RUNTIME/lib" QT_PLUGIN_PATH="$TANDEM_QT_RUNTIME/plugins"
-             QML2_IMPORT_PATH="$TANDEM_QT_RUNTIME/qml")
+             QML_IMPORT_PATH="$TANDEM_QT_RUNTIME/qml")
 fi
 if [[ ${1:-} == --live ]]; then
     proxy=${https_proxy:-${HTTPS_PROXY:-${all_proxy:-${ALL_PROXY:-}}}}

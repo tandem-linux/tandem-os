@@ -1,6 +1,6 @@
 # tandem OS · 4.1 预览
 
-Debian 13 amd64 上的原生桌面环境。C++17 与 Qt Quick 5.15 / QML 负责交互，可在当前桌面中窗口化运行，也可以通过可选的 Sway 会话登录。窗口管理和流式 A2UI 改造限于 tandem 自有窗口。
+Debian 13 amd64 上的原生桌面环境。C++17 与 Qt Quick 6 / QML 负责交互，可在当前桌面中窗口化运行，也可以通过可选的 Sway 会话登录。窗口管理和流式 A2UI 改造限于 tandem 自有窗口。
 
 **维护口径**　14 个原生功能模块中有 2 个可选的用户服务，另有可选的 Rust ACI、ACI 客户端隔离和独立文件事务试验。Web 与 Flutter 对照项目保留在主仓之外。这一版的交付单位是桌面和应用安装包，不包含完整操作系统镜像。
 
@@ -87,10 +87,10 @@ Debian 13 amd64 上的原生桌面环境。C++17 与 Qt Quick 5.15 / QML 负责�
 在 Debian 13 上从仓库根目录执行。下列依赖覆盖桌面、Go 网关、OCR 和非交互检查。Go 要求 1.22 以上，Node.js 要求 18 以上。
 
 ~~~bash
-sudo apt install git build-essential pkg-config qtbase5-dev qtdeclarative5-dev \
-  libsqlite3-dev libqt5svg5 qtwayland5 libicu76 qml-module-qtquick2 \
-  qml-module-qtquick-window2 qml-module-qtquick-layouts qml-module-qtgraphicaleffects \
-  qml-module-qtquick-controls2 qml-module-qtquick-templates2 libglib2.0-bin \
+sudo apt install git build-essential pkg-config qt6-base-dev qt6-declarative-dev \
+  qt6-shader-baker libsqlite3-dev qt6-svg-plugins qt6-wayland libicu76 \
+  qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtquick-layouts \
+  qml6-module-qtquick-controls qml6-module-qtquick-templates libglib2.0-bin \
   util-linux systemd golang-go nodejs python3 python3-jsonschema fonts-noto-cjk \
   curl ca-certificates poppler-utils tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim
 ./build.sh

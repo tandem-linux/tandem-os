@@ -1,5 +1,5 @@
-import QtQuick 2.15
-import QtTest 1.2
+import QtQuick
+import QtTest
 import "../qml"
 import "../qml/ReminderSchedule.js" as Schedule
 import "../qml/ReminderStore.js" as Store

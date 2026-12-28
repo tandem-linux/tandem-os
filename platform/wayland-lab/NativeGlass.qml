@@ -1,4 +1,4 @@
-import QtQuick 2.15
+import QtQuick
 
 // Use the same title, window controls, photo and status bar as the Sway test.
 Preview {

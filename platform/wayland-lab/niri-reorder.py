@@ -58,7 +58,7 @@ def trial(stack, api, pointer, env, nenv, outer, theme, mode):
               QT_WAYLAND_SHELL_INTEGRATION="xdg-shell",WAYLAND_DEBUG="client",TANDEM_LAB_GLASS="1",
               TANDEM_LAB_THEME=theme,TANDEM_LAB_TITLE_BLUR="1" if blur else "0")
     if Path("/qt/lib").is_dir():
-        qt.update(LD_LIBRARY_PATH="/qt/lib",QML2_IMPORT_PATH="/qt/qml",QT_PLUGIN_PATH="/qt/plugins")
+        qt.update(LD_LIBRARY_PATH="/qt/lib",QML_IMPORT_PATH="/qt/qml",QT_PLUGIN_PATH="/qt/plugins")
     children, pins, signals = [], [], []
     for slot in (1,2):
         focus,writer = socket.socketpair()

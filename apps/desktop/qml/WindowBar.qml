@@ -1,5 +1,5 @@
-import QtQuick 2.15
-import QtQuick.Controls 2.15
+import QtQuick
+import QtQuick.Controls
 
 // The app supplies actions, never a draggable area or its own window controls.
 // The two rows measure only visible children, including on a page switch.

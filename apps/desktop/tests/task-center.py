@@ -56,7 +56,7 @@ app = service = None
 def render():
     fixture = args.fixture or base/"fixture"
     if not args.fixture:
-        flags = sp.check_output(["pkg-config", "--cflags", "--libs", "Qt5Gui", "Qt5Core"], text=True)
+        flags = sp.check_output(["pkg-config", "--cflags", "--libs", "Qt6Gui", "Qt6Core"], text=True)
         sp.run(["c++", "-std=c++17", "-fPIC", BASE.parents[1]/"workers/semantic/screen-fixture.cpp",
                 "-o", fixture, *flags.split()], check=True)
     sp.run([fixture, home], input="差旅报销  上海出差交通费\n差旅报销  北京会议住宿费\n园艺日记  盆栽换土\n",

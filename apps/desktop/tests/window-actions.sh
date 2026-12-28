@@ -10,11 +10,11 @@ done
 umask 077
 root=$(mktemp -d /tmp/td-win.XXXXXXXX)
 trap 'rm -rf -- "$root"' EXIT
-if pkg-config --exists Qt5DBus Qt5Core;then
-  read -ra libs <<<"$(pkg-config --cflags --libs Qt5DBus Qt5Core)"
+if pkg-config --exists Qt6DBus Qt6Core;then
+  read -ra libs <<<"$(pkg-config --cflags --libs Qt6DBus Qt6Core)"
 else
-  base=${QT_BASE_INCLUDE:?Install qtbase5-dev}
-  libs=(-I"$base" -I"$base/QtCore" -I"$base/QtDBus" -l:libQt5DBus.so.5 -l:libQt5Core.so.5)
+  base=${QT_BASE_INCLUDE:?Install qt6-base-dev}
+  libs=(-I"$base" -I"$base/QtCore" -I"$base/QtDBus" -l:libQt6DBus.so.6 -l:libQt6Core.so.6)
 fi
 c++ -std=c++17 -fPIC tests/window-session.cpp -o "$root/login" "${libs[@]}"
 cat >"$root/sway.conf" <<CONF

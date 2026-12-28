@@ -1,7 +1,7 @@
 // QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software qmltestrunner -input tests/tst_taskstores.qml
 // Use both production stores with a private, in-memory settings bridge.
-import QtQuick 2.15
-import QtTest 1.2
+import QtQuick
+import QtTest
 import "../qml"
 import "../qml/TaskReceipts.js" as Receipts
 import "../qml/ChecklistTarget.js" as Targets

@@ -1,5 +1,5 @@
-import QtQuick 2.15
-import QtQuick.Window 2.15
+import QtQuick
+import QtQuick.Window
 import "ReminderIntent.js" as Intent
 import "ReminderSchedule.js" as Schedule
 import "ReminderStore.js" as Store

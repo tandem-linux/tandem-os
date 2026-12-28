@@ -1,4 +1,4 @@
-import QtQuick 2.15
+import QtQuick
 Text {
     property int px: 14
     property bool strong: false

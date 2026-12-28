@@ -19,7 +19,7 @@
 Debian 13 的可选运行库是 libonnxruntime1.21。已有便携包时检查 tools/semantic-worker 是否存在且可执行。从源码构建时运行下面的命令。
 
 ```sh
-sudo apt install g++ pkg-config qtbase5-dev libonnxruntime-dev
+sudo apt install g++ pkg-config qt6-base-dev libonnxruntime-dev
 ../../workers/semantic/semantic-build.sh tools/semantic-worker
 ```
 

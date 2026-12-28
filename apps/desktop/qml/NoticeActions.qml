@@ -1,4 +1,4 @@
-import QtQuick 2.15
+import QtQuick
 
 // Rebuild the buttons on replacement, even if their labels look identical.
 // Opaque action keys never leave the D-Bus service.

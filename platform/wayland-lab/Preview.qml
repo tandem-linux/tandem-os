@@ -1,5 +1,5 @@
-import QtQuick 2.15
-import QtQuick.Controls 2.15
+import QtQuick
+import QtQuick.Controls
 import "file:///desktop/qml" as Tandem
 
 Tandem.NativeFrame {

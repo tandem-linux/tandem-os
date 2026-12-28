@@ -11,6 +11,7 @@
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
+#include <utility>
 
 namespace {
 constexpr int listener = 3;
@@ -137,7 +138,7 @@ class Daemon final : public QLocalServer {
             Request request{s,obj["tag"].toString(),revision};
             if(stale){reply(request,{},{});return true;}
             int outstanding=0;
-            for (const auto &r : qAsConst(pending)) if (r.socket==s) ++outstanding;
+            for (const auto &r : std::as_const(pending)) if (r.socket==s) ++outstanding;
             if (outstanding>=12 || pending.size()>=48) {
                 reply(request,{},"搜索请求过多，请稍后再试");
             } else {

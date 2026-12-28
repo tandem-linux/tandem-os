@@ -51,7 +51,7 @@ def client(stack, socket_name, mode, env, focus=None):
     qt = dict(env, WAYLAND_DISPLAY=socket_name, QT_QPA_PLATFORM="wayland",
               QT_WAYLAND_SHELL_INTEGRATION="xdg-shell", QT_QUICK_BACKEND="software")
     if Path("/qt/lib").is_dir():
-        qt.update(QT_PLUGIN_PATH="/qt/plugins", QML2_IMPORT_PATH="/qt/qml", LD_LIBRARY_PATH="/qt/lib")
+        qt.update(QT_PLUGIN_PATH="/qt/plugins", QML_IMPORT_PATH="/qt/qml", LD_LIBRARY_PATH="/qt/lib")
     if focus:
         qt["TANDEM_LAB_FOCUS_FD"]=str(focus.fileno())
     qml = LAB/"Glass.qml" if env.get("TANDEM_LAB_GLASS") else QML

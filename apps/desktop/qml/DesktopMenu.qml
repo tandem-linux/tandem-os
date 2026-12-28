@@ -1,5 +1,5 @@
-import QtQuick 2.15
-import QtQuick.Controls 2.15 as Controls
+import QtQuick
+import QtQuick.Controls as Controls
 Item {
     id:fly
     property string key:""

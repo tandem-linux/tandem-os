@@ -1,4 +1,4 @@
-// c++ -std=c++17 -fPIC tests/wifi-prompt.cpp $(pkg-config --cflags --libs Qt5Gui Qt5DBus) -o "$tmp/wifi-test"
+// c++ -std=c++17 -fPIC tests/wifi-prompt.cpp $(pkg-config --cflags --libs Qt6Gui Qt6DBus) -o "$tmp/wifi-test"
 // Synthetic Sway trees only. No window, wireless device, session or bus.
 #include "../WifiPrompt.h"
 #include <cstdio>

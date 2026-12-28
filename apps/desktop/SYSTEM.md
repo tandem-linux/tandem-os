@@ -76,7 +76,7 @@
 
 ## Debian 13 依赖
 
-构建后端需要 Qt 5 Core 与 Qt 5 D-Bus 开发文件，系统包为 qtbase5-dev。运行功能可按机器配置选择 network-manager、wpasupplicant、bluez、upower、pipewire-audio、wireplumber、pulseaudio-utils、rtkit、systemd-timesyncd、systemd-logind、swaylock 和图形会话的 polkit 认证代理。缺少某项服务只影响对应功能。MPRIS 需要已有播放器公开标准接口。
+构建后端需要 Qt 6 Core 与 Qt 6 D-Bus 开发文件，系统包为 qt6-base-dev。运行功能可按机器配置选择 network-manager、wpasupplicant、bluez、upower、pipewire-audio、wireplumber、pulseaudio-utils、rtkit、systemd-timesyncd、systemd-logind、swaylock 和图形会话的 polkit 认证代理。缺少某项服务只影响对应功能。MPRIS 需要已有播放器公开标准接口。
 
 ## 隔离回归
 

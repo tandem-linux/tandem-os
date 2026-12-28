@@ -1,4 +1,4 @@
-// c++ -std=c++17 -fPIC tests/planning-preference.cpp $(pkg-config --cflags --libs Qt5Core) -o /tmp/planning-pref-test
+// c++ -std=c++17 -fPIC tests/planning-preference.cpp $(pkg-config --cflags --libs Qt6Core) -o /tmp/planning-pref-test
 #include "../PlanningPreference.h"
 #include <QTemporaryDir>
 #include <QFile>

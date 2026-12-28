@@ -82,7 +82,7 @@ def trial(api,mouse,parent,env,outer,theme,blur):
         qt=dict(env,WAYLAND_DISPLAY=display,QT_QPA_PLATFORM="wayland",QT_QUICK_BACKEND="software",
                 QT_WAYLAND_SHELL_INTEGRATION="xdg-shell",QT_WAYLAND_DISABLE_WINDOWDECORATION="1")
         if Path("/qt/lib").is_dir():
-            qt.update(LD_LIBRARY_PATH="/qt/lib",QML2_IMPORT_PATH="/qt/qml",QT_PLUGIN_PATH="/qt/plugins")
+            qt.update(LD_LIBRARY_PATH="/qt/lib",QML_IMPORT_PATH="/qt/qml",QT_PLUGIN_PATH="/qt/plugins")
         channels={}
         with ExitStack() as ends:
             fds=[]

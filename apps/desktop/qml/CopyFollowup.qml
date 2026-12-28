@@ -1,4 +1,4 @@
-import QtQuick 2.15
+import QtQuick
 
 // The reader supplies a snapshot, never permission to modify either app.
 // A separate manager sees two random IDs and status codes only.

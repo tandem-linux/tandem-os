@@ -73,7 +73,7 @@ public:
         VisualQuery result;
         for (int pos=0; pos<text.size();) {
             auto m = part.match(text, pos, QRegularExpression::NormalMatch,
-                                QRegularExpression::AnchoredMatchOption);
+                                QRegularExpression::AnchorAtOffsetMatchOption);
             if (!m.hasMatch() || result.clauses.size() >= 4) return {};
             pos = m.capturedEnd();
             auto where = m.captured(1), tone = m.captured(2);

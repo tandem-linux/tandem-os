@@ -17,11 +17,11 @@ jobs:
       - name: Install Qt and D-Bus test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config qtbase5-dev qtdeclarative5-dev \
-            libsqlite3-dev libssl-dev python3 libqt5svg5 qml-module-qtquick2 qml-module-qtquick-window2 \
-            qml-module-qtquick-layouts qml-module-qtquick-controls2 qml-module-qtquick-templates2 \
-            qml-module-qtgraphicaleffects libglib2.0-bin fonts-noto-cjk dbus-daemon dbus-bin qtwayland5 sway nodejs \
-            grim tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng qml-module-qttest qtdeclarative5-dev-tools
+          sudo apt-get install -y build-essential pkg-config qt6-base-dev qt6-declarative-dev \
+            qt6-shader-baker libsqlite3-dev libssl-dev python3 qt6-svg-plugins qml6-module-qtquick qml6-module-qtquick-window \
+            qml6-module-qtquick-layouts qml6-module-qtquick-controls qml6-module-qtquick-templates \
+            libglib2.0-bin fonts-noto-cjk dbus-daemon dbus-bin qt6-wayland sway nodejs \
+            grim tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng qml6-module-qttest qt6-declarative-dev-tools
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
           rustup default stable
       - name: Build native desktop and independent ACI binaries
@@ -49,9 +49,9 @@ jobs:
           node apps/desktop/tests/task-plan.mjs
           node apps/desktop/tests/task-intent.mjs
           node apps/desktop/tests/task-goal.mjs
-          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software qmltestrunner -input apps/desktop/tests/tst_wishlists.qml
-          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software qmltestrunner -input apps/desktop/tests/tst_taskstores.qml
-          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software qmltestrunner -input apps/desktop/tests/tst_checklisttarget.qml
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/lib/qt6/bin/qmltestrunner -input apps/desktop/tests/tst_wishlists.qml
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/lib/qt6/bin/qmltestrunner -input apps/desktop/tests/tst_taskstores.qml
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/lib/qt6/bin/qmltestrunner -input apps/desktop/tests/tst_checklisttarget.qml
           ./apps/desktop/tests/window-actions.sh tasks
           TANDEM_TEST_HANDOFF_ONLY=1 ./apps/desktop/tests/window-actions.sh tasks
       - name: Check the window provider and private Wayland session

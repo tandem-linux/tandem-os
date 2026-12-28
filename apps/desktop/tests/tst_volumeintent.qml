@@ -1,5 +1,5 @@
-import QtQuick 2.15
-import QtTest 1.2
+import QtQuick
+import QtTest
 import "../qml/VolumeIntent.js" as Volume
 import "../qml/ReminderIntent.js" as Reminder
 
