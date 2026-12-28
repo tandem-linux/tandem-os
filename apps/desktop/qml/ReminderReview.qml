@@ -17,6 +17,9 @@ Column {
     readonly property var channel:typeof calendarSession!=="undefined"?calendarSession:null
     readonly property bool available:!!channel && channel.available &&
         !!desk.widgets && typeof desk.widgets.createReminder==="function"
+    readonly property bool fileAvailable:typeof calendarFileSession!=="undefined" && !!calendarFileSession &&
+        calendarFileSession.available
+    property bool fileRequested:false
     readonly property bool hasRecent:available && desk.panel==="assistant" && !!desk.widgets.latestReminder()
     readonly property bool foreground:available && desk.ready && desk.panel==="assistant" &&
         desk.assistantEnabled && !windowActions.localBusy && !!Window.window && Window.window.active
@@ -55,7 +58,7 @@ Column {
     }
     function reset(){
         phase="";operation="";approved=false;observed="";checked=false
-        refId="";revision="";record=null;proposalSource=null;message="";space=-1
+        refId="";revision="";record=null;proposalSource=null;message="";space=-1;fileRequested=false
         if(channel)channel.stop()
     }
     function close(clear){
@@ -90,6 +93,12 @@ Column {
         }
         var saved=recent?desk.widgets.latestReminder():null
         if(recent && !saved){hint("没有可查看的助手提醒。");return true}
+        if(draft && draft.fileRequested){
+            if(!fileAvailable){hint("当前无法导出日历文件。如只需提醒，请单独设置。");return true}
+            // Never put the next step or an approval in the calendar row.
+            draft={date:draft.date,time:draft.time,text:draft.text}
+            fileRequested=true
+        }else fileRequested=false
         if(draft){
             var target=/^继续(上次|上一次|这项|当前)(?:的)?任务$/.exec(draft.text.replace(/\s/g,""))
             if(target){
@@ -131,11 +140,13 @@ Column {
         phase="checkUndo"
         send("reminder_status")
     }
-    function openCalendar(){
+    function openCalendar(reviewFile){
         if(!current || pending || (phase!=="created" && phase!=="changed"))return
+        if(reviewFile && (phase!=="created" || !fileAvailable || !record))return
         var id=refId, rev=revision
+        var snapshot=reviewFile?{date:record.date,time:record.time,text:record.text}:null
         desk.dismiss()
-        if(!desk.widgets.openReminder(id,rev))desk.toast("提醒已变化，请打开日历查看。")
+        if(!desk.widgets.openReminder(id,rev,snapshot))desk.toast("提醒已变化，请打开日历查看。")
     }
     function handle(action,op){
         if(!current || !pending || op!==operation || checked || action.slice(0,9)!=="calendar.")
@@ -224,8 +235,15 @@ Column {
              review.phase==="changed"?"提醒已被修改或已到期，请在日历中查看。":
              review.phase==="undone"?"已撤销这条提醒。":"正在核对本机日历…"
     }
+    Caption {
+        objectName:"reminder-file-next"
+        visible:review.fileRequested && (review.phase==="draft" || review.phase==="created")
+        width:parent.width;color:desk.muted;px:14;elide:Text.ElideNone;wrapMode:Text.Wrap
+        text:review.phase==="draft"?"导出日历文件需要另行确认。":
+            "还没有导出。点「导出日历文件」核对内容和位置。"
+    }
     Item {
-        width:parent.width;height:36
+        width:parent.width;height:actions.y+36
         TaskButton {
             objectName:"reminder-cancel"
             text:review.phase==="draft"?"修改":review.approving || review.pending?"取消":"完成"
@@ -235,7 +253,14 @@ Column {
             }
         }
         Row {
+            id:actions
+            y:width+72>parent.width?42:0
             anchors.right:parent.right;spacing:8
+            TaskButton {
+                objectName:"reminder-export";visible:review.phase==="created" && review.fileAvailable
+                text:review.fileRequested?"导出日历文件":"日历文件";primary:review.fileRequested
+                onClicked:if(visible)review.openCalendar(true)
+            }
             TaskButton {
                 visible:review.phase==="created";objectName:"reminder-request-undo"
                 text:"撤销";subtle:true
@@ -243,8 +268,8 @@ Column {
             }
             TaskButton {
                 visible:review.phase==="created" || review.phase==="changed"
-                objectName:"reminder-open";text:"查看日历";primary:true
-                onClicked:review.openCalendar()
+                objectName:"reminder-open";text:"查看日历";primary:!review.fileRequested || review.phase!=="created"
+                onClicked:review.openCalendar(false)
             }
             TaskButton {
                 visible:review.approving

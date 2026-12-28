@@ -72,15 +72,32 @@ def check_reminders(run, tap, find, wait, capture, start, stop, sleep_fixture, h
     tap("reminder-confirm")
     state("已撤销")
     dismiss()
-    request(text)
+    with_file = os.environ.get("TANDEM_TEST_CALENDAR_FILE") == "1"
+    request(text + "，再保存为日历文件" if with_file else text)
     state("确认后")
+    if with_file:
+        assert find("reminder-content")[1] == "交报销单"
+        assert "另行确认" in find("reminder-file-next")[1]
+        assert not find("reminder-export") and not find("calendar-file-close")
+        capture("calendar-file-plan")
     tap("reminder-confirm")
     state("已保存")
-    tap("reminder-open")
+    if with_file:
+        assert not find("calendar-file-close") and not (home/"Documents/Tandem/Calendar").exists()
+        assert find("reminder-export")[1] == "导出日历文件"
+        capture("calendar-file-next")
+        tap("reminder-export")
+        wait(lambda: find("calendar-file-confirm"), 12)
+        assert find("calendar-file-title")[1] == "交报销单"
+        assert find("calendar-file-confirm")[1] == "确认导出"
+        tap("calendar-file-close")
+        assert not (home/"Documents/Tandem/Calendar").exists()
+    else:
+        tap("reminder-open")
     wait(lambda: run()["widgets"] and find("widgetReminderAt-0"))
     assert find("widgetReminderAt-0")[1] == "09:00" and not find("widgetReminderAt-1")
     capture("reminder-04-calendar")
-    if os.environ.get("TANDEM_TEST_CALENDAR_FILE") == "1":
+    if with_file:
         from task_calendar_file import check_calendar_file
         check_calendar_file(run, tap, find, wait, capture, start, stop, sleep_fixture, home, request, when)
     tap("widgetReminderDone-0")
@@ -88,7 +105,7 @@ def check_reminders(run, tap, find, wait, capture, start, stop, sleep_fixture, h
     dismiss()
     request("撤销上次提醒")
     state("已被修改")
-    assert not find("reminder-confirm") and not find("reminder-request-undo")
+    assert not find("reminder-confirm") and not find("reminder-request-undo") and not find("reminder-export")
     capture("reminder-05-taken")
     dismiss()
     print("PASS calendar proposal, cancellation, desktop restart, undo, deep link and manual takeover", flush=True)

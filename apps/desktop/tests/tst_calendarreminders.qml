@@ -523,6 +523,25 @@ Rectangle {
             })
             desk.widgets.dismiss()
         }
+        function test_file_review_requires_exact_live_snapshot(){
+            var request=record()
+            compare(desk.widgets.createReminder(op,rev,Object.assign({},request,{fileRequested:true})),"stale")
+            compare(desk.widgets.createReminder(op,rev,request),"created")
+            var saved=bridge.data
+            restart()
+            verify(!desk.widgets.openReminder(op,second,request))
+            for(var delta of [{time:"10:01"},{date:"2098-10-26"},{text:"其他内容"}]){
+                verify(!desk.widgets.openReminder(op,rev,Object.assign({},request,delta)))
+                verify(!desk.widgets.modalOpen)
+            }
+            compare(bridge.data,saved)
+            var changed=Object.assign({},desk.widgets.tasks[0],{assistantChanged:true})
+            verify(desk.widgets.saveTasks([changed]))
+            verify(!desk.widgets.openReminder(op,rev,request))
+            verify(!desk.widgets.modalOpen)
+            verify(desk.widgets.openReminder(op,rev))
+            desk.widgets.dismiss()
+        }
         function test_local_wall_clock(){
             compare(Schedule.minute(new Date(2098,0,8,0,3)),"2098-01-08 00:03")
             compare(Schedule.suggested("2098-10-25",new Date(2098,9,25,23,58)),"23:59")

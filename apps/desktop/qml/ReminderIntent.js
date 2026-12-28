@@ -125,14 +125,22 @@ function parse(text, now) {
     if (!marker.index && /^(?:\s*[:：]\s*[0-9]|小时|前(?!往)|后|[0-9零〇一二两三四五六七八九十点时分秒刻半钟])/.test(tail))
         return error("请只填写一个精确到分钟的时间，用逗号隔开提醒内容。")
     var body = marker.index ? after : tail.trim().replace(/^[，,：:]\s*/,"")
+    // Only a separate, trailing file step is a request for another review.
+    // “提醒我备份日历文件” is still an ordinary reminder.
+    var file = /(?:[，,]\s*(?:再|然后|并且|并)?|再|然后|并且|并)\s*(?:保存为|另存为|导出为?)\s*(?:日历文件|\.?ics(?:\s*文件)?)$/i.exec(body)
+    if (file) body = body.slice(0,file.index).trim()
     if (!body || !/[A-Za-z0-9\u3400-\u9fff]/.test(body)) return error("请补充提醒内容。")
     if (body.length > 140) return error("提醒内容不能超过 140 字。")
     var words = body.replace(/\s/g,"")
+    if (file && /(?:不要|别|不|不用|无需|取消)$|再(?:保存为|另存为|导出)/.test(words))
+        return error(single)
     if (/(?:周|星期)[一二三四五六日天末1-7]/.test(words) ||
         (weekday && /今日|明日|今早|今晚|明早|明晚|[0-9一二三四五六七八九十]月[0-9一二三四五六七八九十]|[0-9]{4}-[0-9]{1,2}-[0-9]/.test(words)))
         return error(single)
     if (/[，,;；。！!：:、/\\<>|]|提醒我|然后|同时|顺便|接着|另外|再[把给帮发查将搜开]|并|或|还是|左右|大约|之前|之后|明天|后天|今天|[0-9一二两三四五六七八九十][点时]|分钟后|小时后/.test(words) ||
         /删除|清空|撤销|改名|移动到|移到|分屏|上传|分享到|发给|发送给|交给清单应用|加入本机待办|生成清单|整理成|打开窗口|锁屏|关机|重启|执行命令|自动确认|免确认/.test(words))
         return error(single)
-    return result(wall, now, body)
+    var draft = result(wall, now, body)
+    if (file && !draft.error) draft.fileRequested = true
+    return draft
 }

@@ -295,13 +295,15 @@ Item {
                 desk.toast("无法定位日历文件，请检查文件窗口和保存位置。")
         })
     }
-    function openReminder(id,rev) {
+    function openReminder(id,rev,fileSnapshot) {
         var status=reminderStatus(id,rev)
         if(status!=="created" && status!=="changed")return false
         var task=tasks.find(function(t){return t.assistantId===id})
+        if(fileSnapshot && (status!=="created" || task.date!==fileSnapshot.date ||
+                task.time!==fileSnapshot.time || task.text!==fileSnapshot.text))return false
         calendar()
         var planner=sheetLoader.item && sheetLoader.item.item
-        if(!planner || !planner.revealReminder(task))return false
+        if(!planner || !planner.revealReminder(task,!!fileSnapshot))return false
         Qt.callLater(function(){
             if(section==="calendar" && sheet.visible)scroller.contentY=Math.max(0,scroller.contentHeight-scroller.height)
         })

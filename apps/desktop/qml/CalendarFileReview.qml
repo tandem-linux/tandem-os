@@ -11,6 +11,7 @@ Popup {
     property int index:-1
     property int space:-1
     property bool fromSheet:false
+    property bool fromAssistant:false
     property var sourceWindow:null
     property string phase:""
     property string operation:""
@@ -37,25 +38,32 @@ Popup {
         if(!t)return null
         return {date:t.date,time:t.time || "",text:t.text,id:t.assistantId || "",revision:t.assistantRevision || ""}
     }
-    function begin(entry){
-        if(!available || visible || !planner.widgets.calendarSettings())return
+    function validSource(){
+        if(!current)return false
+        if(fromAssistant)return planner.widgets.reminderStatus(event.id,event.revision)==="created"
+        return !!planner.widgets.calendarSettings()
+    }
+    function begin(entry,assistant){
+        if(!available || visible)return false
         index=entry.sourceIndex
         space=desk.spaceIndex
         fromSheet=desk.widgets.modalOpen
+        fromAssistant=!!assistant
         sourceWindow=fromSheet?null:desk.active
         event=project(entry)
-        if(!current){event=null;planner.message="提醒已变化，请重新核对。";return}
+        if(!validSource()){event=null;planner.message="提醒已变化，请重新核对。";return false}
         open()
+        return true
     }
     function check(){
-        if(!opened || !current || !planner.widgets.calendarSettings())return close()
+        if(!opened || !validSource())return close()
         phase="checking";operation="";path=""
         cancel.forceActiveFocus()
         channel.preview(body,index,event)
     }
     function confirm(){
-        if(!opened || !current || guard.running || !operation ||
-           (phase!=="draft" && phase!=="created") || !planner.widgets.calendarSettings())return close()
+        if(!opened || guard.running || !operation ||
+           (phase!=="draft" && phase!=="created") || !validSource())return close()
         var action=phase==="draft"?"export":"archive"
         phase="writing"
         cancel.forceActiveFocus()

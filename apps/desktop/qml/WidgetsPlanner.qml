@@ -23,7 +23,7 @@ Column {
     }).filter(function(t){return t.date===planner.key})
     spacing: 12
     CalendarFileReview {id:exportSheet;planner:planner}
-    function revealReminder(task) {
+    function revealReminder(task,reviewFile) {
         var parts=task.date.split("-")
         chosen=new Date(+parts[0],+parts[1]-1,+parts[2],12)
         var index=entries.findIndex(function(t){
@@ -34,7 +34,7 @@ Column {
         Qt.callLater(function(){
             if(selectedReminder===task.assistantId)list.positionViewAtIndex(index,ListView.Center)
         })
-        return true
+        return !reviewFile || exportSheet.begin(entries[index],true)
     }
     function add() {
         var text = field.text.trim()

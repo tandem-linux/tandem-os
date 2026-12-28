@@ -9,12 +9,22 @@ def check_calendar_file(run, tap, find, wait, capture, start, stop, sleep_fixtur
         wait(lambda: find("calendar-file-confirm"), 12)
         assert find("calendar-file-title")[1] == "交报销单"
 
-    def reopen():
+    def reopen(direct=False):
+        assert not find("calendar-file-close") and not find("reminder-export")
         request("查看上次提醒")
         wait(lambda: find("reminder-open"))
         assert find("reminder-time")[1] == when
+        assert not find("reminder-file-next") and not find("calendar-file-close")
+        assert find("reminder-content")[1] == "交报销单"
+        if direct:
+            assert find("reminder-export")[1] == "日历文件"
+            tap("reminder-export")
+            wait(lambda: find("calendar-file-confirm"), 12)
+            assert find("calendar-file-title")[1] == "交报销单"
+            return
         tap("reminder-open")
         wait(lambda: find("widgetReminderExport-0"))
+        inspect()
 
     inspect()
     assert find("calendar-file-confirm")[1] == "确认导出" and not root.exists()
@@ -31,8 +41,8 @@ def check_calendar_file(run, tap, find, wait, capture, start, stop, sleep_fixtur
     # A new login session must not resume the old file authorization.
     stop()
     start()
-    reopen()
-    inspect()
+    reopen(direct=True)
+    assert not root.exists() and find("calendar-file-confirm")[1] == "确认导出"
     destination = find("calendar-file-path")[1]
     tap("calendar-file-confirm")
     wait(lambda: find("calendar-file-recheck"), 10)
@@ -51,7 +61,6 @@ def check_calendar_file(run, tap, find, wait, capture, start, stop, sleep_fixtur
     stop()
     start()
     reopen()
-    inspect()
     assert find("calendar-file-confirm")[1] == "撤销导出"
     assert list(root.glob("*.ics")) == [path] and path.read_bytes() == body
     tap("calendar-file-confirm")
@@ -86,5 +95,5 @@ def check_calendar_file(run, tap, find, wait, capture, start, stop, sleep_fixtur
     assert not find("calendar-file-confirm") and manual.read_bytes() == edited
     tap("calendar-file-close")
     assert find("widgetReminderAt-0")[1] == "09:00"
-    print("PASS iCalendar preview, suspend revocation, ACI export, reveal, restart, archive and manual takeover",
+    print("PASS assistant to iCalendar, separate approval, suspend revocation, ACI export, reveal, restart, archive and manual takeover",
           flush=True)
