@@ -21,7 +21,9 @@ volatile sig_atomic_t stopFd = -1;
 void requestStop(int) {
     const int saved = errno;
     const uint64_t one = 1;
-    (void)::write(stopFd, &one, sizeof(one));
+    // A second signal can interrupt the write. A full nonblocking eventfd
+    // already contains a wakeup, so only retry an interrupted call.
+    while (::write(stopFd, &one, sizeof(one)) < 0 && errno == EINTR) {}
     errno = saved;
 }
 
