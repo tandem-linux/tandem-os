@@ -1,4 +1,7 @@
-"""Launch foot twice on lab-lock's private SDDM guest. No shell input."""
+"""Launch foot twice on lab-lock's private SDDM guest. No shell input.
+
+TANDEM_QA_WORKSPACES=1 exercises the installed Sway shortcuts as well.
+"""
 
 import json
 import os
@@ -31,13 +34,66 @@ def visit(node,workspace=None):
                 raise SystemExit("Duplicate guest surface")
             if kind=="foot" and node.get("app_id")!="org.tandem.Terminal":
                 raise SystemExit("Unexpected terminal app id")
-            result[kind]=dict(pid=pid, workspace=workspace["id"], focused=node["focused"],
-                              full=bool(node["fullscreen_mode"]), terminal=workspace["name"]=="tandem-terminal")
+            result[kind]=dict(pid=pid, con=node["id"], workspace=workspace["id"],
+                              focused=bool(node["visible"] and node["focused"]),
+                              full=node["fullscreen_mode"], terminal=workspace["name"]=="tandem-terminal")
     for child in node.get("nodes",[])+node.get("floating_nodes",[]):
         visit(child,workspace)
 visit(tree)
 print(json.dumps(result))
 """
+
+
+# Only report binding availability from the installed guest configuration.
+SHORTCUTS = r"""
+from pathlib import Path
+import re
+config=Path("/opt/tandem/session/sway.conf").read_text()
+keys=re.findall(r"(?im)^[ \t]*bindsym(?:[ \t]+--\S+)*[ \t]+Ctrl\+Mod1\+(home|end|f)[ \t]+",config)
+if keys and sorted(k.lower() for k in keys)!=["end","f","home"]:
+    raise SystemExit("Incomplete workspace bindings")
+print("current" if keys else "legacy")
+"""
+
+
+def check_shortcuts(vm, frame, save, chord, inspect, wait, app, shown, hidden, rendered):
+    """Shared by the isolated Firefox and foot fixtures after their PgUp/PgDn round trip."""
+    rc, result, _ = vm["execute"](["/usr/bin/python3", "-IBc", SHORTCUTS])
+    if rc or result.strip() not in (b"current", b"legacy"):
+        raise RuntimeError("Missing session config or incomplete Ctrl+Alt+F/Home/End bindings")
+    if result.strip() == b"legacy":
+        print("Legacy session without Ctrl+Alt+F/Home/End, retained PgUp/PgDn checks", flush=True)
+        return
+    mode = shown[app]["full"]
+    if mode not in (0, 1):
+        raise RuntimeError("Expected a workspace-local fullscreen mode")
+    toggled = {**shown, app: dict(shown[app], full=1-mode)}
+    away = {**hidden, app: dict(hidden[app], full=1-mode)}
+
+    # Compare whole snapshots, including PIDs, container/workspace IDs, both
+    # focus and fullscreen states, and (for Firefox) the synthetic page.
+    def press(key, before, after, label):
+        if inspect() != before:
+            raise RuntimeError("Unexpected surface before Ctrl+Alt+" + key)
+        chord("ctrl", "alt", key)
+        wait(inspect, lambda s: s == after, label)
+        pixels = wait(frame, lambda p: rendered(p) == after[app]["focused"], label + " frame")
+        if inspect() != after:
+            raise RuntimeError("Unexpected surface after Ctrl+Alt+" + key)
+        save(app + "-" + label, pixels)
+
+    press("f", shown, toggled, "toggle-fullscreen")
+    press("home", toggled, away, "home-desktop")
+    # The same binding must leave the desktop fullscreen. Do not forward F to
+    # an unverified surface or issue another shortcut after a focus change.
+    if inspect() != away:
+        raise RuntimeError("Desktop lost focus before fullscreen check")
+    chord("ctrl", "alt", "f")
+    time.sleep(.35)
+    press("end", away, toggled, "end-external")
+    press("f", toggled, shown, "restore-fullscreen")
+    print("PASS", app, "Ctrl+Alt+F", mode, "→", 1-mode, "→", mode,
+          "Home/End preserved focus, desktop fullscreen and window identities", flush=True)
 
 
 def icon(pixels, cx, cy, size):
@@ -125,6 +181,8 @@ def exercise(vm, frame, save, click, chord):
             until(inspect,lambda s:s==opened,"same terminal after returning")
             until(frame,terminal_frame,"same terminal frame")
             print("PASS workspace switch preserved terminal and desktop PIDs", flush=True)
+            if name == "launcher":
+                check_shortcuts(vm, frame, save, chord, inspect, until, "foot", opened, hidden, terminal_frame)
         if inspect() != opened:
             raise RuntimeError("Terminal lost focus before Ctrl+D")
         chord("ctrl", "d")

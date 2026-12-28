@@ -3,6 +3,7 @@
 TANDEM_QA_DESKTOP=browser tests search and blank startup. Add
 TANDEM_QA_BROWSER_RSS=1 to start Firefox by clicking a synthetic feed article instead.
 TANDEM_QA_WORKSPACES=1 also locks the browser and switches to the desktop and back.
+With the new session bindings it also tests Ctrl+Alt+F, Home and End.
 TANDEM_QA_BROWSER_MEDIA=1 checks the guest's real MPRIS controls on test PCM sent to a null sink.
 """
 
@@ -75,7 +76,7 @@ def visit(node,ws=None):
         if not kind or kind in result or proc.stat().st_uid!=os.geteuid():
             raise SystemExit("Unexpected or duplicate application surface")
         result[kind]=dict(pid=pid,con=node["id"],workspace=ws["id"],dedicated=ws["name"]=="tandem-browser",
-                          focused=bool(node.get("visible") and node.get("focused")),full=bool(node["fullscreen_mode"]))
+                          focused=bool(node.get("visible") and node.get("focused")),full=node["fullscreen_mode"])
         if kind=="browser":
             args=(proc/"cmdline").read_bytes().split(b"\0")
             if target=="about:blank":
@@ -385,6 +386,8 @@ PY
             save("browser-restored",wait(frame,rendered,"same rendered article"))
             check(loaded)
             print("PASS locked Firefox, unlocked, switched to the desktop and back to the same article",flush=True)
+            runpy.run_path("tests/guest-terminal.py")["check_shortcuts"](
+                vm, frame, save, chord, inspect, wait, "browser", loaded, hidden, rendered)
         chord("ctrl","w")
         wait(inspect,lambda snapshot:snapshot==original,"return to original desktop con_id and workspace")
         time.sleep(.6)
