@@ -512,8 +512,12 @@ FocusScope {
         }
     }
     MouseArea{
-        parent:v.grouped?groups:grid;anchors.fill:parent;z:-1;acceptedButtons:Qt.LeftButton|Qt.RightButton
-        onClicked:{
+        // Keep empty-space clicks below the delegates but inside the Flickable.
+        readonly property var viewport:v.grouped?groups:grid
+        parent:viewport.contentItem
+        x:viewport.contentX;y:viewport.contentY;width:viewport.width;height:viewport.height
+        z:-1;acceptedButtons:Qt.LeftButton|Qt.RightButton
+        onClicked:function(mouse){
             host.activate(v)
             v.selected=[]
             if(mouse.button===Qt.RightButton){

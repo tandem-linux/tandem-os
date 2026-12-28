@@ -216,7 +216,7 @@ class WidgetsBackend final : public QObject {
         const auto readItems=[&](const QUrl &base,bool atom){
             collection=true;
             while(xml.readNextStartElement()){
-                if(result.size()>=12 || xml.name()!=(atom?"entry":"item")){
+                if(result.size()>=12 || xml.name()!=(atom?u"entry":u"item")){
                     xml.skipCurrentElement();
                     continue;
                 }
@@ -224,13 +224,14 @@ class WidgetsBackend final : public QObject {
                 const auto entryBase=baseFor(base);
                 QString title,link;
                 while(xml.readNextStartElement()){
-                    if(xml.name()=="title"){
+                    if(xml.name()==u"title"){
                         title=plain(xml.readElementText(QXmlStreamReader::IncludeChildElements).left(4096));
-                    }else if(xml.name()=="link"&&link.isEmpty()){
+                    }else if(xml.name()==u"link"&&link.isEmpty()){
                         const auto addressBase=baseFor(entryBase);
                         const auto attrs=xml.attributes();
                         if(attrs.hasAttribute("href")){
-                            if(attrs.value("rel").isEmpty()||attrs.value("rel")=="alternate")
+                            const auto rel=attrs.value("rel");
+                            if(rel.isEmpty()||rel==u"alternate")
                                 link=articleLink(addressBase,attrs.value("href").toString().trimmed());
                             xml.skipCurrentElement();
                         }else link=articleLink(addressBase,xml.readElementText().trimmed());
@@ -246,13 +247,13 @@ class WidgetsBackend final : public QObject {
             if(xml.isDTD())return false;
             if(!xml.isStartElement())continue;
             const auto base=baseFor(source);
-            if(xml.name()=="rss"){
+            if(xml.name()==u"rss"){
                 while(xml.readNextStartElement()){
-                    if(xml.name()=="channel"&&!collection)readItems(baseFor(base),false);
+                    if(xml.name()==u"channel"&&!collection)readItems(baseFor(base),false);
                     else xml.skipCurrentElement();
                 }
-            }else if(xml.name()=="feed")readItems(base,true);
-            else if(xml.name()=="RDF")readItems(base,false);
+            }else if(xml.name()==u"feed")readItems(base,true);
+            else if(xml.name()==u"RDF")readItems(base,false);
             else return false;
         }
         return collection&&!xml.hasError()&&(!items||!result.isEmpty());
