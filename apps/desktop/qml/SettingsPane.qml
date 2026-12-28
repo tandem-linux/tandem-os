@@ -21,7 +21,12 @@ Item {
     readonly property var shortcuts: (desk.assistantInstalled ?
         [[desk.localPlanning?"本机助手":"本机助手（已关闭）","Ctrl + Shift + K"]] : []).concat(desk.tasks.available?
         [["任务中心","Ctrl + Shift + J"]] : []).concat(systemServices.lockAvailable?
-        [["锁定屏幕","Ctrl + Alt + L"]] : []).concat([
+        [["锁定屏幕","Ctrl + Alt + L"]] : []).concat(showLogin ? [
+        ["本屏切换工作区","Ctrl + Alt + PgUp / PgDn"],
+        ["跨屏切换工作区","Ctrl + Alt + Home / End"],
+        ["工作区移至左屏 / 右屏","Ctrl + Alt + Shift + PgUp / PgDn"],
+        ["浏览器 / 终端窗口全屏","Ctrl + Alt + F"]
+    ] : []).concat([
         ["搜索","Ctrl + K"],["启动器","Alt + L"],["显示或恢复桌面","Alt + D"],
         ["任务总览","F3"],["总览中轮选窗口","Alt + Tab"],
         ["切换桌面","Ctrl + Alt + ← / →"],["移动窗口到相邻桌面","Ctrl + Alt + Shift + ← / →"],
@@ -443,10 +448,13 @@ Item {
             Repeater {
                 model:pane.shortcuts
                 Item {
-                    width:parent.width;height:34
-                    Caption{width:parent.width*.52;height:parent.height;px:14;text:modelData[0]}
+                    readonly property bool stacked:keyLabel.implicitWidth+keyBox.width+8>width
+                    width:parent.width;height:stacked?58:34
+                    Caption{id:keyLabel;width:parent.width;height:parent.stacked?24:parent.height;px:14;text:modelData[0]}
                     Rectangle {
-                        anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter;width:Math.max(38,keyText.implicitWidth+17);height:25;radius:5;color:desk.hover
+                        id:keyBox
+                        x:parent.stacked?0:parent.width-width;y:parent.stacked?26:4
+                        width:Math.max(38,keyText.implicitWidth+17);height:25;radius:5;color:desk.hover
                         Caption{id:keyText;anchors.centerIn:parent;px:12;text:modelData[1]}
                     }
                     Rectangle{width:parent.width;height:1;anchors.bottom:parent.bottom;color:desk.line}
