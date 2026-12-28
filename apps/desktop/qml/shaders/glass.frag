@@ -18,6 +18,7 @@ layout(std140, binding = 0) uniform buf {
     float edge;
     float finish;
     float night;
+    vec4 covered;
 };
 
 layout(binding = 1) uniform sampler2D source;
@@ -30,6 +31,11 @@ float sdf(vec2 p, float r) {
 
 void main() {
     vec2 xy = qt_TexCoord0 * (extent + pad * 2.0) - pad;
+    if (qt_Opacity == 1.0 && xy.x >= covered.x && xy.y >= covered.y
+            && xy.x < covered.x + covered.z && xy.y < covered.y + covered.w) {
+        fragColor = vec4(0.0);
+        return;
+    }
     vec2 p = xy - extent * 0.5;
     float r = min(radius, min(extent.x, extent.y) * 0.5);
     // Raise the top boundary towards the menu button. Keeping the

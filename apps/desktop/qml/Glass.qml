@@ -4,6 +4,7 @@ Item {
     property real radius: 24
     property real pointerX: -1
     property bool desktopSurface: false
+    property rect covered: Qt.rect(0, 0, 0, 0)
     property color tint: desk.dark ? "#a518263e" : "#a1eef5fc"
     property real shade: 1
     property real blur: 18
@@ -34,6 +35,7 @@ Item {
         property real edge: pane.rim
         property real finish: pane.polish
         property real night: pane.darkMode ? 1 : 0
+        property rect covered: pane.covered
         fragmentShader: Qt.resolvedUrl("shaders/glass.frag.qsb")
     }
     Repeater {

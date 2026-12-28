@@ -14,6 +14,12 @@ Item {
     Glass {
         anchors.fill: parent
         radius: surface.corner
+        // The paper is fully opaque below the toolbar. Exclude its rounded
+        // margins and never cull through a translucent or shrinking sheet.
+        covered: surface.targetFrame.t === 0 && surface.targetFrame.sizeFactor === 1 && desk.paper.a === 1
+                 ? Qt.rect(surface.sidebarWidth + 2, surface.barHeight + 2,
+                           width - surface.sidebarWidth - 4, height - surface.barHeight - surface.corner - 4)
+                 : Qt.rect(0, 0, 0, 0)
         offsetX: surface.targetFrame.x
         offsetY: surface.targetFrame.y
         texture: surface.targetFrame.backdrop

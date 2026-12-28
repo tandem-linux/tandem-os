@@ -1,4 +1,4 @@
-"""Offline parser regression for the Qt 5.15 drag benchmark."""
+"""Offline parser regression for the Qt drag benchmark."""
 from pathlib import Path
 import runpy
 import unittest
@@ -15,6 +15,18 @@ def rows(loop, count):
 
 
 class Timing(unittest.TestCase):
+    def test_qt6_threaded(self):
+        row = (b"qt.scenegraph.time.renderloop: [window 0x1234][render thread 0xabcd] "
+               b"syncAndRender: frame rendered in 27ms, sync=2, render=1, swap=24\n")
+        data = row * 12
+        result = summarize(data + row.replace(b"frame rendered in", b"start, elapsed"))
+        self.assertEqual((result["loop"], result["samples"]), ("threaded", 12))
+        self.assertEqual(result["loop_ms"]["p50"], 27)
+        self.assertEqual(result["swap_ms"]["p95"], 24)
+        for other in (rows("threaded", 12), row.replace(b"0x1234", b"0x9876")):
+            with self.assertRaises(RuntimeError):
+                summarize(data + other)
+
     def test_percentile(self):
         for loop in ("basic", "threaded", "software"):
             with self.subTest(loop=loop):

@@ -1,4 +1,4 @@
-"""Measure Qt 5 render-loop work while dragging the B title over Files.
+"""Measure Qt render-loop work while dragging the B title over Files.
 
 Uses only the test process's private stdin. No compositor input or screen capture.
 """
@@ -17,12 +17,19 @@ import time
 # Qt 5.15 has separate formats for threaded and basic/software loops.
 ROW = re.compile(rb"qt.scenegraph.time.renderloop: Frame rendered with '(basic|software|threaded)' "
                  rb"renderloop in (\d+)ms, (?:polish=\d+, )?sync=(\d+), render=(\d+), swap=(\d+)")
+QT6 = re.compile(rb"qt\.scenegraph\.time\.renderloop: \[window ([^\]]+)\]\[render thread [^\]]+\] "
+                 rb"syncAndRender: frame rendered in (\d+)ms, sync=(\d+), render=(\d+), swap=(\d+)")
 
 
 def summarize(data):
     samples = ROW.findall(data)
+    threaded = QT6.findall(data)
+    if threaded:
+        if samples or len({r[0] for r in threaded}) != 1:
+            raise RuntimeError("Mixed Qt render loops or windows")
+        samples = [(b"threaded", *row[1:]) for row in threaded]
     if len(samples) < 12 or len({r[0] for r in samples}) != 1:
-        raise RuntimeError("Insufficient or mixed Qt 5 render-loop samples")
+        raise RuntimeError("Insufficient or mixed Qt render-loop samples")
     result = {"samples": len(samples), "loop": samples[0][0].decode()}
     for column, name in enumerate(("loop_ms", "sync_ms", "render_ms", "swap_ms"), 1):
         values = sorted(int(row[column]) for row in samples)
@@ -31,6 +38,11 @@ def summarize(data):
 
 
 def exercise(proc, log, theme, duration):
+    def cpu_seconds():
+        # Thread-group totals from /proc, excluding Sway and the test driver.
+        fields = Path(f"/proc/{proc.pid}/stat").read_text().rsplit(")", 1)[1].split()
+        return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+
     def ask(action="state", **fields):
         proc.stdin.write(json.dumps(dict(action=action, **fields)).encode()+b"\n")
         proc.stdin.flush()
@@ -72,6 +84,7 @@ def exercise(proc, log, theme, duration):
         time.sleep(.045)
     time.sleep(.3)
     start_byte = log.tell()
+    cpu_start = cpu_seconds()
     start = time.monotonic()
     positions = []
     while True:
@@ -83,6 +96,7 @@ def exercise(proc, log, theme, duration):
         positions.append(next(f[2] for f in snapshot["frames"] if f[0] == "settings"))
         time.sleep(max(0, tick+1/60-time.monotonic()))
     stop = time.monotonic()
+    cpu = cpu_seconds() - cpu_start
     size = log.tell()-start_byte
     ask("move", x=x, y=y, held=True)
     ask("release", x=x, y=y)
@@ -93,6 +107,8 @@ def exercise(proc, log, theme, duration):
         raise RuntimeError("Missing or excessive timing log")
     summary = summarize(os.pread(log.fileno(), size, start_byte))
     summary.update(theme=theme, seconds=round(stop-start, 3), inputs=len(positions),
+                   cpu_ms_per_sample=round(1000*cpu/summary["samples"], 2),
+                   samples_per_second=round(summary["samples"]/(stop-start), 2),
                    travel_px=round(max(positions)-min(positions)), returned=True)
     return summary
 
@@ -116,7 +132,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="td-frametime-") as home, tempfile.TemporaryFile() as log:
         env = {k: os.environ[k] for k in ("PATH", "LANG", "XDG_RUNTIME_DIR", "WAYLAND_DISPLAY",
             "DBUS_SESSION_BUS_ADDRESS", "DBUS_SYSTEM_BUS_ADDRESS", "TANDEM_QT_RUNTIME", "LD_LIBRARY_PATH",
-            "XDG_DATA_DIRS", "XKB_CONFIG_ROOT", "LIBGL_ALWAYS_SOFTWARE") if k in os.environ}
+            "XDG_DATA_DIRS", "XKB_CONFIG_ROOT", "LIBGL_ALWAYS_SOFTWARE", "LP_NUM_THREADS") if k in os.environ}
         env.update(HOME=home, XDG_CONFIG_HOME=home+"/config", XDG_CACHE_HOME=home+"/cache",
                    XDG_DATA_HOME=home+"/data", XDG_STATE_HOME=home+"/state", QT_QPA_PLATFORM="wayland",
                    TANDEM_INDEX_MODE="embedded", GIO_USE_VFS="local", XDG_SESSION_TYPE="wayland",
