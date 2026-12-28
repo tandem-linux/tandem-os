@@ -7,6 +7,31 @@ on:
 permissions:
   contents: read
 jobs:
+  # The external provider needs a working system CPython and bubblewrap
+  # together. Exercise the full provider contract independently of Qt.
+  checklist:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the system runtime for isolated checklist applications
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap python3 util-linux libssl-dev pkg-config
+          /usr/bin/bwrap --version
+          /usr/bin/python3 -IB -c 'import sys; sys.path.insert(0, "apps/desktop/tools"); from checklist_runtime import python_runtime; python_runtime()'
+      - name: Build the private ACI manager
+        run: |
+          rustup toolchain install stable --profile minimal
+          cargo +stable build --manifest-path services/aci/Cargo.toml --locked --release -p aci-manager
+          install -m755 services/aci/target/release/aci-manager apps/desktop/aci-manager
+      - name: Verify live registration, approvals, isolation and recovery
+        run: |
+          /usr/bin/python3 -IB apps/desktop/tests/test_checklist_apps.py
+          test -z "$(git status --porcelain)"
+
   aci:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -66,7 +91,6 @@ jobs:
           ./services/file-actions/test.sh
           python3 -IB services/file-actions/test_store.py
           python3 -IB services/file-actions/test_host.py
-          python3 -IB apps/desktop/tests/test_checklist_apps.py
           node workers/wish-model/frames.test.mjs
           for mode in launcher light dark live album; do
             ./apps/desktop/tests/window-actions.sh "$mode"
