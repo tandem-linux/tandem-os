@@ -80,6 +80,14 @@ Item {
         name:"TaskReview"
         when:windowShown
         function control(name){return findChild(sheet,"task-"+name)}
+        function clickPreview(){
+            var button=control("preview")
+            verify(button.visible && button.enabled)
+            // The mock replies synchronously. Let the footer Row position
+            // its newly visible button before QtTest maps the click.
+            verify(waitForItemPolished(button.parent))
+            mouseClick(button)
+        }
         function search(reasons,prompt){
             controller.submit(prompt || "找出差旅报销截图，整理成手记和核对清单")
             compare(controller.phase,"grant")
@@ -135,7 +143,7 @@ Item {
             compare(sheet.suggestions,1)
             compare(sheet.height,494)
             verify(control("result-heading").text.indexOf("勾选")>=0)
-            mouseClick(control("preview"))
+            clickPreview()
             compare(controller.phase,"draft")
             compare(controller.references.length,2)
             compare(controller.labels.length,2)
@@ -161,7 +169,7 @@ Item {
             mouseClick(control("item-1"))
             compare(sheet.selectedCount,1)
             verify(control("preview").enabled)
-            mouseClick(control("preview"))
+            clickPreview()
             compare(controller.phase,"draft")
             compare(controller.references.length,1)
             compare(controller.references[0].name,"1.png")
@@ -182,7 +190,7 @@ Item {
             taskSession.finished("search","ok",1)
             compare(sheet.selectedCount,1)
             compare(sheet.suggestions,0)
-            mouseClick(control("preview"))
+            clickPreview()
             compare(controller.references.length,1)
             compare(controller.references[0].name,"chosen.png")
         }
@@ -216,7 +224,7 @@ Item {
             sheet.showPicture(0)
             verify(sheet.previewing)
             sheet.closePicture()
-            mouseClick(control("preview"))
+            clickPreview()
             compare(controller.phase,"draft")
             verify(controller.validProposal())
             var saved=controller.references[0]

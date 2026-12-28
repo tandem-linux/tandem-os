@@ -183,8 +183,15 @@ def check_handoff(run, tap, find, wait, capture, start, stop, inbox):
             assert target in find("task-grant-detail")[1]
             capture("goal-markdown-grant")
         tap("task-authorize")
-        wait(lambda: find("task-item-0"), 15)
-        assert find("task-item-1") and not find("task-item-2")
+        # Qt Quick can create the ListView delegates across multiple frames.
+        def photo_items():
+            items = {row[0]: row[1] for row in run("items") if row[0].startswith("task-")}
+            if "task-item-0" in items and "task-item-1" in items:
+                return items
+
+        items = wait(photo_items, 15)
+        assert items["task-result-heading"].startswith("2 张图片 · "), items["task-result-heading"]
+        assert "task-item-2" not in items
         tap("task-preview")
         wait(lambda: find("task-save"))
         if target:
