@@ -1,11 +1,27 @@
 import QtQuick
-import QtQuick.Controls as Controls
 Item {
     id:fly
     property string key:""
     property var items:[]
     property int selected:-1
-    width:234;height:Math.min(list.contentHeight+12,desk.height-desk.barH-22)
+    property int armed:-1
+    property point anchorPoint
+    // Count separators explicitly. A virtual list can overestimate the height
+    // while opening at an edge, before the shorter rows have been laid out.
+    readonly property int actions:items.filter(function(row){return !!row}).length
+    readonly property int dividers:items.length-actions
+    readonly property int room:Math.max(0,desk.height-desk.barH-11)
+    readonly property int dividerH:actions*36+dividers*10+12<=room?10:6
+    readonly property int rowH:desk.clamp(Math.floor((room-12-dividers*dividerH)/Math.max(1,actions)),26,36)
+    readonly property int fullHeight:actions*rowH+dividers*dividerH+12
+    readonly property bool overflow:fullHeight>room
+    readonly property int arrowH:overflow?Math.min(22,Math.max(0,(room-12-rowH)/2)):0
+    width:Math.min(234,desk.width-14);height:Math.min(fullHeight,room)
+    x:desk.clamp(anchorPoint.x-(key==="layout"||key==="file-more"?width:0),7,desk.width-width-7)
+    y:desk.clamp(anchorPoint.y-(key==="tasks"||key.indexOf("dock:")===0?height+10:0),
+                 desk.barH+3,desk.height-height-7)
+    onHeightChanged:armed=-1
+    onWidthChanged:armed=-1
     visible:!!key
     readonly property var menuLayer:typeof systemMenuLayer==="undefined"?null:systemMenuLayer
     property bool lifted:false
@@ -26,14 +42,19 @@ Item {
     }
     function hide(){
         if(lifted){lifted=false;menuLayer.dismiss()}
-        key="";selected=-1;focus=false
+        var files=desk.fileMenuOpen
+        key="";selected=-1;armed=-1;focus=false
+        if(files){
+            items=[]
+            if(desk.active && desk.active.appId==="files")desk.focusFrame(desk.active)
+        }
     }
     function present(name,left,top){
         if(key===name){hide();return}
         if(lifted)hide()
-        items=rows(name);key=name;selected=-1
-        x=desk.clamp(name==="layout"?left-width:left,7,desk.width-width-7)
-        y=desk.clamp(name==="tasks"||name.indexOf("dock:")===0?top-height-10:top,desk.barH+3,desk.height-height-7)
+        list.cancelFlick()
+        items=rows(name);key=name;selected=-1;armed=-1
+        anchorPoint=Qt.point(left,top)
         list.contentY=0;forceActiveFocus()
         // Keep the in-window fallback outside a verified native pairing.
         // Never hand the layer a callable function or a task handle.
@@ -78,6 +99,10 @@ Item {
                 action("恢复默认排列",function(){dock.store(dock.defaults.slice())}),null,overview])
         }
         switch(name){
+        case "file-more":
+        case "file-folder":
+        case "file-entry":
+            return id==="files" && f.content ? f.content.contextRows(name) : []
         case "brand":
             doc.push(about,settings,keys)
             if(desk.assistantInstalled){
@@ -107,7 +132,7 @@ Item {
             return doc.concat([settings,null,minimize,close])
         case "file":
             if(f&&f.content&&f.content.archive===false){
-                if(id==="trash")return [op("还原所选项目","restore"),op("快速查看","quick"),op("手记废纸篓","library")]
+                if(id==="files"&&f.content.trash)return [op("还原所选项目","restore"),op("快速查看","quick"),op("手记废纸篓","legacy-trash")]
                 if(id==="files"){
                     doc.push(op("新建文件夹","new-folder"),op("新建标签页","tab"),null)
                     if(desk.localPlanning && desk.tasks.available && !f.content.view.trash){
@@ -117,7 +142,7 @@ Item {
                     return doc.concat([op("打开","open"),op("快速查看","quick"),op("重命名","rename"),op("信息与权限","info"),op("移入废纸篓…","delete"),null,op("搜索与索引…","index"),op("连接服务器…","connect"),op("手记资料库","library")])
                 }
             }
-            if(id==="trash")return [op("还原所选项目","restore"),op("清空废纸篓…","empty-trash")]
+            if(id==="files"&&f.content&&f.content.trash)return [op("还原所选项目","restore"),op("清空手记废纸篓…","empty-trash")]
             if(id==="files")return [op("新建文件夹","new-folder"),op("新建手记","new-note"),op("导入文本…","import"),null,op("打开","open"),op("重命名","rename"),op("导出图片…","export"),op("移入废纸篓","delete")]
             return [op("新建手记","new-note"),op("重命名手记","rename"),op("导出文本…","export"),op("移入废纸篓","delete")]
         case "edit":return id==="files"?[op("全选","all"),null,op("剪切","cut"),op("复制","copy"),op("粘贴","paste"),null,op("搜索此处","search")]:[op("全选正文","select-all"),op("搜索手记","search"),null,custom]
@@ -127,7 +152,7 @@ Item {
             return doc.concat([theme,action("显示控制中心",function(){desk.openPanel("controls")}),showCards,widgets,null,overview,home,action("切换全屏",function(){bridge.fullScreen()},"F11")])
         case "go":
             if(id==="files")doc.push(op("后退","back"),op("前进","forward"),op("前往文件夹…","location"),null)
-            return doc.concat([search,null,open("个人文件","files","local"),open("手记资料库","files","home"),open("设计资料","files","design"),open("我的手记","notes"),open("废纸篓","trash")])
+            return doc.concat([search,null,open("个人文件","files","local"),open("手记资料库","files","home"),open("设计资料","files","design"),open("我的手记","notes"),open("废纸篓","files","trash:///")])
         case "wish":
             var create=action("新建许愿窗口",function(){desk.wishes.edit("")})
             if(id==="studio")return [create,op("编辑描述","focus"),op(desk.wishes.busy?"停止生成":desk.wishes.target?"更新窗口":"生成窗口","submit")]
@@ -187,8 +212,19 @@ Item {
     }
     function advance(step){
         if(!items.length)return
+        armed=-1
         var i=selected<0&&step<0?0:selected
-        for(var n=0;n<items.length;n++){i=(i+items.length+step)%items.length;if(items[i]&&!items[i].disabled){selected=i;list.positionViewAtIndex(i,ListView.Contain);break}}
+        for(var n=0;n<items.length;n++){
+            i=(i+items.length+step)%items.length
+            if(!items[i]||items[i].disabled)continue
+            if(!lifted && overflow){
+                list.cancelFlick()
+                var row=entries.itemAt(i)
+                list.contentY=desk.clamp(list.contentY,row.y+row.height-list.height,row.y)
+            }
+            selected=i
+            break
+        }
     }
     Keys.onPressed: {
         if(event.key===Qt.Key_Home||event.key===Qt.Key_End){
@@ -203,28 +239,77 @@ Item {
     Keys.onEnterPressed:choose(selected)
     Keys.onEscapePressed:hide()
     Glass {visible:!fly.lifted;anchors.fill:parent;radius:17;texture:desk.overlayMap;tint:desk.dark?"#db222c3e":"#def6f9fe"}
-    MouseArea {visible:!fly.lifted;anchors.fill:parent}
-    ListView {
-        opacity:fly.lifted?0:1;enabled:!fly.lifted
-        id:list;anchors.fill:parent;anchors.margins:6;clip:true;model:fly.items
-        boundsBehavior:Flickable.StopAtBounds
-        Controls.ScrollBar.vertical: Controls.ScrollBar {
-            policy:Controls.ScrollBar.AsNeeded
-            interactive:false
-            padding:0
-            contentItem:Rectangle {implicitWidth:3;radius:2;color:desk.muted;opacity:.5}
+    MouseArea {
+        visible:!fly.lifted;anchors.fill:parent;hoverEnabled:true
+        // Hit-test from a stationary surface. Scrolling with the keyboard
+        // moves rows underneath a still pointer, which is not a new hover.
+        function pointToRow(){
+            if(list.moving || !list.contains(mapToItem(list,mouseX,mouseY)))return
+            var p=mapToItem(column,mouseX,mouseY)
+            var row=column.childAt(p.x,p.y)
+            if(row && row.enabled)fly.selected=row.rowIndex
         }
-        delegate: Item {
+        onEntered:pointToRow()
+        onPositionChanged:pointToRow()
+        onWheel:wheel.accepted=true
+    }
+    // Keep both targets in place, even at the ends, so a second click on
+    // an arrow can never land on an action that just moved underneath it.
+    component PageArrow: MouseArea {
+        property int step
+        visible:fly.overflow&&!fly.lifted
+        enabled:step<0?!list.atYBeginning:!list.atYEnd
+        x:6;y:step<0?5:fly.height-5-height;width:fly.width-12;height:fly.arrowH
+        hoverEnabled:true
+        onClicked:{
+            list.cancelFlick()
+            fly.selected=-1
+            list.contentY=desk.clamp(list.contentY+step*Math.max(fly.rowH,list.height-fly.rowH),
+                                     0,list.contentHeight-list.height)
+        }
+        Rectangle {anchors.fill:parent;radius:8;color:parent.containsMouse?desk.hover:"transparent"}
+        Item {
+            anchors.centerIn:parent;rotation:parent.step<0?180:0;opacity:parent.enabled?1:.24
+            Rectangle {x:-6;y:-1;width:7;height:2;radius:1;color:desk.muted;rotation:37}
+            Rectangle {x:-1;y:-1;width:7;height:2;radius:1;color:desk.muted;rotation:-37}
+        }
+    }
+    PageArrow {step:-1}
+    PageArrow {step:1}
+    Flickable {
+        id:list;visible:!fly.lifted;interactive:fly.overflow
+        anchors.fill:parent;anchors.margins:6
+        anchors.topMargin:6+fly.arrowH;anchors.bottomMargin:6+fly.arrowH
+        clip:true;contentWidth:width;contentHeight:fly.fullHeight-12
+        boundsBehavior:Flickable.StopAtBounds
+        onContentYChanged:fly.armed=-1
+        onMovementStarted:{fly.armed=-1;fly.selected=-1}
+        Column {
+            id:column
+            width:list.width
+            Repeater {id:entries;model:fly.items;delegate:menuEntry}
+        }
+    }
+    Component {
+        id:menuEntry
+        Item {
             objectName:fly.key==="layout" && modelData ? "layout-option-"+index :
                        modelData && modelData.objectName ? modelData.objectName : ""
-            width:list.width;height:modelData?36:10
+            readonly property int rowIndex:index
+            width:list.width;height:modelData?fly.rowH:fly.dividerH
             enabled:!!modelData&&!modelData.disabled
             Rectangle {visible:!modelData;anchors.centerIn:parent;width:parent.width-14;height:1;color:desk.line}
             Rectangle {anchors.fill:parent;radius:8;color:fly.selected===index?"#4276ae":"transparent"}
             Caption {x:11;height:parent.height;width:parent.width-keyText.width-30;text:modelData?modelData.text:""
                 color:fly.selected===index?"white":desk.ink;opacity:modelData&&modelData.disabled ? .46 : 1}
             Caption {id:keyText;anchors.right:parent.right;anchors.rightMargin:10;height:parent.height;width:Math.min(88,implicitWidth);text:modelData?modelData.hint:"";px:12;color:fly.selected===index?"white":desk.muted}
-            MouseArea {anchors.fill:parent;hoverEnabled:true;onEntered:fly.selected=index;onClicked:fly.choose(index)}
+            MouseArea {
+                anchors.fill:parent
+                onPressed:{fly.selected=index;fly.armed=list.moving?-1:index}
+                onCanceled:fly.armed=-1
+                onWheel:{fly.armed=-1;wheel.accepted=false}
+                onClicked:if(fly.armed===index){fly.armed=-1;fly.choose(index)}
+            }
         }
     }
 }

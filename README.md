@@ -134,4 +134,12 @@ docs/  .github/workflows/  维护手册与 CI
 ./scripts/package.sh dist-agent /path/to/runtime /path/to/third-party
 ~~~
 
-生成的 .deb 和 .tar.gz 放在 dist/，打包过程使用普通用户权限，不安装单元、不更改默认登录会话。源码、运行时和模型分别管理。主项目授权方式尚待权利人确定，公开分发前请复核素材权利及第三方许可。
+生成的 .deb 和 .tar.gz 放在 dist/，打包过程使用普通用户权限，不安装单元、不更改默认登录会话。源码、运行时和模型分别管理。公开分发前请复核素材权利及第三方许可。
+
+## 许可
+
+tandem OS 自有代码和文档采用 [MIT + NO CLAUDE License 1.0](LICENSE)（`LicenseRef-MITNC-1.0`）。这是源码可用许可。除第 2 条规定的排除对象外，使用者可按许可修改、分发和商用。分发副本或实质性部分时，请保留版权声明和完整许可。
+
+第 2 条明确排除 Anthropic 及条款定义的其他相关方，未向这些主体授予访问、抓取、索引、训练或评测等权限。对 Claude、Claude Code 和自动化工具的适用范围见第 2(a)(iii) 条。第 2(c) 条允许独立用户为自身的非 Anthropic 目的选择工具，同时保留对 Anthropic 自身使用的限制。
+
+内嵌 ACI 适用[独立许可](services/aci/LICENSE)。第三方代码、依赖、运行时、模型和上游补丁中的原有内容遵循各自的许可。壁纸、图标和品牌标识另行核实授权，详见[发布检查](docs/GITHUB.md#日常变更与发布)。

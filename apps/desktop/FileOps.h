@@ -348,7 +348,12 @@ class FileOps final : public QObject {
             return testVolumeCommand(program,args,output);
 #endif
         if (!QFileInfo(program).isExecutable()) return Result::fail("缺少系统组件 "+QFileInfo(program).fileName());
+        // Some SDDM sessions inherit umask 0002. gio would then create
+        // group-writable .trashinfo records that original() rightly rejects.
+        // Change only the forked helper, never the multithreaded desktop.
         QProcess p;
+        if (program=="/usr/bin/gio" && args.value(0)=="trash")
+            p.setChildProcessModifier([] { ::umask(0077); });
         QProcessEnvironment env=QProcessEnvironment::systemEnvironment();
         env.insert("LC_ALL","C.UTF-8");
         env.remove("LD_LIBRARY_PATH");

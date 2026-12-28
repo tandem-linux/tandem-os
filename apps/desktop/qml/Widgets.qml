@@ -702,7 +702,9 @@ Item {
         contentItem:Flickable {
             id:scroller
             clip:true;contentWidth:width;contentHeight:bodyColumn.implicitHeight
-            ScrollBar.vertical:ScrollBar {policy:ScrollBar.AsNeeded}
+            ScrollBar.vertical:ScrollBar {
+                policy:widgets.section==="context"?ScrollBar.AlwaysOff:ScrollBar.AsNeeded
+            }
             boundsBehavior:Flickable.StopAtBounds
             Column {
                 id:bodyColumn

@@ -33,10 +33,12 @@ tmp=$(mktemp -d "$out/.tandem-release.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 dir=$tmp/$name
 mkdir -p "$dir/tools" "$dir/session"
+install -m644 LICENSE "$dir/"
 cp -a "$qt" "$dir/runtime"
 cp -a "$app"/{assets,qml,*.md,run.sh,run-indexd.sh,tandem-os,tandem-indexd,tandem-wish-gateway} "$dir/"
 cp -a "$app/tools/activity" "$dir/tools/"
 if [[ -n ${notices:-} ]]; then
+    install -m644 services/aci/LICENSE "$dir/LICENSE-ACI"
     for program in tandem-windows tandem-tasks aci-cli aci-mcp aci-manager tools/tandem-agent tools/window-demo tools/local-assistant; do
         test -x "$app/$program"
         install -m755 "$app/$program" "$dir/$program"
@@ -46,7 +48,7 @@ if [[ -n ${notices:-} ]]; then
     install -m644 services/aci/sdk/python/{tandem_aci.py,_workflow_plan.py,workflow.py,inbox.py,INBOX.md,markdown_tasks.py,MARKDOWN_TASKS.md,reviewable_inbox.py,REVIEWABLE_INBOX.md} "$dir/sdk/python/"
     install -m644 workers/semantic/bge_zh.py "$dir/tools/"
     mkdir "$dir/tools/wish-model"
-    install -m644 workers/wish-model/{prepare.py,preview.py,replay.py,frames.mjs,planner.mjs,server.mjs,package.json,package-lock.json,README.md,WEIGHTS.md} "$dir/tools/wish-model/"
+    install -m644 workers/wish-model/{LICENSE-tandem,prepare.py,preview.py,replay.py,frames.mjs,planner.mjs,server.mjs,package.json,package-lock.json,README.md,WEIGHTS.md} "$dir/tools/wish-model/"
     cp -a "$notices" "$dir/third-party"
     cp docs/{AGENT,AGENT-ACCEPTANCE,GLASS,ROADMAP,TASKS,CHECKLIST-APPS}.md "$dir/"
 fi

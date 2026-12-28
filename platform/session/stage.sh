@@ -85,6 +85,29 @@ fi
 install -m644 "$here/sway.conf" "$app/session/"
 install -m644 "$here/tandem.desktop" "$sessions/"
 cp -a -- "$here/sddm/." "$greeter/"
+# Keep the terms of the supplied bundle. Historical builds may predate
+# the project license and must not acquire the checkout's newer terms.
+if [[ -f $app/LICENSE ]]; then
+    [[ -s $app/LICENSE ]] || fail 'empty project license'
+    if [[ -f $app/tools/tandem-agent ]]; then
+        [[ -s $app/LICENSE-ACI ]] || fail 'missing ACI license'
+    fi
+    install -d "$pkg/usr/share/doc/tandem-os"
+    {
+        printf 'tandem OS\n\n'
+        cat "$app/LICENSE"
+        if [[ -f $app/LICENSE-ACI ]]; then
+            printf '\n\nACI\n\n'
+            cat "$app/LICENSE-ACI"
+        fi
+        printf '\n\nThird-party notices under /opt/tandem/\n'
+        for notice in THIRD_PARTY.md LICENSE-Go runtime/licenses third-party session/swaylock.LICENSE; do
+            if [[ -e $app/$notice ]]; then printf '  %s\n' "$notice"; fi
+        done
+    } >"$pkg/usr/share/doc/tandem-os/copyright"
+else
+    printf 'stage: legacy bundle without LICENSE; verify rights before redistribution\n' >&2
+fi
 # The application bundle is an allowlist, not a file tree to merge into /.
 # Reject links to files outside the payload and special files before chmod.
 [[ -z $(find "$pkg" ! -type f ! -type d ! -type l -print -quit) ]] || fail 'unsupported special file'

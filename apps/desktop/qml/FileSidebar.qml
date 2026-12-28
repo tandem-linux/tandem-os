@@ -13,7 +13,7 @@ Item{
         out.push({title:"位置"},
             {label:"个人文件",id:"home",icon:"home",path:fileOps.home()},
             {label:"最近修改",id:"recent",icon:"sort",path:"@recent"},
-            {label:"废纸篓",id:"trash",icon:"trash"},
+            {label:"废纸篓",id:"trash",icon:"trash",path:"trash:///"},
             {title:"标签"},
             {label:"设计",id:"design",dot:"#ec9450",path:"@design"},
             {label:"旅行",id:"travel",dot:"#4b8fea",path:"@travel"})
@@ -39,7 +39,6 @@ Item{
     }
     function launch(m){
         if(m.id==="network")host.dialog("connect")
-        else if(m.id==="trash")desk.showApp("trash")
         else if(m.id==="library")host.command("library")
         else if(m.device)host.chooseVolume(m,false)
         else if(m.path)host.view.go(m.path)

@@ -22,7 +22,6 @@ FocusScope {
         {key:"notes",title:"手记",words:"notes 便笺 笔记 记事 记录"},
         {key:"studio",title:"许愿画室",words:"studio 许愿 AI a2ui 生成 热更新 对话 窗口"},
         {key:"settings",title:"设置",words:"settings 外观 显示 主题 声音"},
-        {key:"trash",title:"废纸篓",words:"trash 回收站 删除 恢复"},
         {key:"keys",title:"键盘快捷键",words:"keys 键盘 快捷键"},
         {key:"guide",title:"台前调度指南",words:"guide 使用帮助"},
         {key:"about",title:"关于 tandem OS",words:"about 版本"}]
@@ -63,6 +62,8 @@ FocusScope {
             var a=apps[i]
             if(includes(a.title+" "+a.words))found.push({appId:a.key,arg:"",category:"应用",icon:desk.art(a.key),title:a.title})
         }
+        if(q && includes("废纸篓 trash 回收站 删除 恢复"))
+            found.push({appId:"files",arg:"trash:///",category:"文件 · 位置",icon:"trash",title:"废纸篓"})
         // Local actions never go through showApp, session restore or delayed file results.
         var slot=4
         if(login && login.hasTerminal && includes("终端 terminal foot 命令行"))
@@ -168,7 +169,7 @@ FocusScope {
             model:finder.launcher?[]:finder.matches;ScrollBar.vertical:ScrollBar{}
             delegate:Rectangle{
                 id:row;objectName:modelData.terminal?"finder-terminal":modelData.browser?"finder-browser":
-                    String(modelData.arg||"").startsWith("show:")?"finder-file-"+modelData.title:""
+                    modelData.arg==="trash:///"?"finder-trash":String(modelData.arg||"").startsWith("show:")?"finder-file-"+modelData.title:""
                 width:results.width;height:50;radius:10
                 color:finder.selected===index||rowArea.containsMouse?(desk.dark?"#4b617d":"#dbe8f8"):"transparent"
                 Image{

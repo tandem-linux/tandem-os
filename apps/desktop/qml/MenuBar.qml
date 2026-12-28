@@ -21,7 +21,6 @@ Item {
         if(bar.clean)return a.concat([["go","前往"],["view","视图"]])
         if(app==="files")a.push(["file","文件操作"],["edit","编辑"])
         else if(app==="notes")a.push(["file","文件"],["edit","编辑"])
-        else if(app==="trash")a.push(["file","整理"])
         else if(app==="studio"||desk.generated(app))a.push(["wish","生成"])
         else if(app==="settings")a.push(["viewApp","外观"])
         a.push(["view","视图"])
