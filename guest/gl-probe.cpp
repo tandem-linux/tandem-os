@@ -1,4 +1,4 @@
-// Ask the same Qt 5 Wayland platform as the desktop for a real GL context.
+// Ask the same Qt 6 Wayland platform as the desktop for a real GL context.
 // No window is shown. This measures the client context, not the compositor.
 #include <QGuiApplication>
 #include <QOffscreenSurface>

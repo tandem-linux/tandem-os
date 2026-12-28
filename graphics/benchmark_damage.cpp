@@ -1,5 +1,5 @@
-// Optional, offline. From graphics/ with Qt 5 Gui and the JPEG plugin:
-// c++ -std=c++17 -O2 -fPIC benchmark_damage.cpp $(pkg-config --cflags --libs Qt5Gui) -o /tmp/bench-damage
+// Optional, offline. From graphics/ with Qt 6 Gui and the JPEG plugin:
+// c++ -std=c++17 -O2 -fPIC benchmark_damage.cpp $(pkg-config --cflags --libs Qt6Gui) -o /tmp/bench-damage
 // /tmp/bench-damage
 #include "damage.h"
 #include <QBuffer>

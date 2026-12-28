@@ -9,6 +9,26 @@ version=$2
 deb=$3
 [[ -x $app/tandem-os && -d $app/qml && -d $app/session && ! -e $deb ]]
 dpkg --validate-version "$version"
+# An update can also come from an extracted VM package, outside image.sh.
+# Inspect it without running the staged binaries. Debian 13 ships Qt 6.8.
+for name in tandem-os tandem-indexd; do
+    bin=$app/$name
+    [[ -f $bin && -x $bin && ! -L $bin ]] || { echo "Missing $name" >&2; exit 1; }
+    header=$(LC_ALL=C readelf -hW "$bin")
+    libs=$(LC_ALL=C readelf -dW "$bin")
+    abi=$(LC_ALL=C readelf -VW "$bin" | sed -nE 's/.*Name: Qt_(6\.[0-9]+) .*/\1/p' | sort -V | tail -1)
+    if [[ $header != *ELF64* || $header != *'Advanced Micro Devices X86-64'* ||
+          $libs != *'[libQt6Core.so.6]'* || $libs == *libQt5* || $abi != 6.8 ||
+          $libs == *'(RPATH)'* || $libs == *'(RUNPATH)'* ]]; then
+        echo "Rebuild $name with Debian 13 system Qt 6.8 before packaging" >&2
+        exit 1
+    fi
+done
+for shader in blur frame glass; do
+    frag=$app/qml/shaders/$shader.frag
+    [[ -s $frag && ! -L $frag && -s $frag.qsb && ! -L $frag.qsb && ! $frag -nt $frag.qsb ]] ||
+        { echo "Missing or stale shader: $shader.frag.qsb" >&2; exit 1; }
+done
 pkg=$(mktemp -d)
 trap 'rm -rf -- "$pkg"' EXIT
 install -d -m755 "$pkg"/{DEBIAN,opt/tandem}
@@ -34,6 +54,9 @@ notice "$here/LICENSE" tandem-distro/LICENSE
 notice "$src/LICENSE" tandem-os/LICENSE
 notice "$src/services/aci/LICENSE" aci/LICENSE
 notice "$src/services/wish-gateway/LICENSE-Go" LICENSE-Go
+# The same manifest provisions a fresh Debian root and an in-guest update.
+qt_deps=$(paste -sd, "$here/qt6-runtime")
+[[ $qt_deps == *libqt6quick6* && $qt_deps == *qt6-wayland* ]]
 cat >"$pkg/DEBIAN/control" <<EOF
 Package: tandem-desktop-vm
 Version: $version
@@ -42,7 +65,7 @@ Section: misc
 Priority: optional
 Maintainer: Tandem VM <local@tandem.invalid>
 Conflicts: tandem-os
-Depends: libc6 (>= 2.41), libqt5quick5, qtwayland5, libqt5widgets5t64, libqt5svg5, qml-module-qtquick2, qml-module-qtquick-window2, qml-module-qtquick-layouts, qml-module-qtgraphicaleffects, qml-module-qtquick-controls2, qml-module-qtquick-templates2, libsqlite3-0, sway, swayidle, swaylock, libpam-systemd, dbus-user-session, python3, nodejs
+Depends: libc6 (>= 2.41), ${qt_deps//,/, }, libsqlite3-0, sway, swayidle, swaylock, libpam-systemd, dbus-user-session, python3, nodejs
 Description: Tandem desktop payload for the offline Debian 13 test VM
  Installs the VM desktop files to /opt/tandem. Requires the matching local VM.
 EOF

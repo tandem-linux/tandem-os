@@ -24,6 +24,21 @@ case ${TANDEM_VM_INDEX_MODE:-embedded} in
     embedded|service) ;;
     *) echo 'TANDEM_VM_INDEX_MODE must be embedded or service' >&2; exit 2 ;;
 esac
+case ${TANDEM_KEEP_CURRENT:-0} in
+    0|1) ;;
+    *) echo 'TANDEM_KEEP_CURRENT must be 0 or 1' >&2; exit 2 ;;
+esac
+# Reject a stale native build or a missing Qt 6 shader before allocating a disk.
+desktop="$root/build/tandem-os/apps/desktop"
+for bin in tandem-os tandem-indexd; do
+    deps=$(chroot "$root" ldd "/build/tandem-os/apps/desktop/$bin")
+    [[ $deps == *libQt6Core.so.6* && $deps != *libQt5* && $deps != *'not found'* ]] ||
+        { echo "$bin requires a complete Qt 6 native build" >&2; exit 1; }
+done
+for frag in "$desktop"/qml/shaders/*.frag; do
+    [[ -s "$frag.qsb" && ! $frag -nt $frag.qsb ]] ||
+        { echo "Missing or stale shader $frag.qsb. Rebuild native first." >&2; exit 1; }
+done
 if [[ -n ${TANDEM_BGE_ARCHIVE:-} ]]; then
     [[ ${TANDEM_VM_INDEX_MODE:-} == service && -f $TANDEM_BGE_ARCHIVE ]] ||
         { echo 'Supply a local pinned BGE archive and enable the index service' >&2; exit 2; }
@@ -39,7 +54,11 @@ mkdir -p "$dest"
 dest=$(realpath -e "$dest")
 out=$(mktemp -d "$dest/debian13-$(date +%Y%m%d-%H%M%S)-XXXXXX")
 image=$out/tandem.qcow2
-raw=$(mktemp "$work/disk-XXXXXX.raw")
+scratch=${TANDEM_IMAGE_SCRATCH:-$work}
+[[ $scratch == /* && $(realpath -e "$scratch") == "$scratch" && -d $scratch &&
+   $(stat -c %u "$scratch") == 0 && $(stat -c %a "$scratch") == 700 ]] ||
+    { echo 'Use a private, root-owned Linux scratch directory (0700).' >&2; exit 2; }
+raw=$(mktemp "$scratch/disk-XXXXXX.raw")
 mnt=$(mktemp -d "$work/mnt-XXXXXX")
 loop=
 cleanup() {
@@ -67,7 +86,7 @@ app=$mnt/opt/tandem
 src=$root/build/tandem-os
 install -d "$app"/{session,tools} "$mnt/etc/systemd/system/graphical.target.wants"
 install -m755 "$src/apps/desktop"/{tandem-os,tandem-indexd,run.sh,run-indexd.sh} "$app/"
-cp -r "$src/apps/desktop"/{assets,qml} "$app/"
+cp -a "$src/apps/desktop"/{assets,qml} "$app/"
 install -m755 "$src/platform/session"/{start.sh,desktop.sh,lock.sh,password.sh} "$app/session/"
 install -m644 "$src/platform/session/sway.conf" "$app/session/"
 if [[ -n ${TANDEM_LOCK_DIR:-} ]]; then
@@ -87,6 +106,8 @@ printf '\n# Terminal for the local development VM only.\nbindsym Mod4+Return exe
 if [[ ${TANDEM_PINYIN:-0} == 1 ]]; then
     # Sway starts the input method only on a fresh Wayland login.
     [[ -x $mnt/usr/bin/fcitx5 && -x $mnt/usr/bin/fcitx5-remote ]]
+    [[ $(chroot "$mnt" dpkg-query -W -f='${db:Status-Status}' fcitx5-frontend-qt6) == installed ]] ||
+        { echo 'Run build.sh extras with TANDEM_PINYIN=1 to install the Qt 6 input plugin.' >&2; exit 1; }
     printf 'exec /usr/bin/fcitx5\n' >>"$app/session/sway.conf"
 fi
 if [[ ${TANDEM_GL_TOOLS:-0} == 1 ]]; then
@@ -95,7 +116,7 @@ if [[ ${TANDEM_GL_TOOLS:-0} == 1 ]]; then
     install -m644 "$here/graphics"/{build.sh,display.cpp,damage.h,wlr-screencopy-unstable-v1.xml} "$root/build/graphics/"
     chroot "$root" bash /build/graphics/build.sh
     install -m755 "$root/build/graphics/tandem-display" "$mnt/usr/local/bin/tandem-display"
-    chroot "$root" bash -ec 'cd /build && c++ -fPIC -std=c++17 gl-probe.cpp -o gl-probe $(pkg-config --cflags --libs Qt5Gui Qt5Core)'
+    chroot "$root" bash -ec 'cd /build && c++ -fPIC -std=c++17 gl-probe.cpp -o gl-probe $(pkg-config --cflags --libs Qt6Gui Qt6Core)'
     install -m755 "$root/build/gl-probe" "$mnt/usr/local/bin/tandem-gl-probe"
     install -Dm644 "$here/guest/70-tandem-display.rules" "$mnt/etc/udev/rules.d/70-tandem-display.rules"
     install -Dm755 "$here/guest/session.sh" "$mnt/usr/local/libexec/tandem-vm-session"
@@ -114,13 +135,13 @@ fi
 for name in tandem-os tandem-indexd aci-manager aci-mcp aci-cli cli-normalizer tandem-windows tandem-tasks; do
     [[ -x $app/$name ]] || continue
     deps=$(chroot "$mnt" ldd "/opt/tandem/$name" 2>&1) || { echo "$deps"; exit 1; }
-    if grep -q 'not found' <<<"$deps"; then echo "$deps"; exit 1; fi
+    if grep -qE 'not found|libQt5' <<<"$deps"; then echo "$deps"; exit 1; fi
 done
 # Catch a partial build or missing QML components before committing a disk.
 printf '{"action":"quit"}\n' | timeout 20 chroot "$mnt" env -i HOME=/tmp LANG=C.UTF-8 \
     PATH=/usr/bin:/bin QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
     /opt/tandem/run.sh --windowed --fresh --offline --inspect
-version=${TANDEM_VM_VERSION:-4.1.0~preview21+vm$(date -u +%Y%m%d%H%M%S)}
+version=${TANDEM_VM_VERSION:-4.1.0~preview22+vm$(date -u +%Y%m%d%H%M%S)}
 TANDEM_SOURCE="$src" bash "$here/package.sh" "$app" "$version" "$out/tandem-desktop-vm.deb"
 install -m644 "$out/tandem-desktop-vm.deb" "$mnt/tmp/payload.deb"
 chroot "$mnt" dpkg -i /tmp/payload.deb
@@ -182,7 +203,7 @@ printf 'tandem:%s\n' "$(cat "$passfile")" | chroot "$mnt" chpasswd
 chroot "$mnt" runuser -u tandem -- mkdir -p /home/tandem/{Desktop,Documents,Downloads,Pictures}
 # Render synthetic test cards with the project's own Qt test utility.
 if [[ ${TANDEM_SAMPLES:-1} == 1 ]]; then
-    chroot "$root" bash -ec 'cd /build && c++ -fPIC -std=c++17 screen-fixture.cpp -o cards $(pkg-config --cflags --libs Qt5Gui Qt5Core)'
+    chroot "$root" bash -ec 'cd /build && c++ -fPIC -std=c++17 screen-fixture.cpp -o cards $(pkg-config --cflags --libs Qt6Gui Qt6Core)'
     cards=$(mktemp -d "$root/build/cards-XXXXXX")
     chroot "$root" env -i LANG=C.UTF-8 PATH=/usr/bin:/bin QT_QPA_PLATFORM=offscreen \
         XDG_RUNTIME_DIR="${cards#"$root"}" /build/cards "${cards#"$root"}" <"$here/guest/samples.txt"
@@ -349,7 +370,7 @@ chroot "$mnt" dpkg-query -W >"$out/packages.tsv"
 umount "$mnt"
 losetup -d "$loop"
 loop=
-local_image=$(mktemp "$work/packed-XXXXXX.qcow2")
+local_image=$(mktemp "$scratch/packed-XXXXXX.qcow2")
 qemu-img convert -c -f raw -O qcow2 -o compression_type=zstd "$raw" "$local_image"
 qemu-img check "$local_image"
 digest=$(sha256sum "$local_image" | cut -d' ' -f1)
@@ -362,5 +383,5 @@ if [[ $login_mode == sddm ]]; then
     (umask 077; set -C; printf '%s  tandem.qcow2\n' "$digest" >"$work/${out##*/}.sha256")
 fi
 unlink "$local_image"
-ln -sfn "$out" "$work/current"
+if [[ ${TANDEM_KEEP_CURRENT:-0} == 0 ]]; then ln -sfn "$out" "$work/current"; fi
 printf 'Built %s\n' "$image"

@@ -32,7 +32,7 @@ bootstrap() {
     printf '%s\n' virtio_pci virtio_blk virtio_gpu virtio_console ext4 >"$root/etc/initramfs-tools/modules"
     echo "deb $mirror trixie main" >"$root/etc/apt/sources.list"
     in_root apt-get -o Acquire::Retries=4 -o Acquire::Languages=none update
-    readarray -t pkgs < <(xargs -n1 <"$here/packages")
+    readarray -t pkgs < <(cat "$here/packages" "$here/qt6-runtime" | xargs -n1)
     install_packages "${pkgs[@]}"
     extras
     test -s "$root/boot/$(basename "$(readlink "$root/vmlinuz")")"
@@ -68,9 +68,7 @@ extras() {
         optional+=(network-manager-applet mate-polkit)
     fi
     if [[ ${TANDEM_VM_LOGIN:-} == sddm ]]; then
-        optional+=(sddm locales qt6-wayland qt6-qpa-plugins qml6-module-qtquick-controls
-                   qml6-module-qtquick-window qml6-module-qtquick-layouts
-                   qml6-module-qtquick-templates qml6-module-qtqml-workerscript)
+        optional+=(sddm locales)
     fi
     if [[ -n ${TANDEM_BGE_ARCHIVE:-}${TANDEM_CLIP_DIR:-} ]]; then
         optional+=(libonnxruntime-dev)
@@ -82,7 +80,7 @@ extras() {
                    gvfs-backends gvfs-fuse fuse3 openssh-client)
     fi
     if [[ ${TANDEM_PINYIN:-0} == 1 ]]; then
-        optional+=(fcitx5 fcitx5-pinyin fcitx5-frontend-qt5)
+        optional+=(fcitx5 fcitx5-pinyin fcitx5-frontend-qt6)
     fi
     if [[ ${TANDEM_INPUT_CHECKS:-0} == 1 ]]; then
         optional+=(wl-clipboard)
@@ -93,6 +91,10 @@ extras() {
     if (( ${#optional[@]} )); then install_packages "${optional[@]}"; fi
 }
 sync_source() {
+    # Never import host-generated Qt shaders. A full build bakes them with
+    # Debian's qsb. A refresh keeps them only after checking the .frag sources.
+    local shader_filter='H *.qsb'
+    if [[ ${1:-} == refresh ]]; then shader_filter='- *.qsb'; fi
     [[ -f $src/apps/desktop/build.sh && -f $src/services/indexd/FileIndex.cpp ]]
     install -d "$root/build/tandem-os"/{apps/desktop,services/indexd,platform/session}
     # "image" may be a later invocation with a different source checkout.
@@ -100,7 +102,7 @@ sync_source() {
         install -Dm644 "$src/$rel" "$root/build/tandem-os/$rel"
     done
     for rel in apps/desktop services/indexd platform/session; do
-        rsync -rlt --delete --exclude='*.o' --exclude='target/' --exclude='.git/' --exclude='runtime/' \
+        rsync -rlt --delete --filter="$shader_filter" --exclude='*.o' --exclude='target/' --exclude='.git/' --exclude='runtime/' \
             --exclude='tandem-os' --exclude='tandem-indexd' --exclude='__pycache__/' \
             --chmod=D755,F644 "$src/$rel/" "$root/build/tandem-os/$rel/"
     done
@@ -116,6 +118,17 @@ sync_source() {
     install -m644 "$src"/workers/wish-model/{frames.mjs,planner.mjs} "$root/build/wish-model/"
 }
 native() {
+    # Previously provisioned developer roots may only have Qt 5 plus the
+    # Qt 6 greeter. Install missing Qt 6 build/runtime packages in the chroot.
+    local pkg installed
+    local -a missing=()
+    installed=$(in_root dpkg-query -W -f='${Package} ${db:Status-Status}\n')
+    while read -r pkg; do
+        if ! grep -Fxq "$pkg installed" <<<"$installed"; then
+            missing+=("$pkg")
+        fi
+    done < <(cat "$here/qt6-runtime"; xargs -n1 <"$here/packages" | grep '^qt6-')
+    if (( ${#missing[@]} )); then install_packages "${missing[@]}"; fi
     sync_source
     in_root bash -c 'cd /build/tandem-os && bash apps/desktop/build.sh'
 }
@@ -123,10 +136,10 @@ refresh() {
     local diff
     for rel in apps/desktop services/indexd; do
         diff=$(rsync -rcn --delete --out-format='%n' --include='*/' --include='*.cpp' --include='*.h' \
-             --include='build.sh' --exclude='*' "$src/$rel/" "$root/build/tandem-os/$rel/")
-        [[ -z $diff ]] || { echo "C++ inputs changed. Run bash build.sh native first." >&2; exit 1; }
+             --include='build.sh' --include='*.frag' --exclude='*' "$src/$rel/" "$root/build/tandem-os/$rel/")
+        [[ -z $diff ]] || { echo "Native or shader inputs changed. Run bash build.sh native first." >&2; exit 1; }
     done
-    sync_source
+    sync_source refresh
 }
 case ${1:-all} in
     all|bootstrap|extras|native|refresh|image) ;;

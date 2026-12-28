@@ -4,7 +4,7 @@
 
 ## 快速上手
 
-本分支包含构建脚本和测试。镜像、模型及登录凭据均未上传。桌面主线已迁移到 Qt 6，构建此登录版请按[准备步骤](DEVELOPMENT.md#新机器首次准备)检出 [Qt 5 桌面版本](https://github.com/tandem-linux/tandem-os/commit/1aff18d2d9ca1b254f67c762340cf5fcfa43edb8)。
+本分支包含构建脚本和测试。镜像、模型及登录凭据均未上传。按[准备步骤](DEVELOPMENT.md#新机器首次准备)检出主线桌面，由 Debian 13 的 Qt 6.8 构建登录页、桌面、索引和图形工具。已有的 Qt 5 体验版可以继续运行。
 
 本构建机的完整 GPU 登录版位于 `H:\tandem-linux\vm-login\debian13-20261228-090418-gFNOXH`，可在设置中改密和选择锁屏时间，也能直接整理所选照片，无需创建索引。
 

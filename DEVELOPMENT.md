@@ -4,6 +4,12 @@
 
 ## 独立登录版
 
+### 从 Qt 5 构建目录升级
+
+先按下文运行 `bash tests/lab-native.sh login`。脚本会在开发根内补足 Qt 6 运行库和构建工具，再生成桌面、索引与三个 `.frag.qsb`。更新 C++、构建脚本或着色器后请重做这一步。`build.sh refresh` 只同步兼容的源码，保留 Debian 生成的着色器。不要将旧版的 Qt 5 二进制重打包为新版。旧镜像的增量验收工具 `tests/lab-package.py` 绑定历史基盘，重放时使用该版本的脚本和源码。新构建使用下文的登录版流程。
+
+需要保留现有默认版本时，给镜像构建命令添加 `TANDEM_KEEP_CURRENT=1`。凭据、摘要和新镜像仍按新的构建号记录，`current` 链接保持不变。临时原始磁盘和压缩文件可用 `TANDEM_IMAGE_SCRATCH` 指向单独的 Linux 文件系统目录，要求绝对路径、root 所有、权限 0700、支持 loop 设备并有足够可用空间。不要把普通 Windows 共享目录直接作为临时构建根。
+
 在 Windows PowerShell 7 中进入本仓库。使用 VirGL 时运行 `.\login.ps1 gpu`，使用软件渲染时运行 `.\login.ps1`。首次打开会使用 `H:\tandem-linux\vm-login` 下的新写入层。以后优先连接运行中的虚拟机，已关机则恢复原来的磁盘。重新构建镜像不会替换已有写入层。两版分别使用 `~/.local/state/tandem-vm-login-gpu` 和 `~/.local/state/tandem-vm-login`。窗口、磁盘、显示连接都相互独立。初始密码与基盘对应，两个写入层如果使用同一基盘，初始密码也相同。
 
 下面列出软件渲染版命令。GPU 版在脚本名后加 `gpu`，例如 `.\login.ps1 gpu check`。它会检查当前登录界面或桌面的合成器和 Qt 进程是否打开渲染设备，同时输出该会话中的 OpenGL 渲染器。出现 `virgl (D3D12 (NVIDIA ...))` 表示走了本机 NVIDIA 显卡。GPU 版需要带 `login-gpu.sha256` 的新镜像，登录页出现前窗口会短暂显示正在连接。
@@ -46,12 +52,11 @@ $version = 'debian13-20261227-232001-hvGilc'
 
 需要 x86_64 主机、名为 `Ubuntu` 的 WSL2 发行版和普通默认用户。本机用户 UID 为 1000。WSL 需要可用的 KVM、loop 设备、挂载命名空间和 OverlayFS。先确认 `/mnt/h` 真的是 H 盘挂载点，镜像会写入 `H:\tandem-linux\vm-login`，原生构建目录和初始密码留在 WSL。Windows 查看器使用 PowerShell 7、带 Tk 和 Pillow 的 Python。GPU 运行还需要 WSLg 和支持 VirGL 的 QEMU。
 
-在一个空目录里检出以下两个工作目录。镜像内的桌面和构建工具依赖 Qt 5，以下命令将桌面固定在相应提交。SDDM 的 Qt 6 运行库只用于登录页。
+在一个空目录里检出以下两个工作目录。桌面和索引服务使用 Debian 13 的系统 Qt 6.8，与登录页使用同一套 Qt。依赖见 [qt6-runtime](qt6-runtime)。
 
 ```bash
 git clone --single-branch --branch vm/tandem-distro https://github.com/tandem-linux/tandem-os.git tandem-distro
 git clone --single-branch --branch main https://github.com/tandem-linux/tandem-os.git tandem-os
-git -C tandem-os switch --detach 1aff18d2d9ca1b254f67c762340cf5fcfa43edb8
 ```
 
 在 WSL 中进入 `tandem-distro`，安装[基础构建依赖](README.md#在-ubuntu-或-debian-重新构建)中列出的软件包，另需近期 Rust 稳定版、Go 1.22 以上、Python 3.11 以上、编译工具和带 JPEG 的 Pillow。首次准备要从 Debian 和 Cargo 下载依赖，已备好缓存时可按[附加组件说明](BUILD-AGENT.md)离线编译。在同一个 Bash 终端执行以下步骤。
@@ -153,7 +158,7 @@ sudo bash tests/lab-network.sh /mnt/h/tandem-linux/vm-login/debian13-20261228-09
 
 ### 在来宾核对真实天气和新闻
 
-可选的 `--live` 验收会访问两个公开 HTTPS 服务。使用与上节相同的独立网络空间、一次性写入层和关机后离线复验。当前目录是 `tandem-distro`，相邻的 `tandem-os` 需要与来宾桌面源码一致。使用已安装 Qt 5 开发包、curl、bubblewrap、CA 证书与 Python 3 的开发镜像。
+可选的 `--live` 验收会访问两个公开 HTTPS 服务。使用与上节相同的独立网络空间、一次性写入层和关机后离线复验。当前目录是 `tandem-distro`，相邻的 `tandem-os` 需要与来宾桌面源码一致。使用已安装 Qt 6 开发包、curl、bubblewrap、CA 证书与 Python 3 的开发镜像。
 
 ~~~bash
 sudo python3 -IB tests/lab-public-cards.py --live \
@@ -735,7 +740,7 @@ sudo bash tests/lab.sh rename-image "$disk" "$digest"
 | `.\gpu.ps1 resume` | 使用上次 GPU 会话的写入层无窗口启动 |
 | `.\gpu.ps1 info` | 检查 QEMU 和 KVM 状态 |
 | `.\gpu.ps1 check` | 等待登录，检查 Sway、Qt 窗口、显示端口权限以及 VirGL 上下文 |
-| `.\gpu.ps1 renderer` | 在客体 Wayland 会话中运行 Qt 5 GL 探针 |
+| `.\gpu.ps1 renderer` | 在客体 Wayland 会话中运行 Qt 6 GL 探针 |
 | `.\gpu.ps1 logs \| Select-String GL_RENDERER` | 在启动后查看桌面自身的图形渲染器日志 |
 | `.\gpu.ps1 capture` | 在当前写入层目录保存 Wayland 截图 |
 | `.\gpu.ps1 stop` | 请求 GPU 虚拟机正常关机。关闭查看器不会自动关机 |

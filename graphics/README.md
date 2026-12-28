@@ -35,13 +35,13 @@ GPU 查看器把绘制耗时算入 7 毫秒的轮询间隔，至少留 1 毫秒�
 
 相隔较远的变化最多拆成四个独立的 JPEG 包，沿用原有包头。同行两端发生小变化时必须先确认中间像素未变。区域重叠、过多或节省面积不足时用一个外接矩形。接收端逐包应用，旧版查看器也能解码。客体不会保证多个包同时显示，接收端可能短暂显示尚未全部更新的画面。此项优化随新版虚拟硬盘交付。
 
-在装有 Qt 5 开发工具的 Linux 系统下，从 `graphics` 目录运行以下测试。接收端逐帧还原两种像素格式，检查与编码前画面逐字节一致。JPEG 传输本身有损。
+在装有 Qt 6 开发工具的 Linux 系统下，从 `graphics` 目录运行以下测试。接收端逐帧还原两种像素格式，检查与编码前画面逐字节一致。JPEG 传输本身有损。
 
 ```bash
 work=$(mktemp -d)
-c++ -std=c++17 -O2 -fPIC test_damage.cpp -o "$work/test-damage" $(pkg-config --cflags --libs Qt5Gui)
+c++ -std=c++17 -O2 -fPIC test_damage.cpp -o "$work/test-damage" $(pkg-config --cflags --libs Qt6Gui)
 "$work/test-damage"
-c++ -std=c++17 -O2 -fPIC benchmark_damage.cpp -o "$work/bench" $(pkg-config --cflags --libs Qt5Gui)
+c++ -std=c++17 -O2 -fPIC benchmark_damage.cpp -o "$work/bench" $(pkg-config --cflags --libs Qt6Gui)
 "$work/bench"
 ```
 
