@@ -174,7 +174,7 @@ def exercise():
     if notes_only:
         return check_notes(run, tap, find, wait, capture, start, stop, sleep_fixture, home)
     if env.get("TANDEM_WINDOW_TEST")=="isolated" and env.get("TANDEM_TEST_REMINDERS_ONLY")=="1":
-        return check_reminders(run, tap, find, wait, capture, start, stop, sleep_fixture)
+        return check_reminders(run, tap, find, wait, capture, start, stop, sleep_fixture, home)
     tap("task-center-launch")
     tap("task-configure")
     time.sleep(.45)

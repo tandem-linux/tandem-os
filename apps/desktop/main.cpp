@@ -48,6 +48,7 @@
 #include "VolumeSession.h"
 #include "InboxSession.h"
 #include "RenameSession.h"
+#include "CalendarFileSession.h"
 #include "FileOps.h"
 #include <pwd.h>
 #include <unistd.h>
@@ -350,6 +351,7 @@ int main(int argc,char **argv){
         && !args.contains("--agent-workspace") && (!inspect || isolated)
         && QGuiApplication::platformName().startsWith("wayland");
     TaskSession calendarSession(TaskSession::Scope::Calendar,system,localTaskAccess);
+    CalendarFileSession calendarFileSession(system,localTaskAccess);
     VolumeSession volumeSession(system,localTaskAccess);
     TaskSession followupSession(TaskSession::Scope::Followup,system,localTaskAccess);
     InboxSession inboxSession(!args.contains("--fresh") && !args.contains("--aci-windows")
@@ -383,6 +385,7 @@ int main(int argc,char **argv){
     ctx->setContextProperty("followupSession",&followupSession);
     ctx->setContextProperty("inboxSession",&inboxSession);
     ctx->setContextProperty("renameSession",&renameSession);
+    ctx->setContextProperty("calendarFileSession",&calendarFileSession);
     ctx->setContextProperty("windowActions",&actions);
     ctx->setContextProperty("nativeTasks",nativeTasks);
 #ifdef TANDEM_BUILD_MENU
@@ -436,6 +439,7 @@ int main(int argc,char **argv){
 #include "moc_volume.cpp"
 #include "moc_inbox.cpp"
 #include "moc_rename.cpp"
+#include "moc_calendar_file.cpp"
 #include "moc_weather.cpp"
 #include "moc_system.cpp"
 #include "moc_widgets.cpp"

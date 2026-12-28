@@ -281,6 +281,20 @@ Item {
             if(!sheet.visible && !desk.panel && space===desk.spaceIndex)desk.followReminder(id,rev,false)
         })
     }
+    function revealCalendarFile(path,origin) {
+        if(remindersHidden || !path)return
+        if(origin){
+            if(sheet.visible || desk.active!==origin || ["card:calendar","card:tasks"].indexOf(origin.appId)<0)return
+        }else if(!sheet.visible || (section!=="calendar" && section!=="tasks"))return
+        var space=desk.spaceIndex
+        if(!origin)dismiss()
+        Qt.callLater(function(){
+            if(sheet.visible || desk.panel || space!==desk.spaceIndex || remindersHidden ||
+               (origin && desk.active!==origin))return
+            if(!sessionFiles.canReveal(path) || !desk.locateInFiles(fileOps.parent(path),[path],false,false))
+                desk.toast("无法定位日历文件，请检查文件窗口和保存位置。")
+        })
+    }
     function openReminder(id,rev) {
         var status=reminderStatus(id,rev)
         if(status!=="created" && status!=="changed")return false

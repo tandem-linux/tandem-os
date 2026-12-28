@@ -41,6 +41,9 @@ check_tree() {
     else
         cmp services/aci/LICENSE "$dir/LICENSE-ACI"
         cmp LICENSE "$dir/tools/wish-model/LICENSE-tandem"
+        cmp apps/desktop/tools/calendar_file.py "$dir/tools/calendar_file.py"
+        cmp apps/desktop/qml/CalendarFileReview.qml "$dir/qml/CalendarFileReview.qml"
+        cmp docs/CALENDAR-FILES.md "$dir/CALENDAR-FILES.md"
         cmp "$tmp/notices/fixture" "$dir/third-party/fixture"
     fi
 }

@@ -22,6 +22,7 @@ Column {
                 time:Reminders.validTime(t.time)?t.time:"", notified:!!t.notified,linked:!!t.link}
     }).filter(function(t){return t.date===planner.key})
     spacing: 12
+    CalendarFileReview {id:exportSheet;planner:planner}
     function revealReminder(task) {
         var parts=task.date.split("-")
         chosen=new Date(+parts[0],+parts[1]-1,+parts[2],12)
@@ -151,20 +152,27 @@ Column {
                 Text { anchors.centerIn: parent; text: "✓"; color: desk.dark?desk.paper:"white"; font.pixelSize:12; visible:row.entry.done }
             }
             Text {
-                x:28; width: Math.max(0,parent.width-65-(when.visible?55:0)-resume.width); anchors.verticalCenter: parent.verticalCenter
+                x:28; width: Math.max(0,parent.width-65-(when.visible?55:0)-resume.width-fileButton.width); anchors.verticalCenter: parent.verticalCenter
                 text: row.entry.text; textFormat: Text.PlainText
                 elide: Text.ElideRight; color: row.entry.done?desk.muted:desk.ink; font.pixelSize:14; font.strikeout:row.entry.done
             }
             Text {
                 id:when;objectName:"widgetReminderAt-"+index
-                x:parent.width-85-resume.width;width:48;anchors.verticalCenter:parent.verticalCenter
+                x:parent.width-85-resume.width-fileButton.width;width:48;anchors.verticalCenter:parent.verticalCenter
                 visible:!!text;text:row.entry.time;color:row.entry.done||row.entry.notified?desk.muted:desk.accent
                 horizontalAlignment:Text.AlignRight;font.pixelSize:13;font.weight:Font.Medium
             }
             MouseArea {
                 objectName:"widgetReminderDone-"+index
-                anchors.fill: parent; anchors.rightMargin: 33+resume.width; cursorShape: Qt.PointingHandCursor
+                anchors.fill: parent; anchors.rightMargin: 33+resume.width+fileButton.width; cursorShape: Qt.PointingHandCursor
                 onClicked: planner.change(row.entry,false)
+            }
+            WidgetsButton {
+                id:fileButton;objectName:"widgetReminderExport-"+index
+                visible:exportSheet.available
+                x:parent.width-33-resume.width-width;y:2;width:visible?54:0;height:30;radius:10
+                flat:true;text:"导出";size:13;accessibleName:"核对日历文件 "+row.entry.text
+                onClicked:if(visible)exportSheet.begin(row.entry)
             }
             WidgetsButton {
                 id:resume

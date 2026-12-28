@@ -5,7 +5,7 @@ import subprocess
 import time
 
 
-def check_reminders(run, tap, find, wait, capture, start, stop, sleep_fixture):
+def check_reminders(run, tap, find, wait, capture, start, stop, sleep_fixture, home):
     def request(text):
         run("key", key=75, mod=0x06000000)
         wait(lambda: find("local-assistant-input"))
@@ -80,6 +80,9 @@ def check_reminders(run, tap, find, wait, capture, start, stop, sleep_fixture):
     wait(lambda: run()["widgets"] and find("widgetReminderAt-0"))
     assert find("widgetReminderAt-0")[1] == "09:00" and not find("widgetReminderAt-1")
     capture("reminder-04-calendar")
+    if os.environ.get("TANDEM_TEST_CALENDAR_FILE") == "1":
+        from task_calendar_file import check_calendar_file
+        check_calendar_file(run, tap, find, wait, capture, start, stop, sleep_fixture, home, request, when)
     tap("widgetReminderDone-0")
     tap("widgetReminderDone-0")
     dismiss()

@@ -41,8 +41,9 @@ def private_apps(stack, root, provider, program, *args, pass_fds=(), binding=Non
     require(not status_only or read_only)
     # Only the child process executing this specific local adapter ever has
     # the private manager's temporary client grant. No change to the login ACI.
-    if provider == "org.tandem.Files":
-        require(program == APP / "tools/rename_host.py" and binding is None and not read_only)
+    local = {"org.tandem.Files": "rename_host.py", "org.tandem.CalendarFile": "calendar_file.py"}
+    if provider in local:
+        require(program == APP / "tools" / local[provider] and binding is None and not read_only)
     else:
         require(program is None and not pass_fds and len(args) == 1)
         app = resolve(SDK, provider, binding)
@@ -90,7 +91,7 @@ def private_apps(stack, root, provider, program, *args, pass_fds=(), binding=Non
         # The stock Inbox service initializes its database on startup and
         # Markdown may checkpoint a takeover. This adapter does neither.
         launch(runner, "-IB", APP / "tools/checklist_apps.py", "status", *args)
-    elif provider == "org.tandem.Files" or provider in BUILTINS:
+    elif provider in local or provider in BUILTINS:
         launch(runner, "-IB", program, "serve", *args, fds=pass_fds)
     else:
         # Missing runtime support disables only external providers. Never

@@ -83,6 +83,7 @@ fi
 "$moc" VolumeSession.h -o "$tmp/moc_volume.cpp"
 "$moc" InboxSession.h -o "$tmp/moc_inbox.cpp"
 "$moc" RenameSession.h -o "$tmp/moc_rename.cpp"
+"$moc" CalendarFileSession.h -o "$tmp/moc_calendar_file.cpp"
 "$moc" FileManagerService.h -o "$tmp/moc_filemanager.cpp"
 for pair in WishStream:wish WeatherNetwork:weather SystemServices:system WidgetsBackend:widgets NotificationService:notifications FileOps:fileops FileSupport:filesupport WindowActions:windows IndexClient:indexclient; do
     "$moc" "${pair%:*}.h" -o "$tmp/moc_${pair#*:}.cpp"
