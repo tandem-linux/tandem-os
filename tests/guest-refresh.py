@@ -1,9 +1,26 @@
-"""Guest round trips on a real Wayland surface, without routing input to a host window."""
+"""Guest round trips on a real Wayland surface, without routing input to a host window.
+
+TANDEM_QA_REFRESH_REPEATS sets the samples per group (3–120, default 12).
+TANDEM_QA_POINTER_BURST=1 adds interleaved 0/32/64-position keypress trials.
+"""
 import json
 import os
 import re
 import statistics
 import time
+
+
+def repeats():
+    raw = os.environ.get("TANDEM_QA_REFRESH_REPEATS", "12")
+    if not re.fullmatch("[1-9][0-9]{0,2}", raw) or not 3 <= int(raw) <= 120:
+        raise ValueError("TANDEM_QA_REFRESH_REPEATS must be a decimal integer from 3 to 120")
+    return int(raw)
+
+
+def p95(values):
+    # Nearest rank, without extrapolation beyond observed samples.
+    return sorted(values)[(95*len(values)-1)//100]
+
 
 # Send each change in one synchronized terminal update. Input is a single key
 # via the same QMP path as the interactive GPU viewer. No guest-side clock.
@@ -42,6 +59,7 @@ while True:
 
 
 def exercise(vm, frame, save, click, chord, viewer):
+    count_per_group = repeats()
     if vm.get("action") != "qa-lock-only" or not re.fullmatch(
             r"/tmp/tandem-qa-lock-[A-Za-z0-9]{8}", str(vm.get("state"))):
         raise RuntimeError("Expected disposable login desktop")
@@ -75,7 +93,8 @@ def exercise(vm, frame, save, click, chord, viewer):
         end=time.monotonic()+10
         while time.monotonic()<end:
             with viewer.ready:
-                viewer.ready.wait_for(lambda:viewer.error or viewer.frames>last, timeout=.5)
+                if not viewer.ready.wait_for(lambda:viewer.error or viewer.frames>last, timeout=.5):
+                    continue
                 if viewer.error:
                     raise RuntimeError(viewer.error)
                 last,pixels=viewer.frames,viewer.pixels
@@ -96,9 +115,11 @@ show(json.load(sys.stdin))'
     wait(-1,(False,False,False))
     time.sleep(.5)
     save("refresh-terminal",frame())
+    print("Samples per group",count_per_group,"P95 nearest rank",
+          "(sample maximum)" if count_per_group<20 else "",flush=True)
     for key, name in (("a","single"),("b","same-row"),("c","diagonal")):
         records=[]
-        for i in range(12):
+        for i in range(count_per_group):
             with viewer.ready:
                 start,prior=viewer.frames,viewer.wire_bytes
             expected=(i%2==0,i%2==0 and key=="b",i%2==0 and key=="c")
@@ -109,6 +130,16 @@ show(json.load(sys.stdin))'
             time.sleep(.06)
         print("Refresh",name,"packets,bytes,ms",json.dumps(records),flush=True)
         print("Median",name,*map(statistics.median,zip(*records)),flush=True)
+        print("P95",name,"ms",p95([r[2] for r in records]),flush=True)
+        if count_per_group % 2:
+            # Start every geometry with three red marks. For odd sample
+            # counts, reset the previous geometry with an unmeasured key.
+            with viewer.ready:
+                start=viewer.frames
+            chord(key)
+            wait(start,(False,False,False))
+            time.sleep(.06)
+            print("Excluded one reset after",name,flush=True)
     if os.environ.get("TANDEM_QA_POINTER_BURST")=="1":
         # Simulate a pipe already containing a burst of complete pointer
         # positions. Time through the next key's verified pixels, alternating
@@ -122,24 +153,31 @@ show(json.load(sys.stdin))'
                           for down in (True,False)])
             return b"".join(json.dumps(line,separators=(",",":")).encode()+b"\n" for line in lines)
         samples={0:[],32:[],64:[]}
+        traffic={n:[] for n in samples}
         batches={n:form(n) for n in samples}
         sequence=list(samples)
         green=False
-        for step in range(12):
+        for _ in range(count_per_group):
             for count in sequence:
                 green=not green
                 with viewer.ready:
-                    start=viewer.frames
+                    start,prior=viewer.frames,viewer.wire_bytes
                 stamp=time.perf_counter()
                 viewer.proc.stdin.write(batches[count])
                 viewer.proc.stdin.flush()
-                wait(start,(green,False,False))
+                received,size=wait(start,(green,False,False))
                 samples[count].append(round((time.perf_counter()-stamp)*1000,2))
+                traffic[count].append((received-start,size-prior))
                 time.sleep(.08)
             sequence=sequence[1:]+sequence[:1]
         for count,values in samples.items():
             print("Pointer burst",count,"median_ms",statistics.median(values),"samples",json.dumps(values),flush=True)
-        print("PASS 36 interleaved pointer bursts and terminal keypresses reached the expected pixels",flush=True)
+            print("P95 after",count,"positions, ms",p95(values),flush=True)
+            print("Median after",count,"positions, packets,bytes",
+                  *map(statistics.median,zip(*traffic[count])),flush=True)
+        print("PASS",sum(map(len,samples.values())),
+              "interleaved keypresses verified by terminal pixels after 0/32/64 positions",
+              "(pointer coordinates not measured)",flush=True)
     chord("q")
     assert vm["execute"](["swaymsg","-q","workspace","number","1"])[0]==0
-    print("PASS 36 terminal updates, all three marks checked after each key",flush=True)
+    print("PASS",3*count_per_group,"timed terminal updates, all three marks checked after each key",flush=True)
