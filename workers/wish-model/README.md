@@ -1,6 +1,6 @@
 # Qwen3 本机清单与 A2UI 热更新
 
-这是可选的中文清单生成器。默认桌面继续使用内置规则。本机模式采用 Qwen3-0.6B Q4_K_M，CPU 运行，3 线程，2048 词元上下文。模型根据中文请求决定清单标题、事项、列数，编辑时可调整列数与倒计时。界面只在当前自有窗口更新。任意应用生成、通用问答、执行脚本或系统动作均不在此模型接口内。
+这是可选的中文清单生成器。默认桌面继续使用内置规则。本机模式采用 Qwen3-0.6B Q4_K_M，默认用 CPU，3 线程，2048 词元上下文。独立预览可选 CUDA。模型根据中文请求决定清单标题、事项、列数，编辑时可调整列数与倒计时。界面只在当前自有窗口更新。任意应用生成、通用问答、执行脚本或系统动作均不在此模型接口内。
 
 创建时请写明「清单」「待办」「购物单」「采购单」或「任务列表」。用引号标出标题，用顿号列出事项。例如「帮我整理“露营装备”清单：帐篷、睡袋、防潮垫」。修改时可以说「切成双栏」或「请保持现在的列数，只加 2 分钟倒计时」。只调整倒计时会保留当前列数。请一次使用一种时间单位，限 1 至 10,800 秒，支持阿拉伯数字与常用的一至九十九中文整数。
 
@@ -38,6 +38,27 @@ python3 -IB "$source_dir/replay.py" --runtime "$runtime" --theme light --interac
 
 打开许愿画室，输入「做一个『落日之旅』清单，包括车票、相机、薄外套」。勾选车票，点击改造窗口，输入「改成两列，再加一个 6 秒倒计时」。可以再次切换勾选并启动计时器。用 Ctrl+Q 退出桌面，启动器正常结束时会关闭网关和模型，清除临时主目录。此模式没有启用日常 Agent、开机加载或持久保存。临时主目录无法隔离同一账户对实际磁盘的访问，请使用示例数据。
 
+## 可选的显卡推理
+
+在 Linux x86-64 主机的独立预览中，可让常驻模型进程使用 NVIDIA 显卡。虚拟机里用于桌面显示的 VirGL 不提供 CUDA。普通登录桌面的一次性助手继续在原有隔离环境中使用 CPU，不向其开放显卡设备。
+
+| 启动参数 | 行为 |
+| --- | --- |
+| `--backend cpu` | 默认值。只使用 CPU |
+| `--backend prefer-cuda` | 优先使用 CUDA。驱动或依赖缺失、显存不足、加载或预热失败时，在接受请求前尝试一次 CPU |
+| `--backend cuda` | 必须确认 CUDA 且至少有一层已加载到 GPU。未满足时停止，适合核验 |
+
+在有兼容 NVIDIA 驱动、CUDA Runtime 和 cuBLAS 的机器上，按「准备一次」使用新的模型目录，把 npm 命令的 `--omit=optional` 换为 `--include=optional`，保留 `--ignore-scripts`。本版锁定了 node-llama-cpp 3.22.5 及其 linux-x64、linux-x64-cuda 和 linux-x64-cuda-ext 依赖。已准备好的纯 CPU 目录也可用于测试回退。启动时不会下载依赖、编译 llama.cpp 或改变系统配置。
+
+~~~bash
+python3 -IB "$source_dir/replay.py" --runtime "$runtime" --theme light --check --backend prefer-cuda
+python3 -IB "$source_dir/replay.py" --runtime "$runtime" --theme light --interactive --backend cuda
+~~~
+
+若三个 CUDA 13 运行库不在系统加载器的搜索路径，可追加 `--cuda-lib-dir /绝对路径/nvidia/cu13/lib`。只指向可信来源的本机目录。启动器仅给该模型进程及其子进程设置库路径。不要把运行库、模型或缓存加入 Git。
+
+启动器会先用固定的合成请求预热 CUDA。首次运行时驱动可能要编译内核并在当前用户的缓存中写入数据。看到 `backend`、`gpuLayers` 和 `fallback` 后再判断实际运行方式。`ready_ms` 包括加载权重和首次预热，`gateway_ms` 是经过本机网关并核对四个清单项的用时。收到用户请求后不会因为生成失败或超时而改用其他设备重发。进程被强制终止或底层驱动崩溃时请改用 CPU 再启动。
+
 ## 数据和安全边界
 
 - Node 适配器启动前重新校验 GGUF 摘要，关闭自动编译，监听随机回环端口。仅接受带有本次临时凭据的 POST，拒绝带 Origin 的请求。只允许一个任务，超过 38 秒或断开时中止生成。推理阶段无远端模型请求。它没有系统级网络或文件沙盒。
@@ -47,7 +68,7 @@ python3 -IB "$source_dir/replay.py" --runtime "$runtime" --theme light --interac
 ## 源码复验
 
 ~~~bash
-node workers/wish-model/frames.test.mjs
+node --test workers/wish-model/frames.test.mjs workers/wish-model/compute.test.mjs
 python3 -IB workers/wish-model/generalize.py --runtime "$runtime"
 python3 -IB workers/wish-model/replay.py --runtime "$runtime" --theme light --repeat 3
 python3 -IB workers/wish-model/replay.py --runtime "$runtime" --theme dark --repeat 3

@@ -15,7 +15,22 @@ const sha=createHash('sha256')
 for await (const buf of createReadStream(path)) sha.update(buf)
 if(sha.digest('hex')!=='ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a')
   throw Error('Unexpected Qwen3 GGUF digest')
-const planner=await loadPlanner(path)
+// CUDA may compile kernels the first time the process decodes a token.
+// Do this before announcing readiness, without consuming a user request.
+async function ready(backend) {
+  const planner=await loadPlanner(path,backend)
+  if(planner.info.backend!=='cuda') return planner
+  try {
+    await planner.predict('做一个「预热」清单，包括铅笔、橡皮',false,AbortSignal.timeout(180000))
+    return planner
+  } catch(error) {
+    await planner.close()
+    if(backend!=='prefer-cuda') throw error
+    const cpu=await loadPlanner(path,'cpu')
+    return {...cpu,info:{...cpu.info,fallback:true}}
+  }
+}
+const planner=await ready(process.env.TANDEM_MODEL_BACKEND)
 let busy=false
 const server=createServer({maxHeaderSize:8192,headersTimeout:5000,requestTimeout:12000},async (req,res)=>{
   res.setHeader('Cache-Control','no-store')
@@ -57,7 +72,7 @@ server.maxConnections=6
 server.setTimeout(42000)
 const port=Number(process.env.TANDEM_WISH_MODEL_PORT??0)
 server.listen(port,'127.0.0.1',()=>{
-  console.log(JSON.stringify({url:'http://127.0.0.1:'+server.address().port+'/v1/chat/completions',model:'tandem-qwen3'}))
+  console.log(JSON.stringify({url:'http://127.0.0.1:'+server.address().port+'/v1/chat/completions',model:'tandem-qwen3',inference:planner.info}))
 })
 for (const name of ['SIGTERM','SIGINT']) process.once(name,()=>{
   server.close(()=>planner.close())

@@ -26,7 +26,7 @@ cp -a "$app"/tools/{tandem-agent,window-demo,local-assistant,tandem_host.py,loca
 mkdir -p "$dir/sdk/python"
 install -m644 services/aci/sdk/python/{tandem_aci.py,_workflow_plan.py,workflow.py,inbox.py,INBOX.md,markdown_tasks.py,MARKDOWN_TASKS.md,reviewable_inbox.py,REVIEWABLE_INBOX.md} "$dir/sdk/python/"
 mkdir "$dir/tools/wish-model"
-install -m644 workers/wish-model/{LICENSE-tandem,frames.mjs,planner.mjs} "$dir/tools/wish-model/"
+install -m644 workers/wish-model/{LICENSE-tandem,frames.mjs,planner.mjs,compute.mjs} "$dir/tools/wish-model/"
 cp docs/{AGENT,TASKS,CHECKLIST-APPS,NOTE-LISTS,CALENDAR-FILES,DISPLAY-WINDOWS}.md "$app/MCP-SANDBOX.md" "$dir/"
 for exe in run.sh tandem-os tandem-windows tandem-tasks aci-manager aci-cli aci-mcp tools/tandem-agent tools/window-demo;do
     test -x "$dir/$exe"

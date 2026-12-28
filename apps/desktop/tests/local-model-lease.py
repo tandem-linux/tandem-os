@@ -169,7 +169,7 @@ if __name__ == "__main__":
             for name in ("intent.mjs", "studio.mjs"):
                 (root/name).write_text(FIXTURE)
             (root/"wish-model").mkdir()
-            for name in ("frames.mjs", "planner.mjs"):
+            for name in ("frames.mjs", "planner.mjs", "compute.mjs"):
                 (root/"wish-model"/name).touch()
         plan.SCRIPT = a/"intent.mjs"
         for studio, first, other in [(False,a,b), (True,b,a)]:

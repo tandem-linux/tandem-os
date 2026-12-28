@@ -16,7 +16,7 @@ def current_adapter(runtime):
     runtime = Path(runtime).resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="tw-model-") as tmp:
         stage = Path(tmp)
-        for name in ("frames.mjs", "planner.mjs", "server.mjs"):
+        for name in ("frames.mjs", "planner.mjs", "compute.mjs", "server.mjs"):
             shutil.copyfile(source / name, stage / name)
         for name in ("node_modules", "Qwen3-0.6B-Q4_K_M.gguf"):
             (stage / name).symlink_to((runtime / name).resolve(strict=True))
@@ -65,6 +65,7 @@ def preview(desktop, model, service, theme, check):
 
         bridge = activate()
         if check:
+            start = time.monotonic()
             data = {"surfaceId":"wish-preview", "prompt":"做一个「周末采购」清单，包括牛奶、苹果、面包、鸡蛋"}
             result = sp.run(["/usr/bin/curl","-q","-fsS","--max-time","45","--unix-socket",sock,
                              "-H","Content-Type: application/json","--data-binary","@-",
@@ -76,6 +77,7 @@ def preview(desktop, model, service, theme, check):
             labels = [c["component"]["CheckBox"]["label"]["literalString"] for r in frames
                       for c in r.get("surfaceUpdate",{}).get("components",[]) if "CheckBox" in c["component"]]
             assert labels == ["牛奶","苹果","面包","鸡蛋"]
+            print(json.dumps({"gateway_ms": round(1000 * (time.monotonic() - start)), "items":len(labels)}))
             print("PASS second checklist through the private Go gateway")
             return 0
         client = dict(basic, WAYLAND_DISPLAY=str(display), QT_QPA_PLATFORM="wayland", XDG_SESSION_TYPE="wayland",

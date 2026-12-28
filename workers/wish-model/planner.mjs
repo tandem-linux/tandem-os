@@ -1,6 +1,7 @@
 // Keep model output separate from A2UI. The grammar contains no surface IDs,
 // bindings, code, action names or paths. The trusted adapter owns all of them.
 import {getLlama, LlamaChatSession, QwenChatWrapper, LlamaLogLevel} from 'node-llama-cpp'
+import {openInference} from './compute.mjs'
 
 const label = {type:'string', minLength:1, maxLength:32}
 const create = {type:'object', properties:{
@@ -15,12 +16,17 @@ const edit = {type:'object', properties:{
 const createGuide = '你是中文清单助手。只输出 JSON。title 是书名号或引号内的名称，不含引号。items 逐一照抄用户列举的各个事项，每项一个字符串，不要合并或增加，不要解释。columns 为 one，除非要求双列才用 two。'
 const editGuide = '将用户的界面修改要求转换为 JSON。columns 表示列数，一列用 one，两列或双栏用 two，没要求用 keep。seconds 为要求的倒计时总秒数，没要求用 0。只输出 JSON。'
 
-export async function loadPlanner(modelPath) {
-  const llama = await getLlama({gpu:false,build:'never',logLevel:LlamaLogLevel.error,progressLogs:false})
-  const model = await llama.loadModel({modelPath,gpuLayers:0})
-  const context = await model.createContext({contextSize:2048,threads:3})
-  const grammars = await Promise.all([create,edit].map(schema => llama.createGrammarForJsonSchema(schema)))
+export async function loadPlanner(modelPath, backend='cpu') {
+  const {llama,context,info,close} = await openInference(getLlama, LlamaLogLevel.error, modelPath, 2048, backend)
+  let grammars
+  try {
+    grammars = await Promise.all([create,edit].map(schema => llama.createGrammarForJsonSchema(schema)))
+  } catch (error) {
+    await close()
+    throw error
+  }
   return {
+    info,
     async predict(prompt, editing, signal, onTextChunk) {
       const grammar = grammars[Number(editing)]
       const session = new LlamaChatSession({
@@ -37,10 +43,6 @@ export async function loadPlanner(modelPath) {
         session.dispose({disposeSequence:true})
       }
     },
-    async close() {
-      await context.dispose()
-      await model.dispose()
-      await llama.dispose()
-    }
+    close
   }
 }

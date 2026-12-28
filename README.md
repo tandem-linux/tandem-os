@@ -130,7 +130,7 @@ docs/  .github/workflows/  维护手册与 CI
 ./workers/semantic/semantic-build.sh apps/desktop/tools/semantic-worker
 # 已运行 ./build.sh，使用全新的输出文件名
 ./scripts/package.sh dist --system-qt
-# 已执行 ./build.sh --agent 并准备好锁定依赖的许可证后，可制作包含 Agent 入口的预览包
+# 已执行 ./build.sh 和 ./build.sh --agent 后，完整包还需要相应的第三方许可
 ./scripts/package.sh dist-agent --system-qt /path/to/third-party
 # 仅需要桌面 Agent 时，另用独立输出目录
 ./scripts/package-agent.sh dist-agent-only --system-qt /path/to/third-party

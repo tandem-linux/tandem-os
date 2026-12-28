@@ -129,7 +129,7 @@ def command(stack, runtime, node, *, studio=False):
             adapters = SCRIPT.parents[3] / "workers" / "wish-model"
         entry = "/app/studio.mjs"
         assets[entry] = pin(SCRIPT.with_name("studio.mjs"))
-        for script in ("planner.mjs", "frames.mjs"):
+        for script in ("planner.mjs", "frames.mjs", "compute.mjs"):
             assets["/app/"+script] = pin(adapters/script)
     else:
         entry = "/app/intent.mjs"
