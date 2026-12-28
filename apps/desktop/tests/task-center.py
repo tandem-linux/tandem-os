@@ -73,6 +73,19 @@ def start():
     app = sp.Popen([bundle/"run.sh", "--offline", "--inspect", "--"+args.theme],
                    env=env, stdin=sp.PIPE, stdout=sp.PIPE, text=True)
     wait(lambda: find("task-center-launch"), 9)
+    if env.get("TANDEM_WINDOW_TEST") == "isolated" and env["QT_QPA_PLATFORM"] == "wayland":
+        # The inspector can see QML before the restarted desktop has keyboard focus.
+        socket, = Path(os.environ["XDG_RUNTIME_DIR"]).glob("sway-ipc.*.sock")
+
+        def focused(node):
+            return (node.get("focused") and node.get("pid") == app.pid or
+                    any(focused(child) for child in node["nodes"] + node["floating_nodes"]))
+
+        def ready():
+            tree = sp.check_output(["swaymsg", "-s", socket, "-rt", "get_tree"], timeout=4)
+            return focused(json.loads(tree))
+
+        wait(ready, 9)
     time.sleep(.95)
 
 

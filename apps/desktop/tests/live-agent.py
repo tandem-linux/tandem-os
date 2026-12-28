@@ -21,6 +21,9 @@ assert runtime.parent.name.startswith("td-win.") and runtime.parent.parent == Pa
 app = Path(os.environ["TANDEM_DESKTOP_DIR"])
 command = [app / "tools/tandem-agent", "--current"]
 target = "org.tandem.Windows"
+# Center of the Agent controls below Appearance and Date & Time on
+# the isolated 1440x810 desktop, with no account or wired network row.
+AGENT_ROW_Y = 428
 
 
 def session(name):
@@ -252,7 +255,7 @@ def private_keyboard(pointer, *, dialog=False, spaces=False):
 def lock_guard(lock_shortcut):
     # Login1 remains active and unlocked. No locker is available and no
     # workspace change or fake lock notification can revoke access for us.
-    click(506, 390)
+    click(506, AGENT_ROW_Y)
     time.sleep(1)
     with sp.Popen(command, stdin=sp.PIPE, stdout=sp.PIPE, bufsize=0) as client:
         initialize(client)
@@ -287,7 +290,7 @@ def session_class_guard():
         if mode != "class-greeter":
             session(mode)
         for x in (506, 618, 750):  # read, layout, layout with album
-            click(x, 390)
+            click(x, AGENT_ROW_Y)
             assert not list(runtime.glob("ta-*")), (mode, x, "unexpected grant")
         closed()
     print("PASS greeter, lock-screen, incomplete, unknown, missing and non-string Class cannot pair", flush=True)
@@ -302,7 +305,7 @@ def session_class_guard():
         session("class-greeter")
         client.wait(timeout=5)
         assert b'"applied"' not in client.stdout.read()
-    click(618, 390)
+    click(618, AGENT_ROW_Y)
     assert not list(runtime.glob("ta-*")), "reopened while still a greeter"
     closed()
     session("active")
@@ -331,7 +334,7 @@ def wait_for_grant_buttons(pairing=False):
     x = 540 if pairing else 704
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
-        raw = sp.check_output(["grim", "-g", f"{x},379 128x1", "-t", "ppm", "-"], timeout=4)
+        raw = sp.check_output(["grim", "-g", f"{x},{AGENT_ROW_Y - 11} 128x1", "-t", "ppm", "-"], timeout=4)
         header, size, depth, row = raw.split(b"\n", 3)
         assert (header, size, depth, len(row)) == (b"P6", b"128 1", b"255", 384)
         enabled = row[2]-row[0] >= 36 if pairing else abs(row[0]-row[-3]) >= 14
@@ -344,7 +347,7 @@ def wait_for_grant_buttons(pairing=False):
 def click_grant(x):
     if sys.argv[1:] == ["live"] and not session_class_test:
         wait_for_grant_buttons()
-    click(x, 390)
+    click(x, AGENT_ROW_Y)
 
 
 def pairing_guard():
@@ -359,7 +362,7 @@ def pairing_guard():
         assert not select.select([client.stdout], [], [], 1.65)[0]
         wait_for_grant_buttons(pairing=True)
         capture("pair-deny")
-        click(490, 390)
+        click(490, AGENT_ROW_Y)
         client.wait(timeout=4)
         assert not client.stdout.read()
     closed()
@@ -397,7 +400,7 @@ def pairing_guard():
             link = cleanup.enter_context(socket.socket(fileno=fds[0]))
             time.sleep(1)
             wait_for_grant_buttons(pairing=True)
-            click(612,390)
+            click(612, AGENT_ROW_Y)
             link.settimeout(4)
             link.sendall(b'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}\n')
             assert b"serverInfo" in cleanup.enter_context(link.makefile("rb")).readline(16384)
@@ -423,7 +426,7 @@ def connect(write, photos=False):
             # Includes the local 650 ms guard AFTER Qt sees the new PID.
             assert not select.select([client.stdout], [], [], 1.55)[0]
             capture("pair")
-            click(612, 390)
+            click(612, AGENT_ROW_Y)
             assert "result" in response(client, 1)
             rpc(client, None, "notifications/initialized")
             rpc(client, 2, "tools/list")
@@ -596,7 +599,7 @@ def power_guard(mode):
 
     def denied(*xs):
         for x in xs:
-            click(x,390)
+            click(x, AGENT_ROW_Y)
             assert not list(runtime.glob("ta-*")), "pairing during power transition"
         closed()
 
@@ -1243,10 +1246,10 @@ def sdk_host(task, deny=False, takeover=False):
             assert select.select([host.stderr], [], [], 10)[0]
             pid_line = host.stderr.readline()
             assert pid_line.startswith(b"tandem-agent PID "),pid_line
-            click(506 if task=="status" else 618 if task=="split" else 750, 390)
+            click(506 if task=="status" else 618 if task=="split" else 750, AGENT_ROW_Y)
             time.sleep(1.5)
             capture("pair-sdk")
-            click(612,390)
+            click(612, AGENT_ROW_Y)
             tools=event("discovered")
             assert ("get_options" in tools["actions"]) == (task!="status")
             if task=="status":
@@ -1705,7 +1708,7 @@ with (private_index() if indexed_test else contextlib.nullcontext()) as index_cl
             action(client, 4, "request_layout", app="settings", layout="max", revision=state["revision"])
             time.sleep(.6)
             capture("preview")
-            click(507, 390)
+            click(507, AGENT_ROW_Y)
             client.wait(timeout=5)
             capture("stopped")
         print("PASS stop during pending request disconnects and clears policy", flush=True)
