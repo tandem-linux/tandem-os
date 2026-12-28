@@ -1,0 +1,18 @@
+[Unit]
+Description=Choose an ephemeral Tandem Live password before graphical login
+After=systemd-user-sessions.service systemd-logind.service
+Conflicts=getty@tty1.service
+Before=display-manager.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/tandem-live-setup
+TimeoutStartSec=infinity
+StandardInput=tty-force
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
