@@ -26,6 +26,7 @@ Item {
     QtObject {
         id:loginPreferences
         property bool hasBrowser:true
+        property bool browserRunning:false
         property string request:""
         property int stops:0
         signal browserOpening()
@@ -46,6 +47,7 @@ Item {
             desk.loginDesktop=true;desk.inWelcome=false;desk.dismiss()
             button.visible=true;systemServices.locked=false;widgetBackend.offline=false
             loginPreferences.hasBrowser=true;loginPreferences.request="";loginPreferences.stops=0
+            loginPreferences.browserRunning=false
             desk.message=""
             tryCompare(links,"foreground",true)
         }
@@ -79,6 +81,15 @@ Item {
             compare(loginPreferences.stops,4)
             links.visit(button,4)
             compare(loginPreferences.request,"weather")
+        }
+        function test_running(){
+            loginPreferences.browserRunning=true
+            loginPreferences.browserUnavailable()
+            verify(desk.message.includes("Home / End"))
+            desk.message=""
+            systemServices.locked=true
+            loginPreferences.browserUnavailable()
+            compare(desk.message,"")
         }
         function test_unavailable(){
             loginPreferences.hasBrowser=false

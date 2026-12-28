@@ -14,7 +14,10 @@ FocusScope {
     Connections {
         target:finder.login
         function onTerminalOpening(){desk.dismiss()}
-        function onTerminalUnavailable(){desk.toast("无法打开终端，请检查登录会话和终端安装。")}
+        function onTerminalUnavailable(){
+            if(!systemServices.locked)desk.toast(finder.login.terminalRunning?
+                "终端已打开，按 Ctrl + Alt + Home / End 切换工作区。":"无法打开终端，请检查登录会话和终端安装。")
+        }
     }
     property int selected:-1
     readonly property var apps:[

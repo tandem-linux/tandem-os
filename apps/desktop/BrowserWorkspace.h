@@ -3,28 +3,38 @@
 #include <QJsonArray>
 #include <QJsonObject>
 
-// Short-lived snapshot. The browser workspace must be unoccupied when
-// entered. Only the exact original desktop can be focused on the way back.
+// A named workspace can remain empty on a second display. Reuse it only
+// when it has no windows, and never focus an unrelated replacement on exit.
 struct BrowserWorkspace {
-    int desktopId=0;
-    bool desktopFocused=false,exists=false,focused=false,occupied=false;
-    static BrowserWorkspace fromTree(const QByteArray &bytes,qint64 owner) {
+    enum class App { Browser, Terminal };
+    static QString name(App app) {
+        return app==App::Browser ? QStringLiteral("tandem-browser") : QStringLiteral("tandem-terminal");
+    }
+    int desktopId=0,workspaceId=0;
+    bool desktopFocused=false,focused=false,occupied=false;
+    static BrowserWorkspace fromTree(const QByteArray &bytes,qint64 owner,App app=App::Browser) {
         BrowserWorkspace result;
-        result.visit(QJsonDocument::fromJson(bytes).object(),owner,false);
+        result.visit(QJsonDocument::fromJson(bytes).object(),owner,name(app),false);
         return result;
     }
-    bool canOpen() const {return desktopFocused && desktopId>0 && !exists;}
-    bool emptyAt(int original) const {
-        return desktopId==original && original>0 && exists && focused && !occupied;
+    bool canOpen() const {
+        return desktopFocused && desktopId>0 && workspaceId>=0 && !focused && !occupied;
+    }
+    bool emptyAt(int original,int expected=0) const {
+        return desktopId==original && original>0 && workspaceId>0 && focused && !occupied
+            && (!expected || expected==workspaceId);
     }
 private:
-    void visit(const QJsonObject &node,qint64 owner,bool browser) {
+    void visit(const QJsonObject &node,qint64 owner,const QString &target,bool inside) {
         if(node.value("type")=="workspace"){
-            browser=node.value("name")=="tandem-browser";
-            if(browser)exists=true;
+            inside=node.value("name")==target;
+            if(inside){
+                const int id=node.value("id").toInt();
+                workspaceId=workspaceId || id<=0 ? -1 : id;
+                focused=node.value("focused").toBool();
+            }
         }
-        if(browser){
-            if(node.value("focused").toBool())focused=true;
+        if(inside){
             if(node.value("type")!="workspace")occupied=true;
         }else if(owner>0 && node.value("pid").toVariant().toLongLong()==owner &&
                  node.value("app_id")=="tandem-os"){
@@ -32,6 +42,6 @@ private:
             desktopFocused=node.value("focused").toBool() && node.value("visible").toBool();
         }
         for(const auto key:{"nodes","floating_nodes"})
-            for(const auto child:node.value(key).toArray())visit(child.toObject(),owner,browser);
+            for(const auto child:node.value(key).toArray())visit(child.toObject(),owner,target,inside);
     }
 };

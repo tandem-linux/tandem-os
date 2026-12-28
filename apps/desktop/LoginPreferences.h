@@ -21,6 +21,8 @@ class LoginPreferences final : public QObject {
     Q_PROPERTY(bool hasTerminal READ hasTerminal CONSTANT)
     Q_PROPERTY(bool hasBrowser READ hasBrowser CONSTANT)
     Q_PROPERTY(bool working READ working NOTIFY changed)
+    Q_PROPERTY(bool browserRunning READ browserRunning NOTIFY changed)
+    Q_PROPERTY(bool terminalRunning READ terminalRunning NOTIFY changed)
     Q_PROPERTY(bool viewer READ viewer CONSTANT)
     Q_PROPERTY(bool localPlanning READ localPlanning NOTIFY changed)
     Q_PROPERTY(QVariantMap displayInfo READ displayInfo NOTIFY displayChanged)
@@ -33,10 +35,13 @@ class LoginPreferences final : public QObject {
     QSettings desktop{QSettings::IniFormat,QSettings::UserScope,"tandem","desktop"};
     bool planning=PlanningPreference::enabled(desktop);
     bool opening=false;
-    bool terminalOpen=false;
-    bool browserOpen=false;
+    using App=BrowserWorkspace::App;
+    enum class State { Idle, Starting, Running };
+    State terminal=State::Idle,browser=State::Idle;
+    State &state(App app){return app==App::Browser ? browser : terminal;}
     quint64 pending=0;
     quint64 browserTicket=0;
+    quint64 sessionEpoch=0;
     static constexpr auto firefox="/usr/bin/firefox-esr";
     static constexpr auto foot="/usr/bin/foot";
     static constexpr auto sway="/usr/bin/swaymsg";
@@ -53,7 +58,14 @@ public:
                 emit displayChanged();
             }
         });
-        auto invalidate=[this]{if(displayOwner && !interactive())closeDisplays();};
+        auto invalidate=[this]{
+            if(interactive())return;
+            ++pending;
+            ++browserTicket;
+            // Moving to the target workspace normally takes focus away from Qt.
+            if(!system.windowSessionActive())++sessionEpoch;
+            if(displayOwner)closeDisplays();
+        };
         connect(window,&QWindow::activeChanged,this,invalidate);
         connect(&system,&SystemServices::windowSessionChanged,this,invalidate);
     }
@@ -62,7 +74,11 @@ public:
         return value=="60"?1:value=="900"?15:5;
     }
     int minutes() const {return next;}
-    bool working() const {return opening || browserOpen;}
+    // The password tool is exclusive until exit. Other windows only block
+    // launches while we enter the workspace and start the child process.
+    bool working() const {return opening || browser==State::Starting || terminal==State::Starting;}
+    bool browserRunning() const {return browser==State::Running;}
+    bool terminalRunning() const {return terminal==State::Running;}
     bool viewer() const {return qgetenv("TANDEM_LOGIN_VIEWER")=="1";}
     bool hasTool() const {
         return QFileInfo(tool).isExecutable() && QFileInfo("/usr/bin/python3").isExecutable() &&
@@ -126,11 +142,11 @@ public:
         emit displayChanged();
     }
     Q_INVOKABLE void cancelBrowser(){++browserTicket;}
-    Q_INVOKABLE void openBrowser(QQuickItem *finder){requestBrowser(finder,Blank);}
-    Q_INVOKABLE void openWeather(QQuickItem *button){requestBrowser(button,Weather);}
+    Q_INVOKABLE void openBrowser(QQuickItem *finder){requestApp(App::Browser,finder);}
+    Q_INVOKABLE void openWeather(QQuickItem *button){requestApp(App::Browser,button,Weather);}
     Q_INVOKABLE void openArticle(QQuickItem *button,int index){
         if(index<0 || index>=widgets.articles().size())return;
-        requestBrowser(button,index);
+        requestApp(App::Browser,button,index);
     }
     bool hasTerminal() const {
         if(!hasSessionSocket())return false;
@@ -142,27 +158,11 @@ public:
     }
     Q_INVOKABLE void cancelTerminal(){++pending;}
     Q_INVOKABLE void openTerminal(QQuickItem *finder){
-        if(terminalOpen || working() || !finder || finder->window()!=window ||
-           !finder->hasActiveFocus() || !finder->isVisible() || !interactive() || !hasTerminal()){
-            emit terminalUnavailable();
-            return;
-        }
-        const auto ticket=++pending;
-        QPointer<LoginPreferences> owner=this;
-        QPointer<QQuickItem> source=finder;
-        system.checkWindowSession([owner,source,ticket](bool allowed){
-            if(!owner || owner->pending!=ticket || !source || !source->isVisible() ||
-               !source->hasActiveFocus() || source->window()!=owner->window)return;
-            if(!allowed || !owner->interactive() || owner->working() || !owner->hasTerminal()){
-                emit owner->terminalUnavailable();
-                return;
-            }
-            owner->startTerminal();
-        });
+        requestApp(App::Terminal,finder);
     }
     bool localPlanning() const {return planning;}
     Q_INVOKABLE bool chooseLocalPlanning(bool allow){
-        if(!interactive() || opening || !PlanningPreference::save(desktop,allow))return false;
+        if(!interactive() || working() || !PlanningPreference::save(desktop,allow))return false;
         planning=allow;
         emit changed();
         return true;
@@ -183,6 +183,8 @@ public:
             emit unavailable();
             return;
         }
+        ++pending;
+        ++browserTicket;
         opening=true;
         emit changed();
         QPointer<LoginPreferences> owner=this;
@@ -265,45 +267,64 @@ private:
         if(index==Weather)return {{"link","https://open-meteo.com/"}};
         return widgets.articles().value(index).toMap();
     }
-    bool currentSource(QQuickItem *source) const {
+    bool currentSource(App app,QQuickItem *source) {
         return source && source->window()==window && source->isVisible() && source->isEnabled()
-            && source->hasActiveFocus() && interactive() && !working() && !terminalOpen && hasBrowser();
+            && source->hasActiveFocus() && interactive() && !working() && state(app)==State::Idle
+            && (app==App::Browser ? hasBrowser() : hasTerminal());
     }
-    void tree(std::function<void(BrowserWorkspace)> done){
-        run(sway,{"-r","-t","get_tree"},[done](bool ok,QByteArray data){
-            done(ok ? BrowserWorkspace::fromTree(data,QCoreApplication::applicationPid()) : BrowserWorkspace{});
+    void tree(App app,std::function<void(BrowserWorkspace)> done){
+        run(sway,{"-r","-t","get_tree"},[app,done](bool ok,QByteArray data){
+            done(ok ? BrowserWorkspace::fromTree(data,QCoreApplication::applicationPid(),app) : BrowserWorkspace{});
         });
     }
-    void requestBrowser(QQuickItem *item,int index){
-        const auto target=browserTarget(index);
-        const auto link=target.value("link").toString();
-        if(!currentSource(item) || (index!=Blank && !widgets.publicFeed(link))){
-            emit browserUnavailable();
-            return;
-        }
-        const auto ticket=++browserTicket;
+    void unavailableApp(App app){
+        if(app==App::Browser)emit browserUnavailable();
+        else emit terminalUnavailable();
+    }
+    quint64 &ticketFor(App app){return app==App::Browser ? browserTicket : pending;}
+    void requestApp(App app,QQuickItem *item,int index=Blank){
+        const auto target=app==App::Browser ? browserTarget(index) : QVariantMap{};
+        if(!currentSource(app,item) || (index!=Blank && !widgets.publicFeed(target.value("link").toString())))
+            return unavailableApp(app);
+        const auto ticket=++ticketFor(app);
         QPointer<LoginPreferences> owner=this;
         QPointer<QQuickItem> source=item;
-        tree([this,owner,source,index,target,link,ticket](BrowserWorkspace before){
-            if(ticket!=browserTicket || !currentSource(source))return;
-            if(!before.canOpen())return emit browserUnavailable();
-            system.checkWindowSession([owner,source,index,target,link,ticket,before](bool allowed){
-                if(!owner || ticket!=owner->browserTicket || !owner->currentSource(source))return;
-                if(!allowed || owner->browserTarget(index)!=target)return emit owner->browserUnavailable();
-                owner->launchBrowser(before.desktopId,link);
+        tree(app,[this,owner,app,source,index,target,ticket](BrowserWorkspace before){
+            if(ticket!=ticketFor(app) || !currentSource(app,source))return;
+            if(!before.canOpen())return unavailableApp(app);
+            system.checkWindowSession([owner,app,source,index,target,ticket,before](bool allowed){
+                if(!owner || ticket!=owner->ticketFor(app) || !owner->currentSource(app,source))return;
+                if(!allowed || (app==App::Browser && owner->browserTarget(index)!=target))
+                    return owner->unavailableApp(app);
+                owner->launch(app,before,target.value("link").toString());
             });
         });
     }
-    void launchBrowser(int original,const QString &url){
-        browserOpen=true;
+    void launch(App app,BrowserWorkspace before,const QString &url){
+        state(app)=State::Starting;
         ++pending;
-        emit browserOpening();
+        ++browserTicket;
+        const auto epoch=sessionEpoch;
+        if(app==App::Browser)emit browserOpening();
+        else emit terminalOpening();
         emit changed();
-        run(sway,{"-q","workspace","tandem-browser"},[this,original,url](bool ok,QByteArray){
-            if(!ok)return browserDone(false);
-            tree([this,original,url](BrowserWorkspace entered){
-                if(!entered.emptyAt(original) || !system.windowSessionActive())
-                    return browserReturn(original,false);
+        run(sway,{"-q","workspace",BrowserWorkspace::name(app)},[this,app,before,url,epoch](bool ok,QByteArray){
+            if(!ok)return appDone(app,false);
+            tree(app,[this,app,before,url,epoch](BrowserWorkspace entered){
+                if(!entered.emptyAt(before.desktopId,before.workspaceId) ||
+                   epoch!=sessionEpoch || !system.windowSessionActive())return appDone(app,false);
+                auto done=[this,app,entered](bool ok,QByteArray){returnToDesktop(app,entered,ok);};
+                auto started=[this,app]{
+                    state(app)=State::Running;
+                    emit changed();
+                };
+                if(app==App::Terminal){
+                    // Neither search text nor an application argument reaches foot.
+                    run(foot,{"-c","/dev/null","-F","--app-id=org.tandem.Terminal","--title=终端",
+                              "-f","monospace:size=13","-o","key-bindings.spawn-terminal=none","/bin/bash"},
+                        done,started);
+                    return;
+                }
                 const QString root=QDir::homePath()+"/.local/share/tandem";
                 const QString profile=root+"/firefox-esr";
                 const auto path=QFile::encodeName(profile);
@@ -311,59 +332,32 @@ private:
                 if(!QDir().mkpath(root) || (::mkdir(path.constData(),0700) && errno!=EEXIST) ||
                    ::lstat(path.constData(),&dir) || !S_ISDIR(dir.st_mode) || dir.st_uid!=getuid() ||
                    (dir.st_mode&0077)!=0)
-                    return browserReturn(original,false);
-                // Only a presentation URL from the current article, the
-                // weather attribution or a blank tab reaches this process.
-                run(firefox,{"--no-remote","--profile",profile,"--new-window",url},
-                    [this,original](bool ok,QByteArray){browserReturn(original,ok);});
+                    return returnToDesktop(app,entered,false);
+                // Only a checked article, the weather attribution or a blank tab.
+                run(firefox,{"--no-remote","--profile",profile,"--new-window",url},done,started);
             });
         });
     }
-    void browserReturn(int original,bool ok){
-        tree([this,original,ok](BrowserWorkspace state){
-            if(!state.emptyAt(original))return browserDone(ok);
-            run(sway,{"-q",QString("[con_id=%1] focus").arg(original)},
-                [this,ok](bool restored,QByteArray){browserDone(ok && restored);});
+    void returnToDesktop(App app,BrowserWorkspace entered,bool ok){
+        tree(app,[this,app,entered,ok,epoch=sessionEpoch](BrowserWorkspace current){
+            // The user may have switched away, opened another window here,
+            // started the password tool or recreated a workspace with this name.
+            if(!current.emptyAt(entered.desktopId,entered.workspaceId) ||
+               !system.windowSessionActive() || epoch!=sessionEpoch || opening)
+                return appDone(app,ok);
+            run(sway,{"-q",QString("[con_id=%1] focus").arg(entered.desktopId)},
+                [this,app,ok](bool restored,QByteArray){appDone(app,ok && restored);});
         });
     }
-    void browserDone(bool ok){
-        browserOpen=false;
+    void appDone(App app,bool ok){
+        state(app)=State::Idle;
         emit changed();
-        if(!ok)emit browserUnavailable();
+        if(!ok)unavailableApp(app);
     }
-    // The desktop is a fullscreen Sway surface. Use its own adjacent workspace
-    // for foot. No search text, document path or command comes from the caller.
-    void startTerminal(){
-        terminalOpen=true;
-        emit terminalOpening();
-        run(sway,{"-q","workspace","tandem-terminal"},[this](bool switched,QByteArray){
-            if(!switched)return terminalDone(false);
-            if(!system.windowSessionActive())return returnToDesktop(false);
-            run(foot,{"-c","/dev/null","-F","--app-id=org.tandem.Terminal","--title=终端",
-                      "-f","monospace:size=13","-o","key-bindings.spawn-terminal=none","/bin/bash"},
-                [this](bool ok,QByteArray){returnToDesktop(ok);});
-        });
-    }
-    void returnToDesktop(bool ok){
-        run(sway,{"-r","-t","get_workspaces"},[this,ok](bool read,QByteArray bytes){
-            const auto spaces=QJsonDocument::fromJson(bytes).array();
-            for(const auto &entry:spaces){
-                const auto w=entry.toObject();
-                if(w.value("focused").toBool() && w.value("name").toString()=="tandem-terminal"){
-                    run(sway,{"-q","workspace","back_and_forth"},
-                        [this,ok](bool restored,QByteArray){terminalDone(ok && restored);});
-                    return;
-                }
-            }
-            terminalDone(ok && read); // Do not pull users back if they switched away.
-        });
-    }
-    void terminalDone(bool ok){
-        terminalOpen=false;
-        if(!ok)emit terminalUnavailable();
-    }
-    void run(const QString &program,const QStringList &args,std::function<void(bool,QByteArray)> done){
+    void run(const QString &program,const QStringList &args,std::function<void(bool,QByteArray)> done,
+             std::function<void()> started={}){
         auto *child=new QProcess(this);
+        if(started)connect(child,&QProcess::started,this,started);
         child->setWorkingDirectory(QDir::homePath());
         child->setStandardInputFile(QProcess::nullDevice());
         child->setStandardErrorFile(QProcess::nullDevice());
@@ -383,7 +377,8 @@ private:
         connect(child,QOverload<int,QProcess::ExitStatus>::of(&QProcess::finished),this,
             [child,done](int code,QProcess::ExitStatus status){
                 child->deleteLater();
-                done(status==QProcess::NormalExit && code==0,child->readAllStandardOutput());
+                done(status==QProcess::NormalExit && code==0,
+                     child->isReadable()?child->readAllStandardOutput():QByteArray{});
             });
         child->start(program,args);
     }

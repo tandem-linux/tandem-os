@@ -75,7 +75,8 @@ Item {
         }
         function onBrowserUnavailable(){
             links.unwatch()
-            if(!systemServices.locked)desk.toast("无法打开 Firefox 浏览器，请检查登录会话和浏览器安装。")
+            if(!systemServices.locked)desk.toast(links.login.browserRunning?
+                "Firefox 已打开，按 Ctrl + Alt + Home / End 切换工作区。":"无法打开 Firefox 浏览器，请检查登录会话和浏览器安装。")
         }
     }
 }
