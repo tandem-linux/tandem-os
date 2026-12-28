@@ -8,6 +8,7 @@ FocusScope {
     property string appId: "files"
     property var library: desk.library
     readonly property bool isNotes:appId==="notes"
+    readonly property var noteEditor:isNotes && !dialogOpen ? noteLoader.item : null
     readonly property bool isTrash:!isNotes&&place==="legacy-trash"
     property string place:"home"
     property string selection:""

@@ -30,7 +30,7 @@ Item {
     property var readTarget:null
     property var comparison:null
     readonly property alias followup:followupControl
-    CopyFollowup{id:followupControl;source:control}
+    CopyFollowup{id:followupControl;source:control;receiving:desk.panel==="inbox"}
     onComparisonChanged:followupControl.reset()
     readonly property bool comparing:phase==="reading" || phase==="comparing"
     readonly property bool verifiedReader:thirdParty && !!readTarget && checkedTarget===targetId &&

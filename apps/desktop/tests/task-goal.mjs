@@ -112,6 +112,7 @@ blocked(ask(search,{},route,t=>t.endsWith('本机待办')?{...plan(t),query:'其
 for(const text of [
     null,'','继续上次任务','把当前清单的未完成项加入本机待办','找出差旅报销截图',
     '把选中的照片做成相册','查看窗口','把选中的文件移到文稿','给选中的文件加上前缀「差旅-」',
+    '给选中的文件加上前缀「手记文字」','查找手记文本截图',
     '把选中的图片整理成清单','把选中的图片整理成清单，再把未完成项加入本机待办',
     '找出差旅报销截图，整理成手记和核对清单，再把未完成项加入本机待办',
     '不要整理一下','整理一下并分享','整理这些图片，删除原图','整理一下？','整理一\n下'
@@ -137,6 +138,25 @@ const markdown={id:'org.tandem.Markdown',name:'Markdown 清单',binding:'2'.repe
 const travel={id:'net.example.Travel',name:'出行备忘',binding:'3'.repeat(64)}
 const apps=Object.freeze([inbox,markdown,travel].map(a=>Object.freeze(a)))
 const currentApps={...current,apps}
+const note={...none,noteSelection:true,images:false,index:false,indexOnline:false}
+for(const text of ["把手记选中的文字整理成清单","请把手记里选中的文本转成核对清单。",
+                  "把手记中所选的文字保存为清单"]){
+    const [c]=ask(text,note).choices
+    assert.deepEqual(c.intent,{kind:"note-list",inbox:false})
+    assert.match(c.steps.join(""),/授权读取手记选区.*生成清单/)
+    blocked(ask(text,currentApps))
+}
+assert.deepEqual(one(ask("把手记选中的文字加入本机待办",note)).intent,{kind:"note-list",inbox:true})
+assert.deepEqual(target("把手记选中的文字交给 Markdown 清单",markdown,note).intent,
+                 {kind:"note-list",inbox:true,checklistTarget:markdown})
+assert.deepEqual(target("把手记选中的文字交给出行备忘",travel,note).intent,
+                 {kind:"note-list",inbox:true,checklistTarget:travel})
+for(const text of ["把手记选中的文字整理成清单并发送","不要把手记选中的文字整理成清单",
+                  "把手记正文交给清单应用","把手记选中的文字交给不存在的应用",
+                  "把手记选中的文字加入本机待办再打开文件"])
+    blocked(ask(text,{...note,apps}))
+blocked(ask("把手记选中的文字交给清单应用",{apps}))
+blocked(ask("把手记选中的文字交给清单应用",{...note,apps,inbox:false}))
 function target(text,app,changes={},router=noSearch,planner=noSearch) {
     assert.equal(needsApps(text),true,text)
     const result=ask(text,{apps,...changes},router,planner)

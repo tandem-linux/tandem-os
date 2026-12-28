@@ -15,6 +15,7 @@ Glass {
     width: Math.min(556, desk.width-32)
     height: busy ? 214 : reminder.showing ? reminder.y+reminder.height+20 :
             audio.showing ? audio.y+audio.height+20 :
+            notes.showing ? notes.y+notes.height+20 :
             proposal ? options.y + options.height + 18 : hint.y + hint.height + 20
     radius: 26
     blur: 28
@@ -42,6 +43,7 @@ Glass {
     property var listRecord:null
     property string lastTask:""
     property var proposal:null
+    readonly property bool noteSelection:notes.bound
     property var appLookup:null
     readonly property var checklistChannel:desk.inbox.channel
     readonly property bool indexOnline: typeof fileIndex!=="undefined" && !!fileIndex && fileIndex.online
@@ -56,7 +58,7 @@ Glass {
     function propose(apps){
         return Goal.propose(field.text,{
             images:desk.taskCenterEnabled,index:indexReady,indexOnline:indexOnline,inbox:desk.inboxEnabled,
-            apps:apps,manual:manualSelection,
+            apps:apps,manual:manualSelection,noteSelection:notes.bound,
             selected:bound && origin.taskScopeCurrent()?origin.taskSelection.length:0,
             hasSelection:!!origin && !!origin.selected.length,currentList:sameList()
         },Intent.route,Plan.plan)
@@ -91,7 +93,7 @@ Glass {
             // No request text or document is sent when inspecting packages.
             appLookup={text:field.text,focus:desk.active,space:desk.spaceIndex,
                        grant:indexReady?fileIndex.grantId:"",revision:indexReady?fileIndex.revision:"",
-                       selected:bound,hasList:sameList()}
+                       selected:bound,hasList:sameList(),noteSelection:notes.bound}
             feedback="正在核对已安装的清单应用…"
             checklistChannel.discoverApps()
             return true
@@ -108,7 +110,7 @@ Glass {
         desk.spaceIndex===appLookup.space && appLookup.text===field.text &&
         appLookup.grant===(indexReady?fileIndex.grantId:"") &&
         appLookup.revision===(indexReady?fileIndex.revision:"") &&
-        appLookup.selected===bound && appLookup.hasList===sameList())
+        appLookup.selected===bound && appLookup.hasList===sameList() && appLookup.noteSelection===notes.bound)
     onLookupCurrentChanged:{
         if(!lookupCurrent && appLookup){
             var revoked=appLookup
@@ -170,12 +172,16 @@ Glass {
     }
     Connections {
         target:systemServices
-        function onTaskSessionInvalidated(){if(sheet.preparingPair)sheet.staleGoal()}
+        function onTaskSessionInvalidated(){
+            if(sheet.preparingPair)sheet.staleGoal()
+            if(notes.ticket)notes.cancel("本次授权已结束，请重新选择手记文字。")
+        }
     }
     readonly property bool planCurrent: !proposal || (proposal.kind==="prepare-pair" ?
         Pair.current(proposal,desk) : desk.taskCenterEnabled && !busy && Window.active &&
         desk.active===proposal.focus && desk.spaceIndex===proposal.space &&
-        (proposal.kind==="inbox-current" ? sameList() :
+        (proposal.kind==="note-list" ? notes.bound :
+         proposal.kind==="inbox-current" ? sameList() :
          proposal.kind==="selection" && manualSelection ? origin.taskScopeCurrent() :
          indexReady && proposal.grant===fileIndex.grantId && proposal.revision===fileIndex.revision &&
          (proposal.kind==="search" || (bound && origin.taskScopeCurrent()))))
@@ -215,7 +221,8 @@ Glass {
         if(!choice || !candidate || JSON.stringify(choice)!==JSON.stringify(candidate))return staleGoal()
         var intent=choice.intent
         proposal=null
-        if(intent.kind==="inbox-current")continueTask(intent)
+        if(intent.kind==="note-list")notes.offer(intent)
+        else if(intent.kind==="inbox-current")continueTask(intent)
         else if(intent.kind==="selection")forSelection(intent.output,true,intent.inbox,intent.checklistTarget)
         else if(intent.kind==="search")desk.openTasks(intent.prompt,[],undefined,true,intent.inbox,intent.checklistTarget)
     }
@@ -298,7 +305,7 @@ Glass {
     }
     function submit(){
         if(visible && desk.panel==="assistant" && !busy && canSubmit && field.text.trim()){
-            if(proposal || appLookup || reminder.showing || audio.showing ||
+            if(proposal || appLookup || reminder.showing || audio.showing || notes.showing ||
                reminder.offer(field.text) || audio.offer(field.text) || offerGoal())return
             var intent=parseRequest()
             if(intent.kind==="reject"){feedback=intent.error;return}
@@ -326,8 +333,10 @@ Glass {
         cancelLookup()
         reminder.reset()
         audio.reset()
+        notes.reset()
         proposal=null
         if(visible){
+            notes.capture()
             listOrigin=currentList()
             listRecord=listOrigin?desk.wishes.records[listOrigin.appId]:null
             lastTask=latest()
@@ -366,13 +375,13 @@ Glass {
         x:24; y:20; height:26; spacing:10
         Mark {name:"brand";size:24;anchors.verticalCenter:parent.verticalCenter}
         Caption {text:"本机助手";strong:true;px:17;height:parent.height}
-        Caption {visible:sheet.width>=378;text:audio.showing?"默认音频输出":reminder.showing?"本机日历":sheet.pid>0 ? "申请连接" :
+        Caption {visible:sheet.width>=378;text:notes.showing?"手记选区":audio.showing?"默认音频输出":reminder.showing?"本机日历":sheet.pid>0 ? "申请连接" :
             sheet.preparingPair || sheet.task?"窗口布局":sheet.modelReady?"Qwen3  ·  离线":"离线任务";px:13;color:desk.muted;height:parent.height}
     }
     // The fallback editor uses the same selection guard as direct dispatch.
     TaskButton {
         objectName:"local-assistant-tasks"
-        visible:desk.tasks.available && !sheet.busy && !sheet.proposal && !reminder.showing && !audio.showing && sheet.width>=380
+        visible:desk.tasks.available && !sheet.busy && !sheet.proposal && !reminder.showing && !audio.showing && !notes.showing && sheet.width>=380
         enabled:desk.taskCenterEnabled
         x:sheet.width-width-60;y:16;height:32;subtle:true;foreground:sheet.blue
         text:!field.text.trim() && sheet.bound?"整理选图":"任务中心"
@@ -410,9 +419,19 @@ Glass {
         onHint:sheet.feedback=message
         onBack:{if(clearText)field.clear();field.forceActiveFocus()}
     }
+    NoteListReview {
+        id:notes
+        x:22;y:62;width:parent.width-44
+        availableHeight:Math.min(450,desk.height-sheet.y-y-36)
+        onBack:(message)=>{
+            if(!sheet.visible)return
+            sheet.feedback=message || "如需重新整理，请回到手记重新选择文字。"
+            field.forceActiveFocus()
+        }
+    }
     Item {
         anchors.fill:parent
-        visible:!sheet.busy && !reminder.showing && !audio.showing
+        visible:!sheet.busy && !reminder.showing && !audio.showing && !notes.showing
         enabled:visible
         Rectangle {
             x:22;y:60;width:parent.width-44;height:54;radius:16
@@ -425,7 +444,7 @@ Glass {
                 font.pixelSize:16; padding:0; maximumLength:161;selectByMouse:true
                 color:desk.ink;selectionColor:desk.accent;placeholderTextColor:desk.muted
                 background:null
-                placeholderText:sheet.renameBound || (!sheet.imageReady && desk.renameAvailable) ?
+                placeholderText:notes.bound ? "把手记选中的文字整理成清单" : sheet.renameBound || (!sheet.imageReady && desk.renameAvailable) ?
                     "给选中的文件加上前缀「差旅-」" : sheet.imageReady ?
                     (sheet.modelReady?"查找图片、整理手记，或调整窗口":"查找图片、整理手记或清单"):"想怎么整理桌面？"
                 Accessible.name:placeholderText
@@ -445,7 +464,7 @@ Glass {
             x:22;y:126;width:parent.width-44
             availableHeight:desk.height-sheet.y-y-36
             plan:sheet.proposal?sheet.proposal.plan:null
-            onPicked:sheet.chooseGoal(choiceId)
+            onPicked:choiceId=>sheet.chooseGoal(choiceId)
             onBack:{sheet.proposal=null;field.forceActiveFocus()}
         }
         Row {
@@ -467,17 +486,20 @@ Glass {
             x:22;y:windowSuggestions.visible?164:126;spacing:8;visible:sheet.imageReady && !sheet.proposal
             width:parent.width-44
             Repeater {
-                model:[["手记和清单",sheet.pictureSource+"整理成手记和核对清单","both"],
+                model:(notes.bound?[["选区转清单","把手记选中的文字整理成清单","note-list"]]:
+                       [["手记和清单",sheet.pictureSource+"整理成手记和核对清单","both"],
                        ["查找上周图片","查找上周的图片","search"],
                        sheet.hasFileSelection?["整理选图","把选中的图片整理成核对清单","selected"]:
-                                   ["整理成清单","找出差旅报销截图，整理成核对清单","list"]]
-                    .concat(desk.inboxEnabled?[["本机待办",sheet.listOrigin?"把当前清单的未完成项加入本机待办":
+                                   ["整理成清单","找出差旅报销截图，整理成核对清单","list"]])
+                    .concat(desk.inboxEnabled?[["本机待办",notes.bound?"把手记选中的文字加入本机待办":
+                        sheet.listOrigin?"把当前清单的未完成项加入本机待办":
                         sheet.pictureSource+"整理成手记和核对清单，再把未完成项加入本机待办","inbox"]]:[])
                     .concat(sheet.lastTask?[["继续上次任务","继续上次任务","resume"]]:[])
-                    .concat(sheet.bound || desk.inboxEnabled?[["先看方案",
+                    .concat(!notes.bound && (sheet.bound || desk.inboxEnabled)?[["先看方案",
                         sheet.origin && sheet.origin.selected.length?"帮我整理一下":sheet.listOrigin?"把未完成项加入本机待办":
                         "把差旅报销截图加入本机待办","plan"]]:[])
                     .concat(desk.inboxEnabled && desk.inbox.canSwitch?[["清单应用",
+                        notes.bound?"把手记选中的文字交给清单应用":
                         sheet.listOrigin?"把当前清单交给清单应用":
                         sheet.origin && sheet.origin.selected.length?"把选中的图片交给清单应用":
                         "把差旅报销截图交给清单应用","apps"]]:[])
@@ -527,6 +549,8 @@ Glass {
                 "先核对日期、时间和内容，确认后才会写入本机日历。":
                 sheet.modelReady && Pair.request(field.text,!!desk.lookup("notes"))?
                 "先核对要打开的窗口。分屏和相册还需单独授权与确认。":
+                notes.bound && (!field.text || /手记/.test(field.text))?
+                "仅使用手记中选中的文字，每个非空行生成一项。读取、保存和交付分别确认。":
                 Goal.needsApps(field.text)?
                 "先核对可用应用，写入前还会逐项预览。"+(/(?:交给|保存为) *清单应用。?$/.test(field.text.trim())?
                     "想对照内容，可以把目标改为“能核对副本的清单应用”。":

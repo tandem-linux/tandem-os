@@ -10,6 +10,7 @@ FocusScope {
     property bool front:false
     property bool archive:appId==="notes"
     readonly property bool notes:appId==="notes"
+    readonly property var noteEditor:front && notes && archive && !dialogOpen && older.item ? older.item.noteEditor : null
     readonly property bool trash:archive ? !!older.item && older.item.isTrash : view.trash
     readonly property bool canSplit:width>=640&&height>=305&&!archive
     readonly property bool split:dual&&canSplit

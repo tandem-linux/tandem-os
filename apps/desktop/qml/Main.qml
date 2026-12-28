@@ -888,7 +888,8 @@ Item {
     Shortcut {sequence:"Alt+Left";onActivated:desk.tile(desk.active,"left")}
     Shortcut {sequence:"Alt+Right";onActivated:desk.tile(desk.active,"right")}
     Shortcut {sequence:"Ctrl+W";onActivated:{
-        if(desk.panel==="taskCenter" || desk.panel==="inbox" || desk.panel==="rename" || localAgent.preparingPair)desk.dismiss()
+        if(desk.panel==="taskCenter" || desk.panel==="inbox" || desk.panel==="rename" ||
+           localAgent.preparingPair || localAgent.noteSelection)desk.dismiss()
         else if(!desk.active||!desk.active.content||!desk.active.content.closeTab||!desk.active.content.closeTab())desk.close(desk.active)
     }}
     Shortcut {sequence:"Ctrl+Q";autoRepeat:false;onActivated:desk.requestExit()}

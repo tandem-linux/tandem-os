@@ -28,10 +28,15 @@ function needsApps(text) {
     return !new RegExp("^"+local+"(?:"+pair+local+")?$").test(tail)
 }
 
+function noteSource(source) {
+    return /^手记(?:里|中)?(?:选中的|所选的?)(?:文字|文本|正文)$/.test(source)
+}
+
 function appGoal(s) {
     var match=/^把(.+?)(?:交给|保存为) *(.+)$/.exec(s)
     if(!match)return null
     var source=match[1], target=match[2]
+    if(noteSource(source))return {source:"noteText",app:target}
     if(/^(?:当前清单(?:的未完成项)?|未完成项)$/.test(source))
         return {source:"current",app:target}
     if(/^(?:这些|选中的|所选的?)(?:图片|照片|截图)$/.test(source))
@@ -78,6 +83,9 @@ function goal(text,apps) {
        /[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/.test(text))return null
     var s=text.trim().replace(/^(?:请)?(?:帮我)?/,"").replace(/。$/,"")
     if(apps)return appGoal(s)
+    var note=/^把(.+?)(加入本机待办|(?:整理成|转成|保存为)(?:核对)?清单)$/.exec(s)
+    if(note && noteSource(note[1]))
+        return {source:"noteText",target:note[2]==="加入本机待办"?"inbox":"list"}
     if(s==="整理一下")return {source:"context"}
     if(/^整理(?:一下)?(?:这些|选中的|所选的?)(?:图片|照片|截图)$/.test(s))
         return {source:"selection"}
@@ -138,6 +146,11 @@ function resolve(recipes,id,steps) {
 
 function propose(text,caps,route,plan) {
     var named=needsApps(text), request=goal(text,named)
+    // An incomplete or mixed selection command must not turn into an image
+    // query or reach the window model.
+    if(!request && typeof text==="string" &&
+       /^(?:请)?(?:帮我)?(?:不要|别|先)?(?:把|将)?(?:当前)?手记(?:里|中)?(?:选中|所选|正文|文字|文本)/.test(text.trim()))
+        return blocked("请在手记正文中选中文字，再说“把手记选中的文字整理成清单”。")
     if(!request)return named?blocked("请单独说明来源和清单应用，例如“把这些图片交给清单应用”。"):null
     caps=caps || {}
     var apps=[]
@@ -161,7 +174,7 @@ function propose(text,caps,route,plan) {
             request.target="inbox"
         }else source="selection"
     }
-    var current=source==="current", search=null
+    var current=source==="current", note=source==="noteText", search=null
     if(source==="search"){
         search=searchIntent(request,route,plan)
         if(!search)return blocked(named?"请明确图片主题，或在「文件」中选好图片后说“把这些图片交给清单应用”。":
@@ -178,9 +191,12 @@ function propose(text,caps,route,plan) {
         search:{needs:[],step:search?"授权检索“"+search.query+"”":"",missing:imageError},
         current:{needs:[],step:"查看当前清单的未完成项",
             missing:caps.currentList===true?"":"请先打开要处理的任务清单，再核对未完成项。"},
+        noteText:{needs:[],step:"授权读取手记选区",
+            missing:caps.noteSelection===true?"":"请先在前台手记的正文中选中文字，再打开助手。"},
         review:{needs:[source],step:"复核原图"},
         note:{needs:["review"],label:"手记",detail:"按日期整理，保留原图引用",step:"确认保存手记"},
-        list:{needs:["review"],label:"核对清单",detail:"每张图片生成一个可勾选项",step:"确认生成清单"},
+        list:{needs:[note?"noteText":"review"],label:"核对清单",
+            detail:note?"每个非空行生成一个可勾选项":"每张图片生成一个可勾选项",step:"确认生成清单"},
         both:{needs:["review"],label:"手记和清单",detail:"用同一组图片生成两份内容",step:"确认保存手记和清单"},
         inbox:{needs:[current?"current":"list"],label:"本机待办",
             detail:current?"沿用已有清单，保留勾选状态":"先生成清单，再单独核对待办",
@@ -192,6 +208,7 @@ function propose(text,caps,route,plan) {
         var options=apps.map(function(app){
             var builtin=app.id==="org.example.Inbox"
             var action=current?{kind:"inbox-current"}:
+                note?{kind:"note-list",inbox:true}:
                 search?{kind:"search",prompt:builtin?search.intent.prompt:search.list,inbox:true}:
                        {kind:"selection",output:"list",inbox:true}
             // The next review will rediscover the provider and verify its binding.
@@ -199,7 +216,8 @@ function propose(text,caps,route,plan) {
             return {id:"app-"+app.id,label:app.name,detail:app.id+" · "+copyLabel(app),
                     steps:path.slice(),intent:action}
         })
-        var subject=current?"当前清单的未完成项":search?"“"+search.query+"”的清单":"所选 "+n+" 张图片的清单"
+        var subject=current?"当前清单的未完成项":note?"手记选区生成的清单":
+            search?"“"+search.query+"”的清单":"所选 "+n+" 张图片的清单"
         return {question:subject+(options.length>1?"要交给哪个应用？":"要交给「"+apps[0].name+"」吗？"),choices:options}
     }
     var ids=request.target?[request.target]:["note","list","both","inbox"]
@@ -210,6 +228,7 @@ function propose(text,caps,route,plan) {
         if(reason)continue
         var intent
         if(current)intent={kind:"inbox-current"}
+        else if(note)intent={kind:"note-list",inbox:id==="inbox"}
         else if(search)intent=search.intent
         else if(id==="inbox")intent={kind:"selection",output:"list",inbox:true}
         else intent={kind:"selection",output:id}
@@ -217,6 +236,7 @@ function propose(text,caps,route,plan) {
     }
     if(!choices.length)return blocked(reason)
     var question=current?"要核对当前清单的未完成项吗？":
+        note?(request.target==="inbox"?"要将手记选区整理为待办吗？":"要用手记选区新建清单吗？"):
         search?"要查找“"+search.query+"”并整理为待办吗？":
         request.target?"要把所选 "+n+" 张图片整理为待办吗？":"想把所选 "+n+" 张图片整理成什么？"
     return {question:question,choices:choices}

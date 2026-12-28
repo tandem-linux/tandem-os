@@ -20,6 +20,7 @@ from task_handoff import check_handoff
 from task_review_copy import review_bundle
 from task_reminder import check_reminders
 from task_followup import check_followup
+from task_notes import check_notes
 
 BASE = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
@@ -51,6 +52,7 @@ env.setdefault("QT_QPA_PLATFORM", "offscreen")
 if env["QT_QPA_PLATFORM"] == "offscreen":
     env.update(QT_QUICK_BACKEND="software", QT_SCALE_FACTOR="0.5")
 app = service = None
+notes_only = env.get("TANDEM_WINDOW_TEST") == "isolated" and env.get("TANDEM_TEST_NOTES_ONLY") == "1"
 
 
 def render():
@@ -169,6 +171,8 @@ def sleep_fixture(on):
 
 
 def exercise():
+    if notes_only:
+        return check_notes(run, tap, find, wait, capture, start, stop, sleep_fixture, home)
     if env.get("TANDEM_WINDOW_TEST")=="isolated" and env.get("TANDEM_TEST_REMINDERS_ONLY")=="1":
         return check_reminders(run, tap, find, wait, capture, start, stop, sleep_fixture)
     tap("task-center-launch")
@@ -369,8 +373,9 @@ try:
             env.get("TANDEM_TEST_HANDOFF_ONLY") == "1" and
             (env.get("TANDEM_TEST_REVIEW_COPY") == "1" or env.get("TANDEM_TEST_SAVE_COPY") == "1")):
         bundle = review_bundle(bundle, base, BASE.parents[1]/"services/aci/sdk/python")
-    render()
-    if args.service:
+    if not notes_only:
+        render()
+    if args.service and not notes_only:
         service = Activation(bundle, env, "run-indexd.sh", "index.sock", runtime)
         service.start()
     start()

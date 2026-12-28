@@ -720,7 +720,7 @@ Glass {
                 wrapMode:Text.Wrap;elide:Text.ElideNone
                 text:sheet.phase==="searching"?sheet.task.query:sheet.phase==="undone"?
                         (sheet.undoOutput==="both"?"可在手记废纸篓中还原手记，在许愿画室中恢复清单。":
-                         sheet.undoOutput==="list"?"可在许愿画室中恢复清单，原图未改动。":"原图未改动。你可以在手记废纸篓中还原。"):
+                         sheet.undoOutput==="list"?"可在许愿画室中恢复清单，原内容未改动。":"原图未改动。你可以在手记废纸篓中还原。"):
                      sheet.phase==="saved"?(sheet.partial?(sheet.planning?"可以继续预览并确认补建清单。":"如需补建清单，请在「账户与登录」开启新图片任务。"):
                         sheet.handoff?(desk.inboxEnabled?(sheet.plannedApp?"下一步核对「"+sheet.appName+"」。确认前不会创建副本。":
                         "可按原任务编号核对待办状态。首次创建前会逐项预览。"):

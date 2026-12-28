@@ -8,7 +8,7 @@ Item {
     property var library: desk.library
     property string currentId: ""
     property bool reviewing: false
-    onCurrentIdChanged:reviewing=false
+    onCurrentIdChanged:{reviewing=false;bodyField.deselect()}
     property string query: ""
     property bool showList: false
     property bool loading: false
@@ -25,6 +25,39 @@ Item {
         return doc && Array.isArray(doc.sources) ? doc.sources : []
     }
     signal exportRequested(string key)
+
+    // The assistant may capture the extent of an active selection, never its
+    // contents or the note title. Moving either endpoint revokes the ticket,
+    // even if the user reselects the very same words afterwards.
+    property int selectionEpoch:0
+    function selectionTicket(){
+        if(!bodyField.activeFocus || bodyField.inputMethodComposing ||
+           bodyField.selectionStart===bodyField.selectionEnd)return null
+        var ticket={id:currentId,revision:library.revision,epoch:selectionEpoch,
+                    start:bodyField.selectionStart,end:bodyField.selectionEnd}
+        if(!selectionCurrent(ticket))return null
+        // Focus moves to the assistant before panel-dependent bindings settle.
+        bodyField.persistentSelection=true
+        return ticket
+    }
+    function releaseSelection(ticket){
+        bodyField.persistentSelection=false
+        if(selectionCurrent(ticket))bodyField.deselect()
+    }
+    function selectionCurrent(ticket){
+        return !!ticket && !ticket.invalid && !!currentId && !loading && !menuOpen && bodyField.visible &&
+            !bodyField.inputMethodComposing && ticket.id===currentId &&
+            ticket.revision===library.revision && ticket.epoch===selectionEpoch &&
+            ticket.start===bodyField.selectionStart && ticket.end===bodyField.selectionEnd &&
+            ticket.start<ticket.end
+    }
+    function readSelection(ticket){
+        if(!selectionCurrent(ticket) || !library.savedPayload ||
+           bridge.read(library.storageKey,"")!==library.savedPayload)return null
+        var doc=library.get(ticket.id)
+        if(!doc || doc.type!=="note" || library.hidden(doc) || doc.text!==bodyField.text)return null
+        return doc.text.slice(ticket.start,ticket.end)
+    }
 
     function sync() {
         if(!library || !library.ready)return
@@ -179,6 +212,8 @@ Item {
                 clip:true;contentWidth:availableWidth
                 TextArea{
                     id:bodyField;objectName:"noteBody";wrapMode:TextEdit.Wrap;selectByMouse:true;textFormat:TextEdit.PlainText
+                    onSelectionStartChanged:editor.selectionEpoch++
+                    onSelectionEndChanged:editor.selectionEpoch++
                     padding:0;font.pixelSize:15;color:desk.ink;placeholderTextColor:desk.muted;placeholderText:"开始书写…";background:null
                     onTextChanged:{
                         if(!editor.loading && editor.currentId){
