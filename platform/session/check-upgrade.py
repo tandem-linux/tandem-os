@@ -1,11 +1,12 @@
 #!/usr/bin/python3 -I
-"""Offline package lifecycle for consecutive previews, with pinned input digests."""
+"""Offline package lifecycle for pinned releases, including Qt 6 edition changes."""
 import email.parser
 import hashlib
 import io
 import os
 from pathlib import Path, PurePosixPath
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -34,7 +35,8 @@ PINNED = {
     '11': '6572f3e364f5b63b8f73d657e18620865abc3785a5f6578185db6df5454b91aa',
     '10': 'b1ff19d786113c28597689f7d6ee8076dcf02e2290eaf07c2763f72a24332395',
 }
-WITH_STUDIO = {str(n) for n in range(4, 22)}
+QT6 = ('22', '22-agent')
+WITH_STUDIO = {str(n) for n in range(4, 22)} | {QT6[1]}
 MAX_PACKAGE = 96 * 1024**2
 NEW_TOOLS = {'opt/tandem/tools/studio.mjs', 'opt/tandem/tools/local_wish.py'}
 REPLACEMENTS = {
@@ -156,8 +158,11 @@ def require(ok, message):
 
 
 def releases(options):
-    # Accept an independently recorded digest, never a path, URL, shell
-    # command, arbitrary version number, or hash copied from the input itself.
+    # Qt 6 builds have fixed package names and caller-supplied independent digests.
+    if options[:1] == ['--qt6']:
+        if len(options) != 5 or not all(re.fullmatch('[0-9a-fA-F]{64}', s) for s in options[2:4]):
+            raise SystemExit('usage: check-upgrade.py --qt6 PACKAGES BASE_SHA256 AGENT_SHA256 DEBIAN_ROOT')
+        return dict(zip(QT6, (s.lower() for s in options[2:4])))
     if not options:
         return {n: PINNED[n] for n in ('2', '3')}
     pairs = {'--preview4-sha256': ('3', '4'), '--preview5-sha256': ('4', '5'),
@@ -177,6 +182,8 @@ def releases(options):
 
 
 def version(n):
+    if n == QT6[1]:
+        return '4.1.0~preview22-1+agent1'
     return f'4.1.0~preview{n}-1'
 
 
@@ -193,9 +200,9 @@ def digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def snapshot(n, expected, target):
+def snapshot(n, expected, target, directory=None):
     # Isolate the checked bytes from concurrent rebuilds of the delivery tree.
-    path = RELEASES / f'4.1-preview{n}' / f'tandem-os_{version(n)}_amd64.deb'
+    path = (directory or RELEASES / f'4.1-preview{n}') / f'tandem-os_{version(n)}_amd64.deb'
     require(path.resolve(strict=True) == path and path.is_file(), f'unsafe preview{n} path')
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, 'rb') as src, target.open('xb') as out:
@@ -215,9 +222,7 @@ def snapshot(n, expected, target):
     target.chmod(0o400)
 
 
-def launch():
-    inputs = releases(sys.argv[1:])
-    require(os.geteuid() != 0, 'run as a non-root user')
+def legacy_scratch():
     # A pair of packages plus a staged upgrade can exceed a small tmpfs.
     # Both choices are fixed local scratch roots, never supplied by a package.
     scratch = Path('/dev/shm')
@@ -229,24 +234,52 @@ def launch():
         scratch = Path('/tmp')
     require(scratch.is_dir() and scratch.resolve()==scratch and scratch.stat().st_uid==0
             and scratch.stat().st_mode & stat.S_ISVTX, 'unsafe scratch directory')
+    return scratch
+
+
+def launch():
+    inputs = releases(sys.argv[1:])
+    require(os.geteuid() != 0, 'run as a non-root user')
+    directory = None
+    system = Path('/')
+    if tuple(inputs) == QT6:
+        directory, system = Path(sys.argv[2]), Path(sys.argv[5])
+        require(directory.is_dir() and directory.resolve() == directory
+                and directory.stat().st_uid == os.getuid() and not directory.stat().st_mode & 0o077,
+                'use a private absolute package directory (mode 0700)')
+        require(system.resolve(strict=True) == system and not directory.is_relative_to(system)
+                and not system.is_relative_to(directory), 'use a separate Debian 13 test root')
+        scratch = directory
+    else:
+        scratch = legacy_scratch()
     args = ['/usr/bin/bwrap', '--unshare-all', '--unshare-user', '--uid', '0', '--gid', '0',
             '--cap-drop', 'ALL', '--new-session', '--die-with-parent', '--clearenv',
             '--setenv', 'PATH', '/usr/sbin:/usr/bin:/sbin:/bin', '--setenv', 'LC_ALL', 'C',
             '--setenv', 'HOME', '/work/home', '--setenv', 'TMPDIR', '/work/tmp',
             '--dev', '/dev', '--proc', '/proc', '--dir', '/etc', '--dir', '/run', '--dir', '/var']
     for name in ('bin', 'sbin', 'lib', 'lib64', 'share/dpkg'):
-        args.extend(['--ro-bind', '/usr/' + name, '/usr/' + name])
+        args.extend(['--ro-bind', str(system / 'usr' / name), '/usr/' + name])
         if '/' not in name:
             args.extend(['--symlink', 'usr/' + name, '/' + name])
     with tempfile.TemporaryDirectory(dir=scratch, prefix='tandem-upgrade.') as private:
-        work = Path(private) / 'work'
-        work.mkdir(mode=0o700)
+        if directory:
+            db = system / 'var/lib/dpkg'
+            for name in ('status', 'info'):
+                src = db / name
+                require(src.resolve(strict=True) == src, 'unexpected dpkg database path')
+                args.extend(['--ro-bind', str(src), '/seed/' + name])
+            # Qt 6 packages use the system runtime. No host filesystem writes by dpkg.
+            args.extend(['--size', str(192 * 1024**2), '--perms', '0700', '--tmpfs', '/work'])
+        else:
+            work = Path(private) / 'work'
+            work.mkdir(mode=0o700)
+            args.extend(['--bind', str(work), '/work'])
         for n, expected in inputs.items():
             copy = Path(private) / package(n).name
-            snapshot(n, expected, copy)
+            snapshot(n, expected, copy, directory)
             args.extend(['--ro-bind', str(copy), str(package(n))])
         args.extend(['--ro-bind', str(Path(__file__).resolve()), '/check.py',
-                     '--bind', str(work), '/work', '--symlink', 'work/tmp', '/tmp',
+                     '--symlink', 'work/tmp', '/tmp',
                      '--remount-ro', '/', '--chdir', '/work', '--',
                      '/usr/bin/python3', '-IB', '/check.py', *namespaces(), *sys.argv[1:]])
         subprocess.run(args, env={}, stdin=subprocess.DEVNULL, close_fds=True, check=True)
@@ -277,6 +310,55 @@ def check_sandbox():
     print('PASS separate user/mount/network/PID namespaces, empty private dpkg database', flush=True)
 
 
+def other_packages():
+    query = ['dpkg-query', '--admindir=' + str(DB), '--show',
+             '--showformat=${Package}:${Architecture} ${Version} ${Status}\\n']
+    return sorted(row for row in subprocess.check_output(query, text=True).splitlines()
+                  if not row.startswith('tandem-os:'))
+
+
+def seed_debian():
+    release = Path('/usr/lib/os-release').read_text().splitlines()
+    require('ID=debian' in release and 'VERSION_ID="13"' in release, 'expected Debian 13')
+    seed = Path('/seed')
+    require(all(os.statvfs(seed / name).f_flag & os.ST_RDONLY for name in ('info', 'status')),
+            'expected read-only dpkg snapshot')
+    status = (seed / 'status').read_bytes()
+    require(not re.search(rb'^Package: tandem-os$', status, re.M)
+            and not list((seed / 'info').glob('tandem-os*.list')), 'use a clean baseline')
+    (DB / 'status').write_bytes(status)
+    for src in (seed / 'info').glob('*.list'):
+        require(src.is_file() and not src.is_symlink(), 'invalid dpkg file list')
+        shutil.copyfile(src, DB / 'info' / src.name)
+    # Shared with the Debian base. dpkg correctly leaves it in place after removal.
+    (ROOT / 'usr/share/doc').mkdir(parents=True)
+    baseline = other_packages()
+    require(baseline and any((DB / 'info').glob('*.list')), 'empty Debian snapshot')
+    print('PASS Debian 13,', subprocess.check_output(['dpkg', '--version'], text=True).splitlines()[0])
+    print('BASE', len(baseline), 'other packages, status SHA-256', digest(DB / 'status'), flush=True)
+    return baseline
+
+
+def check_qt6(n, fields, files):
+    depends = {s.strip() for s in fields.get('Depends', '').split(',')}
+    require({'libqt6core6t64 (>= 6.8)', 'qt6-wayland', 'qml6-module-qtquick', 'qt6-svg-plugins'}
+            <= depends and not any('qt5' in dep for dep in depends), 'expected Debian Qt 6 dependencies')
+    if n == QT6[1]:
+        require({'python3 (>= 3.11)', 'dbus-bin'} <= depends, 'missing Agent dependencies')
+    required = {'tandem-os', 'tandem-indexd', 'tandem-wish-gateway', 'QT6-DEPENDS',
+                'LICENSE', 'LICENSE-Go', 'THIRD_PARTY.md'}
+    required.update('qml/shaders/' + v + '.frag.qsb' for v in ('blur', 'glass', 'frame'))
+    agent = {'LICENSE-ACI', 'tools/wish-model/LICENSE-tandem', 'tandem-windows', 'tandem-tasks',
+             'aci-manager', 'aci-cli', 'aci-mcp', 'tools/tandem-agent'}
+    names = {key.removeprefix('opt/tandem/') for key in files if key.startswith('opt/tandem/')}
+    require(required <= names and agent & names == (agent if n == QT6[1] else set())
+            and any(name.startswith('third-party/') for name in names) == (n == QT6[1])
+            and 'usr/share/doc/tandem-os/copyright' in files
+            and not any(name.startswith('runtime/') for name in names), 'unexpected Qt 6 payload')
+    require(all(files['opt/tandem/' + name][1] != hashlib.sha256(b'').hexdigest()
+                for name in (required | agent) & names), 'empty Qt 6 payload')
+
+
 def read_package(n, expected):
     path = package(n)
     require(os.statvfs(path).f_flag & os.ST_RDONLY and path.is_file() and digest(path) == expected,
@@ -295,6 +377,7 @@ def read_package(n, expected):
         require([fields.get_all(k) for k in ['Package', 'Version', 'Architecture']] ==
                 [['tandem-os'], [version(n)], ['amd64']], 'package identity mismatch')
     records = {}
+    families = FAMILIES + (('usr/share/doc/tandem-os/',) if n in QT6 else ())
     directories = set()
     size = 0
     with subprocess.Popen(['dpkg-deb', '--fsys-tarfile', path], stdout=subprocess.PIPE) as proc:
@@ -310,10 +393,10 @@ def read_package(n, expected):
                 if item.isdir():
                     require(item.mode == 0o755 and (key == '.' or any(
                         family.startswith(key + '/') or key.startswith(family)
-                        for family in FAMILIES)), 'unexpected directory ' + key)
+                        for family in families)), 'unexpected directory ' + key)
                     directories.add(key)
                     continue
-                require(item.type == tarfile.REGTYPE and key.startswith(FAMILIES)
+                require(item.type == tarfile.REGTYPE and key.startswith(families)
                         and item.mode in (0o644, 0o755) and item.size >= 0,
                         'unexpected payload ' + key)
                 if key in NEW_TOOLS or (n in WITH_STUDIO and any(key in files for files in CHANGES.values())):
@@ -324,6 +407,8 @@ def read_package(n, expected):
         with proc.stdout:
             require(len(proc.stdout.read(65537)) <= 65536, 'unexpected archive padding')
         require(proc.wait() == 0, 'broken package payload')
+    if n in QT6:
+        check_qt6(n, fields, records)
     print(f'PASS preview{n} SHA-256 {expected}, no maintainer scripts, {len(records)} files, {size} bytes')
     return records, directories
 
@@ -379,7 +464,7 @@ def dpkg(*args):
         raise RuntimeError(f'dpkg exited {completed.returncode}\n' + completed.stderr[-1600:])
 
 
-def verify(n, packages, saved, base_dirs):
+def verify(n, packages, saved, base_dirs, baseline=None):
     query = ['dpkg-query', '--admindir=' + str(DB)]
     status = subprocess.run([*query, '--show', '--showformat=${Status} ${Version}', 'tandem-os'],
                             text=True, capture_output=True)
@@ -414,10 +499,13 @@ def verify(n, packages, saved, base_dirs):
             entries[name] = fingerprint(path)
     require(seen_dirs == base_dirs | (dirs - {'.'}), 'extra or missing directories')
     require(entries == expected, 'installed bytes, modes or file set differ')
+    if baseline is not None:
+        require(other_packages() == baseline, 'unrelated package state changed')
     if WITH_STUDIO.intersection(packages):
         check_tools(n, entries)
         print('PASS studio.mjs and local_wish.py', 'installed and verified' if n in WITH_STUDIO else 'absent')
-    print(f'PASS {version(n) if n else "purged"}, {len(entries)} package files, '
+    result = version(n) if n else ('package absent' if baseline is not None else 'purged')
+    print(f'PASS {result}, {len(entries)} package files, '
           f'{len(saved)} untouched sentinels', flush=True)
     return entries
 
@@ -425,6 +513,7 @@ def verify(n, packages, saved, base_dirs):
 def exercise():
     check_sandbox()
     inputs = releases(sys.argv[1 + len(NAMESPACES):])
+    baseline = seed_debian() if tuple(inputs) == QT6 else None
     previous, candidate = inputs
     packages = {n: read_package(n, digest) for n, digest in inputs.items()}
     original, updated = (packages[n][0] for n in inputs)
@@ -440,10 +529,11 @@ def exercise():
     base_dirs = {str(p.relative_to(ROOT)) for p in ROOT.rglob('*')
                  if p.is_dir() and not p.is_relative_to(DB)}
     initial = None
+    # Only the legacy Qt 5 previews use an empty database without dependencies.
+    flags = ['--force-depends'] if baseline is None else []
     for n in (previous, candidate, previous):
-        # Intentionally empty package DB. Never obtain or install dependencies.
-        dpkg('--force-depends', '--install', package(n))
-        entries = verify(n, packages, saved, base_dirs)
+        dpkg(*flags, '--install', package(n))
+        entries = verify(n, packages, saved, base_dirs, baseline)
         if initial is None:
             initial = entries
         elif n == candidate and candidate in CHANGES:
@@ -452,8 +542,16 @@ def exercise():
         elif n == previous:
             require(entries == initial, 'rollback differs from the initial installation')
             print('PASS rollback matches all initial package files, modes and SHA-256 values')
+    if baseline is not None:
+        dpkg('--remove', 'tandem-os')
+        verify(None, packages, saved, base_dirs, baseline)
+        dpkg('--install', package(candidate))
+        verify(candidate, packages, saved, base_dirs, baseline)
     dpkg('--purge', 'tandem-os')
-    verify(None, packages, saved, base_dirs)
+    verify(None, packages, saved, base_dirs, baseline)
+    if baseline is not None:
+        print(f'PASS install, upgrade, rollback, remove, reinstall and purge. '
+              f'Checked dependencies and {len(baseline)} unrelated packages at every step')
 
 
 if __name__ == '__main__':
