@@ -101,7 +101,7 @@ if [[ -n ${TANDEM_LOCK_DIR:-} ]]; then
     unlink "$mnt/tmp/lock-libraries"
 fi
 install -d "$app/tools/wish-model"
-install -m644 "$root"/build/wish-model/{frames.mjs,planner.mjs} "$app/tools/wish-model/"
+install -m644 "$root"/build/wish-model/{frames.mjs,planner.mjs,compute.mjs} "$app/tools/wish-model/"
 printf '\n# Terminal for the local development VM only.\nbindsym Mod4+Return exec foot\n' >>"$app/session/sway.conf"
 if [[ ${TANDEM_PINYIN:-0} == 1 ]]; then
     # Sway starts the input method only on a fresh Wayland login.
@@ -138,9 +138,16 @@ for name in tandem-os tandem-indexd aci-manager aci-mcp aci-cli cli-normalizer t
     if grep -qE 'not found|libQt5' <<<"$deps"; then echo "$deps"; exit 1; fi
 done
 # Catch a partial build or missing QML components before committing a disk.
-printf '{"action":"quit"}\n' | timeout 20 chroot "$mnt" env -i HOME=/tmp LANG=C.UTF-8 \
+# Cold QML reads can be slow on an external image staging volume.
+echo 'Starting the offline Qt desktop probe'
+printf '{"action":"quit"}\n' | timeout -k 5 90 chroot "$mnt" env -i HOME=/tmp LANG=C.UTF-8 \
     PATH=/usr/bin:/bin QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
-    /opt/tandem/run.sh --windowed --fresh --offline --inspect
+    /opt/tandem/run.sh --windowed --fresh --offline --inspect || {
+        status=$?
+        echo "Offline Qt desktop probe failed (exit $status)" >&2
+        exit "$status"
+    }
+echo 'Offline Qt desktop probe passed'
 version=${TANDEM_VM_VERSION:-4.1.0~preview22+vm$(date -u +%Y%m%d%H%M%S)}
 TANDEM_SOURCE="$src" bash "$here/package.sh" "$app" "$version" "$out/tandem-desktop-vm.deb"
 install -m644 "$out/tandem-desktop-vm.deb" "$mnt/tmp/payload.deb"

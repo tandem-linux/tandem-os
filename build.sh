@@ -115,7 +115,7 @@ sync_source() {
     fi
     install -D -m644 "$src/workers/semantic/screen-fixture.cpp" "$root/build/screen-fixture.cpp"
     install -d "$root/build/wish-model"
-    install -m644 "$src"/workers/wish-model/{frames.mjs,planner.mjs} "$root/build/wish-model/"
+    install -m644 "$src"/workers/wish-model/{frames.mjs,planner.mjs,compute.mjs} "$root/build/wish-model/"
 }
 native() {
     # Previously provisioned developer roots may only have Qt 5 plus the
