@@ -62,8 +62,45 @@ int main(){
     other["floating_nodes"]=QJsonArray{window};
     CHECK(!terminal({home,other}).canOpen());
     CHECK(state({home,other}).canOpen());
+    using App=BrowserWorkspace::App;
+    const auto match=[&](App app,qint64 pid=400){
+        QJsonObject root{{"type","root"},{"nodes",QJsonArray{home,other}}};
+        return BrowserWorkspace::fromTree(QJsonDocument(root).toJson(),1405,app,pid);
+    };
+    const auto entered=terminal({home,other});
+    window["pid"]=400;
+    window["app_id"]="org.tandem.Terminal";
+    other["floating_nodes"]=QJsonArray{window};
+    auto target=match(App::Terminal);
+    CHECK(target.canFocus(App::Terminal,entered) && target.windowId==71);
+    CHECK(!match(App::Terminal,401).canFocus(App::Terminal,entered));
+    CHECK(!match(App::Browser).canFocus(App::Browser,entered));
+    other["nodes"]=QJsonArray{window};
+    CHECK(!match(App::Terminal).canFocus(App::Terminal,entered));
+    other.remove("nodes");
+    home["floating_nodes"]=QJsonArray{window};
+    CHECK(!match(App::Terminal).canFocus(App::Terminal,entered));
+    home.remove("floating_nodes");
+    other["id"]=28;
+    CHECK(!match(App::Terminal).canFocus(App::Terminal,entered));
+    other["id"]=27;
+    window["id"]=76;
+    other["floating_nodes"]=QJsonArray{window};
+    CHECK(!match(App::Terminal).canFocus(App::Terminal,target));
+    other["name"]="tandem-browser";
+    CHECK(!match(App::Browser).canFocus(App::Browser,entered));
+    for(auto id:{"firefox-esr","firefox","org.mozilla.firefox"}){
+        window["app_id"]=id;
+        other["floating_nodes"]=QJsonArray{window};
+        CHECK(match(App::Browser).canFocus(App::Browser,state({home,other})));
+    }
+    const auto browser=match(App::Browser);
+    desktop["focused"]=false;
+    home["nodes"]=QJsonArray{desktop};
+    CHECK(!match(App::Browser).canFocus(App::Browser,browser));
+    desktop["focused"]=true;
     desktop["app_id"]="unrelated";
     home["nodes"]=QJsonArray{desktop};
     CHECK(!state({home}).canOpen());
-    std::puts("PASS browser and terminal: foreground, owner, duplicate, occupancy and exact return");
+    std::puts("PASS browser and terminal: foreground, owner, duplicate, occupancy, exact focus and return");
 }

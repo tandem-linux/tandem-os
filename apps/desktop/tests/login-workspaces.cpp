@@ -5,8 +5,8 @@
 
 struct WidgetsBackend {
     bool offline() const {return false;}
-    QVariantList articles() const {return {};}
-    bool publicFeed(const QString &) const {return false;}
+    QVariantList articles() const {return {QVariantMap{{"link","fixture"}}};}
+    bool publicFeed(const QString &) const {return true;}
 };
 struct SystemServices : QObject {
     Q_OBJECT
@@ -74,7 +74,7 @@ int main(int argc,char **argv){
     if(!desktop)CHECK(QString(argv[argc-1])==(browser?"about:blank":"/bin/bash"));
     argc=1;
     QGuiApplication app(argc,argv);
-    QGuiApplication::setDesktopFileName(desktop?"tandem-os":browser?"test-browser":"test-terminal");
+    QGuiApplication::setDesktopFileName(desktop?"tandem-os":browser?"firefox-esr":"org.tandem.Terminal");
     QQuickWindow window;
     auto source=window.contentItem();
     if(desktop)window.showFullScreen();
@@ -84,7 +84,8 @@ int main(int argc,char **argv){
     SystemServices services;
     WidgetsBackend widgets;
     LoginPreferences login(&window,services,widgets);
-    int browsers=0,terminals=0;
+    int browsers=0,terminals=0,blocked=0;
+    QObject::connect(&login,&LoginPreferences::browserUnavailable,[&]{++blocked;});
     QObject::connect(&login,&LoginPreferences::browserOpening,[&]{CHECK(login.working());++browsers;});
     QObject::connect(&login,&LoginPreferences::terminalOpening,[&]{CHECK(login.working());++terminals;});
     auto active=[&]{return window.isActive() && source->hasActiveFocus();};
@@ -115,8 +116,8 @@ int main(int argc,char **argv){
     qInfo("PASS cancelled and locked requests do not start after reactivation");
 
     login.openBrowser(source);
-    CHECK(until([&]{return login.browserRunning() && focusId("test-browser");}));
-    const int web=focusId("test-browser");
+    CHECK(until([&]{return login.browserRunning() && focusId("firefox-esr");}));
+    const int web=focusId("firefox-esr");
     CHECK(onOutput("tandem-browser","HEADLESS-1"));
     command(web,"move workspace to output right");
     CHECK(onOutput("tandem-browser","HEADLESS-2"));
@@ -124,22 +125,44 @@ int main(int argc,char **argv){
     login.openTerminal(source);
     CHECK(!terminals);
     home();
+    login.openArticle(source,0);
+    login.openWeather(source);
+    CHECK(blocked==2 && browsers==1 && active());
+    services.pending={};
+    services.delay=true;
     login.openBrowser(source);
+    CHECK(bool(services.pending));
+    services.active=false;
+    emit services.windowSessionChanged();
+    services.active=true;
+    emit services.windowSessionChanged();
+    services.pending(true);
+    services.delay=false;
+    login.openBrowser(source);
+    CHECK(until([&]{return !login.working() && focusId("firefox-esr")==web;}));
+    CHECK(browsers==2 && blocked==2 && login.browserRunning());
+    home();
+    qInfo("PASS original browser on right, no article, weather or stale focus request");
     CHECK(login.chooseLocalPlanning(false) && !login.localPlanning());
     login.openTool(source);
     CHECK(login.working());
     login.openTerminal(source);
     CHECK(until([&]{return !login.working();}));
-    CHECK(!terminals && browsers==1 && login.browserRunning());
+    CHECK(!terminals && browsers==2 && login.browserRunning());
     qInfo("PASS foreground required, single browser, settings enabled, password tool exclusive");
 
     login.openTerminal(source);
-    CHECK(until([&]{return login.terminalRunning() && focusId("test-terminal");}));
-    const int first=focusId("test-terminal");
+    CHECK(until([&]{return login.terminalRunning() && focusId("org.tandem.Terminal");}));
+    const int first=focusId("org.tandem.Terminal");
     CHECK(onOutput("tandem-terminal","HEADLESS-1") && onOutput("tandem-browser","HEADLESS-2"));
     CHECK(login.browserRunning() && !login.working());
+    home();
+    login.openTerminal(source);
+    CHECK(until([&]{return !login.working() && focusId("org.tandem.Terminal")==first;}));
+    CHECK(terminals==2);
+    qInfo("PASS original terminal on left with browser still running");
     command(web,"focus");
-    CHECK(focusId("test-browser")==web);
+    CHECK(focusId("firefox-esr")==web);
     command(first,"focus");
     command(first,"kill");
     CHECK(until([&]{return !login.terminalRunning() && active();}));
@@ -147,24 +170,28 @@ int main(int argc,char **argv){
     qInfo("PASS desktop -> terminal -> browser -> terminal -> close returns to the same desktop");
 
     login.openTerminal(source);
-    CHECK(until([&]{return login.terminalRunning() && focusId("test-terminal");}));
-    const int second=focusId("test-terminal");
+    CHECK(until([&]{return login.terminalRunning() && focusId("org.tandem.Terminal");}));
+    const int second=focusId("org.tandem.Terminal");
     command(web,"kill");
     CHECK(until([&]{return !login.browserRunning();}));
-    CHECK(focusId("test-terminal")==second);
+    CHECK(focusId("org.tandem.Terminal")==second);
     home();
     login.openBrowser(source);
-    CHECK(until([&]{return login.browserRunning() && focusId("test-browser");}));
-    const int next=focusId("test-browser");
+    CHECK(until([&]{return login.browserRunning() && focusId("firefox-esr");}));
+    const int next=focusId("firefox-esr");
     CHECK(onOutput("tandem-browser","HEADLESS-2"));
     command(next,"move container to workspace tandem-terminal");
+    home();
+    login.openBrowser(source);
+    CHECK(until([&]{return blocked==3;}));
+    CHECK(active() && focusId("tandem-os")==original && login.browserRunning());
     command(second,"focus");
     command(second,"kill");
     CHECK(until([&]{return !login.terminalRunning();}));
-    CHECK(focusId("test-browser")==next);
+    CHECK(focusId("firefox-esr")==next);
     home();
     command(next,"kill");
     CHECK(until([&]{return !login.browserRunning();}));
-    CHECK(focusId("tandem-os")==original && terminals==2 && browsers==2 && !login.working());
+    CHECK(focusId("tandem-os")==original && terminals==3 && browsers==3 && !login.working());
     qInfo("PASS reverse launch, no focus theft while away or with another window present");
 }
