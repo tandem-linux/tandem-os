@@ -131,6 +131,23 @@ check_login TANDEM_QA_REVIEW=1 TANDEM_QA_LIST_HISTORY=1 TANDEM_QA_DELIVERIES=1
 
 可去掉函数末尾的 `gpu` 复验软件渲染版。不同用例分别创建临时写入层，登录前核实没有用户桌面，使用一次性测试账户密码，完成后核对基盘。只运行 `check_login` 会测试明暗切换、大小写提示、登录、输入法、音频、网络管理和索引服务、锁屏、注销、重新登录及设置持久性。不会读构建时的初始密码。手选用例在未授权索引的目录验证「手记和清单」只使用手选图片，提醒用例使用下周一上午九点，交付用例验证询问「这份清单交给了哪些应用？」后仍须单独核对副本。
 
+### Qt 6 登录版专项复验
+
+使用带对应功能的新镜像。将上方的 `disk` 设为要复验的本地基盘，重新读取构建时保留的可信摘要，再调用 `check_login`。无模型版本只运行不依赖模型的操作，按构建配置设置 `qa=(TANDEM_QA_NO_MODELS=1)`。旧版的基盘可能缺少下列功能。
+
+```bash
+check_login TANDEM_QA_DESKTOP=note-list
+check_login TANDEM_QA_DESKTOP=reminder TANDEM_QA_CALENDAR_FILE=1
+check_login TANDEM_QA_DESKTOP=browser TANDEM_QA_WORKSPACES=1
+check_login TANDEM_QA_DESKTOP=terminal TANDEM_QA_WORKSPACES=1
+check_login TANDEM_QA_DESKTOP=refresh TANDEM_QA_POINTER_BURST=1 TANDEM_QA_REFRESH_REPEATS=60
+```
+
+- 手记用例新建一段合成文字，跳过首行，只把选区交给清单。检查空行、空白、重复项，确认前无输出，导出后归档同一文件。重新打开原任务撤销清单，核对源笔记未变。
+- 提醒用例核对次日的本地时间、提醒正文、文件内容、删除与归档分离。导出前要取消一次，另行确认后才生成 iCalendar 文件。注销重登后再次检查原文件身份，归档后单独撤销提醒。
+- 工作区测试需包含 Firefox ESR 或 foot。浏览器仅访问来宾回环地址。测试检查全屏与还原、通过快捷键返回同一窗口和关闭后回到原桌面。需要复核用户管理器完全退出时的行为，可在包含再次登录的用例中另加 `TANDEM_QA_WAIT_LOGOUT=1`。
+- 刷新用例只用于 GPU 版。每组重复 3 至 120 次，默认 12 次。每次通过输入管道让 foot 更新色块，再核实每个标记，统计延迟中位数与 P95。混合输入组在按键前分别排入 0、32、64 个位置，检测按键后的画面，不判断指针落点。测量不包含 Windows Tk、显示器，也无法换算成帧率。性能对照时请避免并行构建或其他大量读写。
+
 ### 按次联网
 
 普通 `open` 冷启动或恢复时不创建网卡。需要联网时，先保存文件并正常关闭**同一个构建、同一种图形模式**的虚拟机。然后显式使用 `open-online`，一次启动有效。命令要求完整构建号，不接受默认镜像。

@@ -93,9 +93,15 @@ if [[ ${TANDEM_QA_SAVE_COPY:-0} == 1 ]]; then
     [[ ${TANDEM_QA_REVIEW:-0} == 1 ]] || { echo 'Saving a copy requires the review run.' >&2; exit 2; }
     kind=save-$kind
 fi
+case ${TANDEM_QA_CALENDAR_FILE:-0} in
+    0) ;;
+    1) [[ ${TANDEM_QA_DESKTOP:-} == reminder ]] || { echo 'Calendar file checks require TANDEM_QA_DESKTOP=reminder.' >&2; exit 2; }
+       kind=ical-$kind ;;
+    *) echo 'TANDEM_QA_CALENDAR_FILE must be 0 or 1' >&2; exit 2 ;;
+esac
 if [[ -n ${TANDEM_QA_DESKTOP:-} ]]; then
     [[ $TANDEM_VM_LOGIN == sddm && ${TANDEM_QA_USB:-0} == 0 && -z ${TANDEM_QA_SHARE:-} &&
-       ${TANDEM_QA_REVIEW:-0} == 0 && $TANDEM_QA_DESKTOP =~ ^(notices|audio|calendar|reminder|planning|refresh|followup|pause|files|layout|intent|account|manual|wireless|bluetooth|terminal|browser)$ &&
+       ${TANDEM_QA_REVIEW:-0} == 0 && $TANDEM_QA_DESKTOP =~ ^(notices|audio|calendar|reminder|planning|refresh|followup|pause|files|layout|intent|account|manual|note-list|wireless|bluetooth|terminal|browser)$ &&
        ( $TANDEM_QA_DESKTOP != pause || -s ${image%/*}/vm-pause.sha256 ) &&
        ( $TANDEM_QA_DESKTOP != refresh || $TANDEM_VM_GPU == 1 ) &&
        -f tests/guest-$TANDEM_QA_DESKTOP.py ]] ||
@@ -111,6 +117,7 @@ printf '%s\n' "$run" >"$state/path"
 export TANDEM_IMAGE="$image" TANDEM_VM_STATE_DIR="$state" TANDEM_BUILD_DIR="$state" TANDEM_VM_DIR="$run"
 export TANDEM_TCG=0 TANDEM_VM_RAM=3072 TANDEM_BOOT_TIMEOUT=150 TANDEM_EXEC_TIMEOUT=15
 exec > >(tee "$out/lab.log") 2>&1
+logger_pid=$!
 printf 'Evidence: %s\nPrivate run: %s\nVerified base: %s  %s\n' "$out" "$state" "$expected" "$image"
 private_state() {
     [[ $state == /tmp/tandem-qa-lock-???????? && -d $state && -O $state && ! -L $state &&
@@ -137,6 +144,10 @@ finish() {
     rmdir "$run" "$state"
     verify_image
     echo 'PASS isolated VM stopped, disposable overlay removed, factory SHA-256 unchanged'
+    # WSL may tear down the process group before an asynchronous tee flushes
+    # its final line to the host. Close both writers before waiting for EOF.
+    exec >&- 2>&-
+    wait "$logger_pid" || exit 1
     exit "$rc"
 }
 trap finish EXIT
@@ -495,6 +506,32 @@ def sign_in(label):
             break
         time.sleep(.5)
     else:
+        # Report only bounded service states and process counts in this
+        # disposable guest. No command lines, user data or PAM messages.
+        print("Login diagnostic",label,guest(r"""
+            set +e
+            sid=$(loginctl show-seat seat0 -p ActiveSession --value)
+            for key in Class State Type Active Service; do
+                loginctl show-session "$sid" -p "$key" 2>/dev/null
+            done
+            for name in sway tandem-os tandem-indexd; do
+                echo "$name count=$(pgrep -xc "$name" || :)"
+            done
+            uid=$(id -u tandem)
+            runtime="/run/user/$uid"
+            for unit in tandem-indexd.socket tandem-indexd.service; do
+                status=$(runuser -u tandem -- env XDG_RUNTIME_DIR="$runtime" systemctl --user is-active "$unit" 2>/dev/null)
+                echo "$unit ${status:-unavailable}"
+            done
+            echo "Sway sockets=$(find "$runtime" -maxdepth 1 -type s -name 'sway-ipc.*.sock' 2>/dev/null | wc -l)"
+            echo "Wayland sockets=$(find "$runtime" -maxdepth 1 -type s -name 'wayland-*' 2>/dev/null | wc -l)"
+            for owner in sddm tandem; do
+                journalctl -b _UID="$(id -u "$owner")" --no-pager -o cat |
+                    grep -Eio 'failed to (open|start|create|acquire|initialize) (drm|backend|renderer|seat|display|EGL|session)|device or resource busy|permission denied|timed out|out of memory|core dumped|no DRM backend|no GPUs found|cannot open display|session is not active|could not take control|could not find socket' |
+                    sort | uniq -c || :
+            done
+            exit 0
+        """,optional=True),flush=True)
         raise SystemExit("FAIL SDDM did not reach the authenticated Wayland desktop")
     guest(r"""
         session=$(loginctl show-user tandem -p Display --value)
@@ -655,7 +692,7 @@ if suite=="pause":
     sys.exit(0)
 if suite:
     # A dedicated feature run shares only the fresh login fixture.
-    require(suite in ("review","audio","calendar","notices","reminder","planning","refresh","followup","files","layout","intent","account","manual","wireless","bluetooth","terminal","browser"),"Unknown feature test")
+    require(suite in ("review","audio","calendar","notices","reminder","planning","refresh","followup","files","layout","intent","account","manual","note-list","wireless","bluetooth","terminal","browser"),"Unknown feature test")
     try:
         exercise=runpy.run_path("tests/guest-"+suite+".py")["exercise"]
         if suite in ("reminder","planning"):
