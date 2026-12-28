@@ -90,7 +90,23 @@ Item {
         prompt=selection.length?selectionPrompt:String(text || "")
     }
     function fail(message){
-        phase="error";reset()
+        // The first write can already be durable. Never send a selected
+        // photo batch through a new task to retry the second half.
+        var link=phase==="saving" && foreground && task && receiptId===task && noteId &&
+                 (output==="both" || resuming)?{taskId:task,id:noteId,listId:""}:null
+        phase="error"
+        if(link){
+            var note=Receipts.resolve(desk.library,desk.wishes,desk.widgets,link)
+            if(note && note.pendingList && !note.modified){
+                var detail=error
+                // Stop the old broker, discard selection and grants, and
+                // show only this receipt. The user starts and confirms repair.
+                if(selection.length)desk.taskOrigin=null
+                if(resumeLinkedReceipt(link))error=detail
+                return
+            }
+        }
+        reset()
         error=message
     }
     Timer {
@@ -211,7 +227,7 @@ Item {
     function selectReceipt(id){
         if(!foreground || busy || !allReceipts.some(function(row){return row.taskId===id}))return
         if(phase==="saved")phase="idle"
-        receiptId=id;linkedReceipt=null
+        receiptId=id;linkedReceipt=null;error=""
     }
     function resumeLinkedReceipt(link){
         if(!foreground || busy)return false
@@ -291,7 +307,9 @@ Item {
         if(!planningAllowed || !foreground || !reviewed || searchOnly || !expiry.running || !labels.length)return false
         if(resuming){
             var n=desk.library.get(noteId)
-            return output==="list" && status()==="created" && n.taskWantsList && listStatus()==="missing" &&
+            return output==="list" && (!linkedReceipt || (recent && recent.taskId===task && recent.id===noteId &&
+                       recent.pendingList && !recent.modified)) &&
+                status()==="created" && n.taskWantsList && listStatus()==="missing" &&
                 Target.equal(n.taskChecklistTarget,checklistTarget) &&
                 JSON.stringify(Plan.labels(n.sources))===JSON.stringify(labels)
         }

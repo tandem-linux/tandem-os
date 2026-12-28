@@ -27,9 +27,27 @@ Item {
     property color line: "silver"
     property var overlayMap: ({scene:false})
     property var wallMap: null
-    property var wishes: null
-    property var widgets: null
-    property var library: ({availableName:function(folder,title){return title}})
+    property bool ready:false
+    property var wishes: listStore.item
+    property bool assistantEnabled:false
+    property QtObject widgets:QtObject{
+        property var shown:[]
+        function isPinned(id){return false}
+    }
+    property var library: noteStore.item || ({availableName:function(folder,title){return title}})
+    QtObject {
+        id:bridge
+        property var blobs:({})
+        property bool rejectList:false
+        function read(key,fallback){return key in blobs?blobs[key]:fallback}
+        function write(key,value){
+            if(rejectList && key==="tandem.native.wishes.v1")return false
+            blobs[key]=value
+            return true
+        }
+    }
+    Loader {id:noteStore;active:false;sourceComponent:Component{Library{}}}
+    Loader {id:listStore;active:noteStore.active;sourceComponent:Component{WishStore{}}}
     function icon(name){return ""}
     property alias tasks: controller
     QtObject { id:systemServices; signal taskSessionInvalidated() }
@@ -53,9 +71,15 @@ Item {
         signal action(string name,string op)
         signal finished(string op,string status,int count)
         signal lost()
-        function newId(){return "id"}
-        function answer(status,count){}
-        function request(op,task,revision){if(op==="search")action("index.search",op)}
+        property int serial:0
+        property var requests:[]
+        property string reply:""
+        function newId(){return "00000000-0000-4000-8000-"+("000000000000"+(++serial)).slice(-12)}
+        function answer(status,count){reply=status}
+        function request(op,task,revision){
+            requests=requests.concat([{op:op,task:task,revision:revision}])
+            if(op==="search")action("index.search",op)
+        }
         function clearImages(){}
         function stop(){}
         function thumbnail(ref){return assetBase+"symbols/fm-photo-light.svg"}
@@ -111,11 +135,13 @@ Item {
         function cleanup(){
             controller.planningAllowed=true
             controller.prepare("",[])
+            noteStore.active=false;bridge.blobs=({});bridge.rejectList=false
+            taskSession.requests=[];taskSession.reply="";desk.inboxEnabled=false
             fileIndex.revision="revision"
             fileIndex.folderKey="folder";fileIndex.searches=0
             fileIndex.root="/Pictures";fileIndex.grantId="grant";fileIndex.online=true
             taskSession.sameFile=true;taskSession.manualReads=0;desk.taskSelectionValid=true
-            desk.width=900;desk.dark=false
+            desk.width=900;desk.dark=false;desk.taskOrigin=desk
             wait(1)
         }
         function test_disabled_entry_and_repeated_requests(){
@@ -236,6 +262,147 @@ Item {
             verify(!controller.validProposal())
             taskSession.sameFile=true;desk.taskSelectionValid=false
             verify(!controller.validProposal())
+        }
+        function test_interrupted_pair_data(){
+            return [{tag:"write-rejected"},{tag:"disconnect"},{tag:"lost-after-commit"},
+                    {tag:"note-taken-over"},{tag:"source-revoked"},{tag:"repair-rejected"},
+                    {tag:"edited-during-repair"}]
+        }
+        function test_interrupted_pair(data){
+            // Actual stores and review controls, isolated persistence. The
+            // broker callbacks stop at a known boundary between the writes.
+            noteStore.active=true
+            verify(!!library.ready && !!wishes.savedPayload)
+            prepareManual()
+            controller.authorize()
+            taskSession.action("review.show","search")
+            taskSession.finished("search","ok",1)
+            clickPreview()
+            var id=controller.task, oldRevision=controller.revision
+            controller.save("行程")
+            compare(controller.phase,"saving")
+            taskSession.action("notes.create_draft","create_both")
+            compare(taskSession.reply,"created")
+            var note=controller.noteId, original=bridge.blobs[library.storageKey]
+            verify(!!note && library.taskUndoable(note))
+            taskSession.action("notes.get_status","create_both")
+            compare(taskSession.reply,"created")
+            if(data.tag==="lost-after-commit"){
+                taskSession.action("lists.create","create_both")
+                compare(taskSession.reply,"created")
+                taskSession.lost()
+                compare(controller.phase,"saved")
+                compare(controller.recent.output,"both")
+                verify(!control("resume-list").visible && control("open-list").visible)
+                return
+            }
+            if(data.tag==="note-taken-over"){
+                verify(library.rename(note,"用户改名"))
+                taskSession.lost()
+                verify(!control("resume-list").visible)
+                controller.continueList()
+                compare(controller.permit,"")
+                compare(library.get(note).name,"用户改名")
+                compare(wishes.taskList(id),null)
+                return
+            }
+            // A newer receipt must never win over the original task ID.
+            wait(2)
+            var other=taskSession.newId()
+            verify(!!wishes.createTaskList(other,"后来保存",["其他"]))
+            if(data.tag==="write-rejected"){
+                bridge.rejectList=true
+                taskSession.action("lists.create","create_both")
+                compare(taskSession.reply,"failed")
+                taskSession.finished("create_both","failed",0)
+                compare(controller.error,wishes.taskListError)
+                verify(!!controller.error)
+            }else if(data.tag==="source-revoked"){
+                fileIndex.root="/Home";fileIndex.changed()
+            }else taskSession.lost()
+            compare(controller.phase,"saved")
+            compare(controller.history[0].taskId,other)
+            compare(controller.recent.taskId,id)
+            compare(controller.recent.id,note)
+            verify(sheet.partial && control("resume-list").visible && control("open-note").visible)
+            compare(control("finish").text,"关闭")
+            verify(!control("submit").visible && !control("open-list").visible && !control("save").visible)
+            compare(controller.permit,"")
+            compare(controller.grant,"")
+            compare(desk.taskOrigin,null)
+            compare(controller.selection.length,0)
+            compare(controller.references.length,0)
+            compare(controller.items.length,0)
+            compare(wishes.taskList(id),null)
+            bridge.rejectList=false
+            taskSession.action("lists.create","create_both")
+            compare(taskSession.reply,"stale")
+            compare(wishes.taskList(id),null)
+            desk.taskSelectionValid=false;taskSession.sameFile=false
+            tryVerify(function(){return control("resume-list").activeFocus})
+            mouseClick(control("resume-list"))
+            compare(controller.phase,"draft")
+            verify(controller.resuming && controller.body.indexOf("one.png")>=0)
+            verify(!control("back").visible && !control("review-inbox").visible)
+            compare(controller.task,id)
+            verify(controller.revision!==oldRevision)
+            compare(taskSession.requests.length,2)
+            compare(wishes.taskList(id),null)
+            tryCompare(control("title"),"activeFocus",true)
+            compare(control("title").text,"行程")
+            compare(control("save").text,"确认补建清单")
+            verify(control("save").enabled && waitForItemPolished(control("save").parent))
+            if(data.tag==="edited-during-repair"){
+                verify(library.rename(note,"保留我的标题"))
+                mouseClick(control("save"))
+                compare(taskSession.requests.length,2)
+                compare(controller.permit,"")
+                verify(!control("resume-list").visible)
+                compare(library.get(note).name,"保留我的标题")
+                compare(wishes.taskList(id),null)
+                return
+            }
+            mouseClick(control("save"))
+            compare(taskSession.requests.length,3)
+            compare(taskSession.requests[2].op,"status")
+            taskSession.action("notes.get_status","status")
+            taskSession.finished("status","created",0)
+            compare(taskSession.requests[3].op,"resume_list")
+            taskSession.action("lists.get_status","resume_list")
+            compare(taskSession.reply,"missing")
+            taskSession.action("notes.get_status","resume_list")
+            compare(taskSession.reply,"created")
+            bridge.rejectList=data.tag==="repair-rejected"
+            taskSession.action("lists.create","resume_list")
+            if(bridge.rejectList){
+                compare(taskSession.reply,"failed")
+                taskSession.finished("resume_list","failed",0)
+                compare(controller.phase,"saved")
+                compare(controller.error,wishes.taskListError)
+                compare(controller.recent.taskId,id)
+                verify(sheet.partial && control("resume-list").visible)
+                compare(controller.permit,"")
+                compare(taskSession.requests.length,4)
+                compare(wishes.taskList(id),null)
+                compare(bridge.blobs[library.storageKey],original)
+                controller.selectReceipt(other)
+                compare(controller.error,"")
+                return
+            }
+            compare(taskSession.reply,"created")
+            taskSession.action("lists.get_status","resume_list")
+            taskSession.finished("resume_list","created",0)
+            compare(controller.phase,"saved")
+            compare(control("finish").text,"完成")
+            compare(controller.recent.output,"both")
+            compare(controller.recent.id,note)
+            compare(controller.recent.listId,wishes.taskList(id).id)
+            verify(!control("resume-list").visible)
+            compare(bridge.blobs[library.storageKey],original)
+            compare(wishes.taskList(other).title,"后来保存")
+            verify(taskSession.requests.every(function(r){return r.task===id}))
+            compare(taskSession.manualReads,1)
+            compare(fileIndex.searches,0)
         }
         function test_manual_revoke_before_read(){
             prepareManual()

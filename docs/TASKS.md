@@ -123,7 +123,8 @@
 输入「找出差旅报销截图，整理成手记和核对清单」。在复核或预览时，可以切换要保存的结果。检查标题和内容后选择「确认保存手记和清单」。点击「查看手记」回到带原图链接的正文，点击「打开清单」打开独立的本地 A2UI 窗口。只需要清单时可直接输入「找出差旅报销截图，整理成清单」。
 
 - 独立清单只使用所选图片的序号、日期和文件名。它与手记里的「核对原图」分别记录进度。可以在「许愿画室」的「任务清单」中继续编辑。勾选、添加项目、改名、固定到桌面都会保留用户的修改，并停止整组自动撤销。
-- 任务中心从两份资料库读取最近 20 组可见结果。先核验手记再写清单。若第二步中断，可从回执点「补建清单」，只根据已保存的来源重新预览，再点「确认补建清单」。不会重新读取图片、重复保存手记或恢复旧授权。
+- 任务中心先保存并核验手记，再写入清单。如果第二步失败或服务断开，面板仍在前台并能核实原手记未改、清单缺失时，会直接显示「仅手记已保存」和这项任务的回执，清除本次选图和读取授权。即使有更新的回执，也会定位到原手记。如果两项已保存，断线后核实结果就会显示两项。
+- 点「补建清单」可根据手记里保存的日期和文件名重新预览。只有点「确认补建清单」才会继续原任务，不会重读原图或重复保存手记。也可以先关闭，稍后从「历史记录」找到原任务再补建。手动修改手记后不能再补建。
 - 点击「撤销手记和清单」时，先核对两项结果，再依次归档清单、把手记移入废纸篓。每一步都会复核状态。若只完成了第一步，可再次确认撤销余下的手记。已归档的清单可在许愿画室手动恢复。
 - 任一资料库无法解析或任务标识冲突时，任务中心停止写入。请保留原来的 `$XDG_CONFIG_HOME/tandem/desktop.ini`，检查本地文件或使用已知良好的备份。默认配置目录为 `~/.config`。
 
@@ -198,9 +199,9 @@ python3 -IB services/aci/sdk/python/test_markdown_tasks.py
 python3 -IB services/aci/sdk/python/test_reviewable_inbox.py apps/desktop
 python3 -IB apps/desktop/tests/test_checklist_apps.py
 python3 -B services/task-actions/test.py apps/desktop
-for suite in wishlists taskstores checklisttarget calendarreminders
+for suite in wishlists taskstores taskreview checklisttarget calendarreminders
 do
-    QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software qmltestrunner -input "apps/desktop/tests/tst_${suite}.qml"
+    QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/lib/qt6/bin/qmltestrunner -input "apps/desktop/tests/tst_${suite}.qml"
 done
 TANDEM_TASK_CAPTURES="$HOME/task-captures" ./apps/desktop/tests/window-actions.sh tasks
 TANDEM_TEST_REMINDERS_ONLY=1 TANDEM_TASK_CAPTURES="$HOME/reminder-captures" ./apps/desktop/tests/window-actions.sh tasks
@@ -213,6 +214,6 @@ bash apps/desktop/tests/task-session.sh
 
 这些桌面测试建立私有 Sway 和 D-Bus 会话，分别运行浅色内置索引和深色独立索引，使用临时用户目录及三张合成截图。常规测试覆盖选区接力、仅靠 OCR 的检索、完整文件名匹配、预览选取、重启撤销、手动编辑保护、定位原图、核对清单进度，以及同名替换后拒绝写入。单独的待办测试覆盖复核前取消、重启恢复、从当前清单核对及归档。关联提醒测试会创建两份手记、重启桌面、从日历打开较早的一份并定位原图。设置 `TANDEM_TEST_FOLLOWUP_DUE=1` 时还会等待真实时钟到期，核对通知点击与源任务撤销后的行为。运行结束后清除合成输入。截图输出目录由调用者管理。
 
-Qt 测试依赖 `qml-module-qttest` 和 `qtdeclarative5-dev-tools`。中断用例在关闭测试桌面后仅回退临时资料库的清单字段，以复现手记已提交、清单尚未写入的状态。它验证恢复与重新确认，不涵盖真实设备断电时的磁盘缓存行为。
+Qt 测试依赖 `qml6-module-qttest` 和 `qt6-declarative-dev-tools`。`tst_taskreview.qml` 使用手记和清单的真实存储组件、内存中的测试资料及模拟服务回调，覆盖第二步写入失败、断线、补建前手改、补建再次失败和两项已提交后失联。桌面重启用例在关闭测试桌面后仅回退临时资料库的清单字段，验证恢复与重新确认，不涵盖真实设备断电时的磁盘缓存行为。
 
 外部应用开发可参考 [Python SDK 与 Rust 双向调用](../services/aci/sdk/python/README.md)。内置任务中心接受上述四类提供方，待办使用另一套私有管理器。隔离桌面检查覆盖取消、过滤已完成项、外部编辑后拒绝撤销、跨进程重启核对和归档。通用第三方任务编排和无人值守写入均未开放。

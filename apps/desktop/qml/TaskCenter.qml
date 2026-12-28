@@ -233,7 +233,8 @@ Glass {
             visible:width>45
             height:parent.height;px:12;color:desk.muted
             text:sheet.deliveryOpen?"交付记录":sheet.historyOpen?"保存记录":sheet.previewing?"查看原图 · "+(sheet.pictureIndex+1)+" / "+sheet.task.items.length:
-                 sheet.inputStage?(!sheet.planning?"保存记录":sheet.boundCount?"整理选图":"本机检索"):sheet.handoff?sheet.appName+" · 需单独核对":sheet.done?"已完成":sheet.phase==="grant"?"确认范围":
+                 sheet.inputStage?(!sheet.planning?"保存记录":sheet.boundCount?"整理选图":"本机检索"):sheet.handoff?sheet.appName+" · 需单独核对":
+                 sheet.phase==="saved" && sheet.partial?"仅手记已保存":sheet.done?"已完成":sheet.phase==="grant"?"确认范围":
                  sheet.drafting?"确认"+sheet.outputName:sheet.picking?"复核原图":"处理中"
         }
         TaskButton {
@@ -269,7 +270,7 @@ Glass {
         x:sheet.inset;y:header.y+header.height+(sheet.compact?5:11)
         width:parent.width-2*x;height:3;spacing:5
         property int count:sheet.browsing?1:sheet.task.inboxStep||sheet.handoff?4:sheet.task.searchOnly&&!sheet.inputStage&&!sheet.done?2:3
-        property int position:sheet.done?3:sheet.drafting||sheet.phase==="saving"?2:sheet.picking?1:0
+        property int position:sheet.phase==="saved" && sheet.partial?1:sheet.done?3:sheet.drafting||sheet.phase==="saving"?2:sheet.picking?1:0
         Repeater {
             model:steps.count
             Rectangle {
@@ -721,7 +722,7 @@ Glass {
                 text:sheet.phase==="searching"?sheet.task.query:sheet.phase==="undone"?
                         (sheet.undoOutput==="both"?"可在手记废纸篓中还原手记，在许愿画室中恢复清单。":
                          sheet.undoOutput==="list"?"可在许愿画室中恢复清单，原内容未改动。":"原图未改动。你可以在手记废纸篓中还原。"):
-                     sheet.phase==="saved"?(sheet.partial?(sheet.planning?"可以继续预览并确认补建清单。":"如需补建清单，请在「账户与登录」开启新图片任务。"):
+                     sheet.phase==="saved"?(sheet.partial?(sheet.planning?"点「补建清单」重新预览。只使用手记已保存的文件名和日期，不再读取原图。":"如需补建清单，请在「账户与登录」开启新图片任务。"):
                         sheet.handoff?(desk.inboxEnabled?(sheet.plannedApp?"下一步核对「"+sheet.appName+"」。确认前不会创建副本。":
                         "可按原任务编号核对待办状态。首次创建前会逐项预览。"):
                         sheet.appName+"暂不可用。可稍后从任务记录继续核对。"):
@@ -864,7 +865,8 @@ Glass {
                 primary:true;onClicked:sheet.task.reviewInbox()
             }
             TaskButton {
-                objectName:"task-finish";text:"完成";visible:sheet.done||sheet.picking&&sheet.task.searchOnly
+                objectName:"task-finish";text:sheet.phase==="saved" && sheet.partial?"关闭":"完成"
+                visible:sheet.done||sheet.picking&&sheet.task.searchOnly
                 onClicked:desk.dismiss()
             }
         }
