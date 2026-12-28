@@ -1,5 +1,7 @@
 # tandem 桌面使用的第三方组件
 
+当前 `main` 从系统加载 Qt 6。构建和运行依赖见[主仓说明](../../README.md)。分发二进制包前，请按实际使用的 Qt 版本及模块核对许可证、声明和对应源码。以下 Qt 5 运行时清单仅适用于旧版打包流程。
+
 Linux x86_64 应用通过共享库加载 Qt。随附运行时取自 Riverbank Computing 发布的 PyQt5-Qt5 5.15.19 Linux manylinux2014 x86_64 wheel。该 wheel 的发行元数据声明 LGPLv3。tandem 从中复制 Qt 库、QML 模块和插件，应用直接通过 C++ 调用 Qt。发行包中的 `runtime/SHA256SUMS` 记录每个文件的摘要，`runtime/licenses/Qt-runtime-metadata.txt` 保留原始包元数据。[二进制发行来源](https://pypi.org/project/PyQt5-Qt5/5.15.19/)
 
 | 组件 | 在桌面中的用途 | 版本对应的源码 |

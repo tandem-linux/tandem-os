@@ -1,6 +1,6 @@
 # tandem OS · GitHub 入库和日常维护
 
-建议先建一个**私有单仓库**维护原生桌面、后台服务、平台脚本和实验。这样可以在同一条合并请求中同时审查协议、服务端、客户端与回归测试。Web 和 Flutter 对照工程继续独立保存。本次交付未创建 GitHub 仓库，未推送代码，也未改变现有远端。
+[tandem OS](https://github.com/tandem-linux/tandem-os) 的 `main` 分支包含桌面、后台服务、平台脚本和实验。[独立 ACI](https://github.com/tandem-linux/aci) 的 `main` 与桌面仓库的 `services/aci` 按 Git 树校验。按[检出说明](LOGIN-PREVIEW.md#从哪里开始)通过 HTTPS 克隆，核对版本后即可开发。下文的离线导入步骤仅供创建独立副本时参考。
 
 ## 仓库地图
 

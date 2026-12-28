@@ -1,21 +1,27 @@
 # Debian 13 登录版开发交接
 
-用户在普通桌面说明想做的事，助手找到合适的应用，先说清要读什么、要改什么，再按用户的选择执行。切换应用、锁屏或文件发生变化后，相关操作需要重新核对。这里记录的是开发分支和本地虚拟机的结果，实体机安装和正式发布还需要独立验证。
+用户在普通桌面说明想做的事，助手找到合适的应用，先说清要读什么、要改什么，再按用户的选择执行。切换应用、锁屏或文件发生变化后，相关操作需要重新核对。这里记录的是本地 Qt 5 虚拟机的验收结果，实体机安装和正式发布还需要独立验证。
 
 ## 从哪里开始
 
-在 Ubuntu Bash 中准备 Git 和可访问组织私有仓库的 SSH 配置、Python 3.11 以上、带 rustfmt 的近期 Rust 稳定版。将三个工作目录放在同一级。VM 工程位于桌面仓库的独立分支，单独检出可保留两份工作树。日常构建使用主仓内的 `services/aci`。独立仓库用于验证互操作和 SDK 示例。
+在 Ubuntu Bash 中准备 Git、Python 3.11 以上、带 rustfmt 的近期 Rust 稳定版。将三个工作目录放在同一级。VM 工程位于桌面仓库的独立分支，单独检出可保留两份工作树。日常构建使用主仓内的 `services/aci`。独立仓库用于验证互操作和 SDK 示例。
 
 ```bash
-git clone --single-branch --branch feature/aci-workflows git@github.com:tandem-linux/tandem-os.git tandem-os
-git clone --single-branch --branch feature/python-sdk git@github.com:tandem-linux/aci.git aci
-git clone --single-branch --branch vm/tandem-distro git@github.com:tandem-linux/tandem-os.git tandem-distro
+git clone --single-branch --branch main https://github.com/tandem-linux/tandem-os.git tandem-os
+git clone --single-branch --branch main https://github.com/tandem-linux/aci.git aci
+git clone --single-branch --branch vm/tandem-distro https://github.com/tandem-linux/tandem-os.git tandem-distro
 git -C tandem-os rev-parse HEAD:services/aci
 git -C aci rev-parse 'HEAD^{tree}'
 (cd tandem-os && python3 -B scripts/check-release.py --aci ../aci)
 ```
 
 两次 `rev-parse` 的结果应与[兼容记录](../scripts/aci-compat.json)中的 `aci_tree` 一致。同一个 ACI 树可以被不同的仓库提交引用。
+
+**重新构建登录版时**，`main` 已迁移到 Qt 6，现有镜像打包流程仍依赖 Qt 5。在独立目录中执行上述克隆命令，再在该目录执行下方命令，切换到与打包脚本配套的桌面提交。日常开发 Qt 6 桌面或打开已生成的镜像时跳过这一步。
+
+```bash
+git -C tandem-os switch --detach 1aff18d2d9ca1b254f67c762340cf5fcfa43edb8
+```
 
 - 已有镜像的构建机可从 `tandem-distro` 双击 `open-login.cmd`，或按[登录版说明](https://github.com/tandem-linux/tandem-os/blob/vm/tandem-distro/README.md)从 PowerShell 7 指定构建号打开。普通启动无网卡。
 - 新主机需要按[构建与复验](https://github.com/tandem-linux/tandem-os/blob/vm/tandem-distro/DEVELOPMENT.md#构建与复验)准备 WSL2 和 Debian 开发目录。可先使用 `TANDEM_LOGIN_NO_MODELS=1` 验证无需模型的路径。模型、QCOW2、写入层和登录凭据只保留在构建机。

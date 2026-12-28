@@ -6,7 +6,7 @@ Debian 13 amd64 上的原生桌面环境。C++17 与 Qt Quick 6 / QML 负责交�
 
 ## 本地开发版 · 任务中心
 
-[Debian 13 登录版体验与交接](docs/LOGIN-PREVIEW.md)包括三个工作目录的检出步骤、无模型构建、登录和锁屏操作，以及在本机虚拟机上试用助手的方法。虚拟机工程单独维护，镜像和初始密码留在本机构建环境。
+[Debian 13 登录版体验与交接](docs/LOGIN-PREVIEW.md)包括三个工作目录的检出步骤、无模型构建、登录和锁屏操作，以及在本机虚拟机上试用助手的方法。主线桌面使用 Qt 6，登录版打包仍需按说明检出配套的 Qt 5 桌面。镜像和初始密码留在本机构建环境。
 
 在「设置 → 账户与登录 → 管理」可以[暂停本机助手与新图片任务](docs/TASKS.md#暂停本机助手)。关闭后仍可按 **Ctrl+Shift+J** 查看旧回执和撤销。
 
@@ -65,7 +65,7 @@ Debian 13 amd64 上的原生桌面环境。C++17 与 Qt Quick 6 / QML 负责交�
 | [系统分层与仓库映射](ARCHITECTURE.md) · [模块地图](docs/MODULES.md) | 查看六层金字塔架构、`tandem-linux` 仓库划分与模块维护归属 |
 | [服务手册](docs/SERVICES.md) | 启用、停用、排查索引与许愿网关，了解数据权限 |
 | [跨仓发布检查](docs/RELEASE-CHECKS.md) · [目标机诊断](platform/diagnostics/README.md) | 验证源码版本、依赖和运行环境 |
-| [GitHub 操作手册](docs/GITHUB.md) | 从 bundle 或 ZIP 开始，导入私有库，维护分支和 Releases |
+| [GitHub 操作手册](docs/GITHUB.md) | 克隆公开源码，维护分支和 Releases，或从 bundle 和 ZIP 导入副本 |
 | [验收记录](docs/ACCEPTANCE.md) | 查看测试结果、复验命令、硬件与安全边界 |
 | [桌面使用](apps/desktop/README.md) · [登录会话](apps/desktop/SESSION.md) | 运行、快捷键、系统安装与回退 |
 
