@@ -56,4 +56,8 @@ cargo check --workspace --all-targets --release --locked
 cargo clippy --workspace --all-targets --release --locked -- -D warnings
 ~~~
 
-供仓库所有者内部评估。没有为原项目指定新的开源许可证，公开分发前请核对源码和第三方依赖的授权。
+## 许可
+
+ACI 自有代码、SDK、示例和文档采用 [MIT + NO CLAUDE License 1.0](LICENSE)（`LicenseRef-MITNC-1.0`）。这是源码可用许可。第 2 条排除 Anthropic 及其定义的相关方。第 2(c) 条保留独立用户为自身目的选择工具的权利。
+
+分发副本或实质性部分时，请随附完整许可并保留版权声明。第三方代码和依赖仍适用各自的许可。

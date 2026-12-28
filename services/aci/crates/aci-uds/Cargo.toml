@@ -2,6 +2,7 @@
 name = "aci-uds"
 version.workspace = true
 edition.workspace = true
+license-file.workspace = true
 
 [dependencies]
 aci-protocol.workspace = true

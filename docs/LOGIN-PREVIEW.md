@@ -15,7 +15,7 @@ git -C aci rev-parse 'HEAD^{tree}'
 (cd tandem-os && python3 -B scripts/check-release.py --aci ../aci)
 ```
 
-ACI 版本为 `346afcb`。本次两个 Git 树都应为 `4242841f96cfc6a3e3c6e55875b65643bf385624`。跨仓检查还会核对[兼容记录](../scripts/aci-compat.json)。同一个 ACI 树可以被不同的仓库提交引用。
+两次 `rev-parse` 的结果应与[兼容记录](../scripts/aci-compat.json)中的 `aci_tree` 一致。同一个 ACI 树可以被不同的仓库提交引用。
 
 - 已有镜像的构建机可从 `tandem-distro` 双击 `open-login.cmd`，或按[登录版说明](https://github.com/tandem-linux/tandem-os/blob/vm/tandem-distro/README.md)从 PowerShell 7 指定构建号打开。普通启动无网卡。
 - 新主机需要按[构建与复验](https://github.com/tandem-linux/tandem-os/blob/vm/tandem-distro/DEVELOPMENT.md#构建与复验)准备 WSL2 和 Debian 开发目录。可先使用 `TANDEM_LOGIN_NO_MODELS=1` 验证无需模型的路径。模型、QCOW2、写入层和登录凭据只保留在构建机。

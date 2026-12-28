@@ -6,6 +6,8 @@
 
 转换器会拒绝已识别的否定语句、不支持的布局、相互矛盾的修改和时长不符的模型回复。比如「不用加 30 秒倒计时」不会把双列改为单列。现有检查以有限的中文句式为准，组合表达和夹带其他操作的指令仍可能误判。被拒时界面可能只显示通用网关错误，请改成简短、正向的请求。平铺「手记」与「文件」属于独立的桌面助手能力。
 
+[LICENSE-tandem](LICENSE-tandem) 适用于本项目的清单生成器代码。模型权重的 LICENSE、NOTICE 和来源记录与代码许可分开保存，详见[权重说明](WEIGHTS.md)。
+
 ## 准备一次
 
 在 Debian 13 amd64 的可信本机目录操作。使用 Python 3.11 以上、Node.js 24、npm、curl、systemd-socket-activate 和可用的 tandem 桌面。已验证 Node.js 24.22.3 和 node-llama-cpp 3.22.5 的 Linux x64 CPU 预编译包。以下指令从源码根目录执行。如使用预览二安装包，将第一行改成 `source_dir=/opt/tandem/tools/wish-model`。先审阅 [模型来源](WEIGHTS.md) 和依赖锁文件。不要用 sudo 启动模型。
@@ -19,7 +21,7 @@ for name in tripilot-model-qwen tripilot-model-qwen-part-{1..5}; do
     npm pack --ignore-scripts --pack-destination "$archives" "$name@0.1.0-alpha.1" || break
 done
 python3 -IB "$source_dir/prepare.py" --archives "$archives" --output "$runtime" &&
-    cp "$source_dir"/{package.json,package-lock.json} "$runtime/" &&
+    cp "$source_dir"/{package.json,package-lock.json,LICENSE-tandem} "$runtime/" &&
     npm ci --prefix "$runtime" --ignore-scripts --omit=optional --no-audit --no-fund
 ~~~
 

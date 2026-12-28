@@ -18,12 +18,18 @@ CORE = {
 def verify(tandem):
     meta = json.loads(subprocess.check_output(
         ['cargo', 'metadata', '--offline', '--locked', '--format-version', '1', '--no-deps'], cwd=ROOT))
+    license_path = ROOT / 'LICENSE'
+    if not license_path.is_file() or 'SPDX-License-Identifier: LicenseRef-MITNC-1.0' not in license_path.read_text().splitlines():
+        raise ValueError('Missing ACI MITNC-1.0 license')
     names = {p['name'] for p in meta['packages']}
     if not CORE.keys() <= names:
         raise ValueError('Incomplete ACI core')
     for p in meta['packages']:
         name = p['name']
-        folder = Path(p['manifest_path']).relative_to(ROOT).parts[0]
+        manifest = Path(p['manifest_path'])
+        if p['license'] or (manifest.parent / (p['license_file'] or '')).resolve() != license_path:
+            raise ValueError(f'Check license-file for {name}')
+        folder = manifest.relative_to(ROOT).parts[0]
         expected = CORE[name] if folder == 'crates' else {'aci-sdk'}
         refs = {d['name'] for d in p['dependencies']}
         if refs & names != expected:
