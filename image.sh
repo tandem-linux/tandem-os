@@ -121,7 +121,7 @@ printf '{"action":"quit"}\n' | timeout 20 chroot "$mnt" env -i HOME=/tmp LANG=C.
     PATH=/usr/bin:/bin QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
     /opt/tandem/run.sh --windowed --fresh --offline --inspect
 version=${TANDEM_VM_VERSION:-4.1.0~preview21+vm$(date -u +%Y%m%d%H%M%S)}
-bash "$here/package.sh" "$app" "$version" "$out/tandem-desktop-vm.deb"
+TANDEM_SOURCE="$src" bash "$here/package.sh" "$app" "$version" "$out/tandem-desktop-vm.deb"
 install -m644 "$out/tandem-desktop-vm.deb" "$mnt/tmp/payload.deb"
 chroot "$mnt" dpkg -i /tmp/payload.deb
 unlink "$mnt/tmp/payload.deb"

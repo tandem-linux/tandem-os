@@ -86,6 +86,48 @@ PY
         if any(min(edges)<100 if i<expected else max(edges)>10 for i, edges in enumerate(counts)):
             raise RuntimeError(f"Expected {expected} temporary location outlines, got edge counts {counts}")
 
+    def check_trash():
+        # These actions operate only on the new fixture in this offline guest.
+        document = str(folder / "FOREST.txt")
+        click(496, 238, "right")
+        capture("17-file-menu")
+        chord("end")
+        time.sleep(.25)
+        chord("ret")
+        capture("18-trash-confirm")
+        run('test "$(cat -- "$1")" = "second folder"', document)
+        click(882, 512)
+        run(r"""
+            test ! -e "$1"
+            cd "$HOME/.local/share/Trash"
+            test "$(stat -c %a info/FOREST.txt.trashinfo)" = 600
+            grep -Fxq "Path=$1" info/FOREST.txt.trashinfo
+        """, document)
+        click(1036, 829)
+        capture("19-trash")
+        verify_text("404,225 197x60", "FOREST")
+        # Neither a menu nor the restore prompt may be replaced by a bus request.
+        click(496, 199, "right")
+        capture("20-trash-menu")
+        blocked()
+        chord("home")
+        time.sleep(.25)
+        chord("ret")
+        capture("21-restore")
+        blocked()
+        run('test ! -e "$1"', document)
+        click(886, 512)
+        run('test "$(cat -- "$1")" = "second folder"', document)
+        click(421, 86)
+        capture("22-trash-back")
+        visible("Garden", "FOREST")
+        click(245, 431)
+        capture("23-trash-empty")
+        chord("backspace")
+        capture("24-sidebar-back")
+        visible("Garden", "FOREST")
+        print("PASS Files right-click Delete, Dock Trash, restore, sidebar and Back to Garden", flush=True)
+
     def inspect_details():
         paths = [item, second, *extras]
 
@@ -212,6 +254,8 @@ PY
 
         if details:
             inspect_details()
+        if os.environ.get("TANDEM_QA_TRASH") == "1":
+            check_trash()
 
         # A real user selection must block navigation. The same requests
         # must also leave open sheets, the welcome page and the lock alone.

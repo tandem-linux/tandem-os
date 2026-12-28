@@ -14,6 +14,8 @@ scratch=$(mktemp -d "$(dirname "$out")/.agent.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 app="$scratch/opt"
 install -d -m755 "$app/sdk/python"
+install -Dm644 "$src/services/aci/LICENSE" "$app/licenses/aci/LICENSE"
+install -Dm644 "$src/services/wish-gateway/LICENSE-Go" "$app/licenses/LICENSE-Go"
 export CARGO_TARGET_DIR="$(realpath -m "${CARGO_TARGET_DIR:-$HOME/.cache/tandem-vm/target}")"
 cargo build --locked --release --manifest-path "$src/services/aci/Cargo.toml" \
     -p aci-manager -p aci-mcp -p aci-cli -p cli-normalizer

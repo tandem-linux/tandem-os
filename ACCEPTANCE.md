@@ -2,6 +2,24 @@
 
 本次在 Windows 的 Ubuntu WSL2 环境使用 QEMU 10.2.1 和 KVM，客体为 Debian 13.8 amd64、Linux 6.12.117。虚拟机从 QCOW2 自带的 EXTLINUX、内核及 initramfs 启动。默认没有网卡，未把宿主个人目录映射进虚拟机。测试使用 Qt 生成的示例图和独立写入层。
 
+## 2026-12-28 文件菜单与废纸篓
+
+本次完整登录版构建号为 `debian13-20261228-090418-gFNOXH`。默认快捷方式使用这个新基盘。先前安装和写入层保留，可用下方交接表中的原构建号继续访问。
+
+| 项目 | 构建机上的记录 |
+| --- | --- |
+| 原生编译及镜像 | `native-20261228-090356-CfClAQFe`、`build-isolated-20261228-090417-muy6lk3e` |
+| QCOW2 SHA-256 | `24428fc6b2b763960ab25ae714301a78237f02a1eb99d8ff9766a3f72b3c8a8e` |
+| 桌面 deb SHA-256 | `db53d127442e812e550af9abaadac7e39f4dd4da3b46d13df1243c898a3131e2` |
+| GPU 登录及交互 | `files-login-gpu-20261228-090609-sIeAT2G4` |
+| 浅色、深色和旧布局恢复 | `desktop-full-20261228-090639-GVjLSMzd` |
+| 文件操作及使用记录 | `trash-native-20261228-090326-7G8WInCW`、`trash-history-20261228-090432-7ZZlD3df` |
+| 启动器与工作区 | `trash-spaces-20261228-090619-1nCIvo5i` |
+
+以上日志目录位于 `H:\tandem-linux\vm-tests`。WSL 与 Windows 分别核对安装包和基盘摘要。GPU 用例使用 VirGL、D3D12 和 GTX 1660 SUPER。实测在 Garden 中右击测试文件，按 End 和回车进入删除确认。确认后从 Dock 打开废纸篓，在还原对话框中确认，核对原文件内容。点击后退回到 Garden，再从侧栏进入空废纸篓，按退格返回。见 `files-17-file-menu.png` 至 `files-24-sidebar-back.png`。随后核对对话框和锁屏期间的定位请求均被拒绝、解锁后定位服务恢复。测试写入层已清理，基盘摘要未变。此次未重跑旧版所有扩展功能用例。
+
+前一次构建复现了登录环境下的权限问题。新版本只为移入废纸篓的 gio 子进程设置私有权限掩码，来宾检查新记录权限为 0600。原生测试另验证可被同组写入的记录不能用于还原，同名文件不被覆盖。未改写旧回收记录。
+
 ## 2026-12-28 登录版交接
 
 本次构建使用 `tandem-os` 的桌面代码 `9b904b5` 和会话改动 `e504eb2`，内嵌 ACI 与独立仓库 `346afcb` 的树相同。下列记录都位于构建机 `H:\tandem-linux\vm-tests`。仅代码、构建说明与验收记录进入 Git。开发机上的两个版本分别对应以下[构建步骤](DEVELOPMENT.md#构建与复验)。

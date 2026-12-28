@@ -46,7 +46,15 @@ $version = 'debian13-20261227-232001-hvGilc'
 
 需要 x86_64 主机、名为 `Ubuntu` 的 WSL2 发行版和普通默认用户。本机用户 UID 为 1000。WSL 需要可用的 KVM、loop 设备、挂载命名空间和 OverlayFS。先确认 `/mnt/h` 真的是 H 盘挂载点，镜像会写入 `H:\tandem-linux\vm-login`，原生构建目录和初始密码留在 WSL。Windows 查看器使用 PowerShell 7、带 Tk 和 Pillow 的 Python。GPU 运行还需要 WSLg 和支持 VirGL 的 QEMU。
 
-将 `tandem-distro` 与 `tandem-os` 放在同一级。在 WSL 中进入 `tandem-distro`，安装[基础构建依赖](README.md#在-ubuntu-或-debian-重新构建)中列出的软件包，另需近期 Rust 稳定版、Go 1.22 以上、Python 3.11 以上、编译工具和带 JPEG 的 Pillow。首次准备要从 Debian 和 Cargo 下载依赖，已备好缓存时可按[附加组件说明](BUILD-AGENT.md)离线编译。在同一个 Bash 终端执行以下步骤。
+在一个空目录里检出以下两个工作目录。镜像内的桌面和构建工具依赖 Qt 5，以下命令将桌面固定在相应提交。SDDM 的 Qt 6 运行库只用于登录页。
+
+```bash
+git clone --single-branch --branch vm/tandem-distro https://github.com/tandem-linux/tandem-os.git tandem-distro
+git clone --single-branch --branch main https://github.com/tandem-linux/tandem-os.git tandem-os
+git -C tandem-os switch --detach 1aff18d2d9ca1b254f67c762340cf5fcfa43edb8
+```
+
+在 WSL 中进入 `tandem-distro`，安装[基础构建依赖](README.md#在-ubuntu-或-debian-重新构建)中列出的软件包，另需近期 Rust 稳定版、Go 1.22 以上、Python 3.11 以上、编译工具和带 JPEG 的 Pillow。首次准备要从 Debian 和 Cargo 下载依赖，已备好缓存时可按[附加组件说明](BUILD-AGENT.md)离线编译。在同一个 Bash 终端执行以下步骤。
 
 ```bash
 set -euo pipefail
@@ -99,7 +107,7 @@ sudo env "${common[@]}" \
 从 `Built` 行复制自己的绝对路径，并核对 WSL 构建记录。以下示例指向本机的完整版。若用了无模型版，需要将 `qa=()` 换成 `qa=(TANDEM_QA_NO_MODELS=1)`，测试将检查模型目录和环境覆盖都不存在。不要在有模型的构建中启用它。
 
 ```bash
-disk=/mnt/h/tandem-linux/vm-login/debian13-20261228-053026-JjfEF9/tandem.qcow2
+disk=/mnt/h/tandem-linux/vm-login/debian13-20261228-090418-gFNOXH/tandem.qcow2
 folder=$(dirname "$disk")
 version=$(basename "$folder")
 digest=$(sudo cut -d' ' -f1 "/var/tmp/tandem-login-build/$version.sha256")
@@ -112,6 +120,7 @@ check_login
 check_login TANDEM_QA_DESKTOP=manual TANDEM_QA_PICK_BOTH=1
 check_login TANDEM_QA_DESKTOP=reminder TANDEM_QA_WEEK=1
 check_login TANDEM_QA_DESKTOP=files TANDEM_QA_FILE_DETAILS=1
+check_login TANDEM_QA_DESKTOP=files TANDEM_QA_TRASH=1
 check_login TANDEM_QA_REVIEW=1 TANDEM_QA_LIST_HISTORY=1 TANDEM_QA_DELIVERIES=1
 ```
 
@@ -122,7 +131,7 @@ check_login TANDEM_QA_REVIEW=1 TANDEM_QA_LIST_HISTORY=1 TANDEM_QA_DELIVERIES=1
 普通 `open` 冷启动或恢复时不创建网卡。需要联网时，先保存文件并正常关闭**同一个构建、同一种图形模式**的虚拟机。然后显式使用 `open-online`，一次启动有效。命令要求完整构建号，不接受默认镜像。
 
 ~~~powershell
-$version = 'debian13-20261228-053026-JjfEF9'
+$version = 'debian13-20261228-090418-gFNOXH'
 .\login.ps1 gpu build $version open-online
 .\login.ps1 gpu build $version info
 .\login.ps1 gpu build $version view
@@ -138,8 +147,8 @@ $version = 'debian13-20261228-053026-JjfEF9'
 在 WSL 的工程目录中，`python3 -IB tests/test-login-network.py` 可离线检查命令分派和拒绝条件。下方的真实启动复验在单独的 Linux 网络命名空间中执行，只有回环设备和一次性网页。不会向外部网络发送测试请求。
 
 ~~~bash
-sudo bash tests/lab-network.sh /mnt/h/tandem-linux/vm-login/debian13-20261228-053026-JjfEF9/tandem.qcow2 \
-  95e612139de75f57b83efcc6f3aea06df02717b1722a684aa4d49c195ae0fcdc
+sudo bash tests/lab-network.sh /mnt/h/tandem-linux/vm-login/debian13-20261228-090418-gFNOXH/tandem.qcow2 \
+  24428fc6b2b763960ab25ae714301a78237f02a1eb99d8ff9766a3f72b3c8a8e
 ~~~
 
 ### 在来宾核对真实天气和新闻
@@ -167,8 +176,8 @@ sudo python3 -IB tests/lab-public-cards.py --live \
 以下测试均使用 `-nic none` 和独立写入层。前两项从搜索或新闻卡片启动浏览器，检查进程、Sway 焦点、网页渲染和关闭后的原桌面。加上 `TANDEM_QA_WORKSPACES=1` 还会验证外部应用中的锁屏、解锁与工作区切换。终端用例核对来回切换时进程是否保留。新构建请替换路径和摘要。
 
 ~~~bash
-disk=/mnt/h/tandem-linux/vm-login/debian13-20261228-053026-JjfEF9/tandem.qcow2
-digest=95e612139de75f57b83efcc6f3aea06df02717b1722a684aa4d49c195ae0fcdc
+disk=/mnt/h/tandem-linux/vm-login/debian13-20261228-090418-gFNOXH/tandem.qcow2
+digest=24428fc6b2b763960ab25ae714301a78237f02a1eb99d8ff9766a3f72b3c8a8e
 sudo env TANDEM_QA_DESKTOP=browser bash tests/lab-lock.sh "$disk" "$digest" gpu
 sudo env TANDEM_QA_DESKTOP=browser TANDEM_QA_BROWSER_MEDIA=1 \
     bash tests/lab-lock.sh "$disk" "$digest" gpu
@@ -416,6 +425,8 @@ sudo env TANDEM_QA_DESKTOP=intent TANDEM_QA_INTENT_THREADS=3,4,3,4 TANDEM_QA_INT
 ### 在文件中显示
 
 专用会话的文件管理器支持在前台定位同一目录里的 1 至 16 个项目。打开 Markdown 清单的创建或归档回执，点「在文件中显示」。外部应用可以在登录用户的会话总线上调用 `org.freedesktop.FileManager1` 的 `ShowItems` 或 `ShowFolders`。只接受家目录所在本地文件系统内的可见普通文件和目录。多项请求中有重复、超限、跨目录或无效项目时，整次请求都会被拒绝。短暂描边不会产生选区。通过 `ShowItemProperties` 可打开单个文件或文件夹的只读属性，按 Esc 关闭。当前手选文件、打开任务中心、显示欢迎页或锁屏时不会排队切换。
+
+在 `TANDEM_QA_DESKTOP=files` 用例中指定 `TANDEM_QA_TRASH=1`，可在隔离来宾内用一次性文件复验右键、删除确认、回收记录权限、Dock、还原和侧栏后退。
 
 在[新登录版测试](#验证登录和任务)中加入 `TANDEM_QA_FILE_DETAILS=1` 会额外核对 16 项和 17 项的边界、描边、Delete 无影响、只读属性、锁屏拒绝与授权不变。以下为早期单项定位测试，在与 GPU 登录验收相同的 Pillow 和 OCR 环境中复验。两轮各自使用临时写入层，在新客体的家目录创建中文带空格路径及测试用的普通文件与链接。每轮都在真正的 SDDM 登录会话中通过独立的 gdbus 进程发起请求。
 

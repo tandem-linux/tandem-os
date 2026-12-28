@@ -95,6 +95,10 @@ extras() {
 sync_source() {
     [[ -f $src/apps/desktop/build.sh && -f $src/services/indexd/FileIndex.cpp ]]
     install -d "$root/build/tandem-os"/{apps/desktop,services/indexd,platform/session}
+    # "image" may be a later invocation with a different source checkout.
+    for rel in LICENSE services/aci/LICENSE services/wish-gateway/LICENSE-Go; do
+        install -Dm644 "$src/$rel" "$root/build/tandem-os/$rel"
+    done
     for rel in apps/desktop services/indexd platform/session; do
         rsync -rlt --delete --exclude='*.o' --exclude='target/' --exclude='.git/' --exclude='runtime/' \
             --exclude='tandem-os' --exclude='tandem-indexd' --exclude='__pycache__/' \

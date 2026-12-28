@@ -1,13 +1,17 @@
 # tandem OS · Debian 13 本地虚拟机
 
+本仓库自有的构建脚本、工具和文档采用 [MIT + NO CLAUDE License 1.0](LICENSE)（`LicenseRef-MITNC-1.0`）。第 2 条规定了对 Anthropic 等相关方的限制和独立使用者的例外。分发副本或实质性部分时，请保留版权声明与完整许可。桌面、ACI、Debian 软件包、其他第三方组件、模型及素材分别适用各自的授权。
+
 ## 快速上手
 
-本构建机的完整 GPU 登录版位于 `H:\tandem-linux\vm-login\debian13-20261228-053026-JjfEF9`，可在设置中改密和选择锁屏时间，也能直接整理所选照片，无需创建索引。
+本分支包含构建脚本和测试。镜像、模型及登录凭据均未上传。桌面主线已迁移到 Qt 6，构建此登录版请按[准备步骤](DEVELOPMENT.md#新机器首次准备)检出 [Qt 5 桌面版本](https://github.com/tandem-linux/tandem-os/commit/1aff18d2d9ca1b254f67c762340cf5fcfa43edb8)。
+
+本构建机的完整 GPU 登录版位于 `H:\tandem-linux\vm-login\debian13-20261228-090418-gFNOXH`，可在设置中改密和选择锁屏时间，也能直接整理所选照片，无需创建索引。
 
 在本机构建目录双击 **[open-login.cmd](open-login.cmd)** 即可打开这份 GPU 登录版。也可在 `tandem-distro` 目录打开 **PowerShell 7**，运行下方命令。
 
 ~~~powershell
-.\login.ps1 gpu build debian13-20261228-053026-JjfEF9 open
+.\login.ps1 gpu build debian13-20261228-090418-gFNOXH open
 ~~~
 
 1. 首次启动会校验基盘并创建独立的写入层，可能需要几十秒。以后用同一条命令继续上次的工作。若窗口已打开，直接切回该窗口。
@@ -17,6 +21,9 @@
 5. 也可以说「下周一早上九点提醒我交报销单」。看清日期和正文后再确认，点「查看日历」核对。想输入中文，先将 Windows 输入法切到英文，再在来宾输入框按 **Ctrl+空格**。
 6. 从「设置 → 账户与登录 → 管理」更改密码或空闲锁屏时间。新时限在下次登录后生效。[操作说明](DEVELOPMENT.md#账户与登录)
 7. 按 **Ctrl+K** 搜索 `Firefox` 或「终端」。按 **Ctrl+Alt+Page Up / Page Down** 切回桌面或返回应用。普通启动默认离线，访问网络服务需关机后[按次联网](DEVELOPMENT.md#按次联网)。
+8. 点击 Dock 右侧废纸篓或「文件」侧栏的「废纸篓」，用后退箭头回到原目录。手记请点窗口右下角的「手记废纸篓」。在短屏上可用滚轮、方向键或菜单上下箭头查看更多选项。
+
+本次快捷方式启动独立的新版本。已有登录版的数据仍在原写入层，运行 `.\login.ps1 gpu build debian13-20261228-053026-JjfEF9 open` 可继续原来的桌面。
 
 **关闭查看器后虚拟机仍在运行。** 要释放内存，先保存工作，再用下表的 `stop` 关机。虚拟机默认无网卡，宿主保留管理通道，只适合演示和测试数据。
 
@@ -28,13 +35,13 @@
 
 | PowerShell 7 命令 | 用途 |
 | --- | --- |
-| `.\login.ps1 gpu build debian13-20261228-053026-JjfEF9 open` | 首次启动、关机后继续，或连接运行中的无网卡桌面 |
-| `.\login.ps1 gpu build debian13-20261228-053026-JjfEF9 open-online` | 关机状态下按次启用 IPv4，可访问局域网和互联网。关机后普通启动恢复离线 |
-| `.\login.ps1 gpu build debian13-20261228-053026-JjfEF9 info` | 查看运行、暂停、KVM 和本次启动的网卡模式 |
-| `.\login.ps1 gpu build debian13-20261228-053026-JjfEF9 check` | 核实登录页或桌面及实际渲染器。暂停时请先恢复 |
-| `.\login.ps1 gpu build debian13-20261228-053026-JjfEF9 view` | 仅重新连接已运行的虚拟机 |
-| `.\login.ps1 gpu build debian13-20261228-053026-JjfEF9 wake` | 查看器关闭时也能恢复暂停，仍须解锁 |
-| `.\login.ps1 gpu build debian13-20261228-053026-JjfEF9 stop` | 请求正常关机，保留本版本的文件。暂停时先恢复再关机 |
+| `.\login.ps1 gpu build debian13-20261228-090418-gFNOXH open` | 首次启动、关机后继续，或连接运行中的无网卡桌面 |
+| `.\login.ps1 gpu build debian13-20261228-090418-gFNOXH open-online` | 关机状态下按次启用 IPv4，可访问局域网和互联网。关机后普通启动恢复离线 |
+| `.\login.ps1 gpu build debian13-20261228-090418-gFNOXH info` | 查看运行、暂停、KVM 和本次启动的网卡模式 |
+| `.\login.ps1 gpu build debian13-20261228-090418-gFNOXH check` | 核实登录页或桌面及实际渲染器。暂停时请先恢复 |
+| `.\login.ps1 gpu build debian13-20261228-090418-gFNOXH view` | 仅重新连接已运行的虚拟机 |
+| `.\login.ps1 gpu build debian13-20261228-090418-gFNOXH wake` | 查看器关闭时也能恢复暂停，仍须解锁 |
+| `.\login.ps1 gpu build debian13-20261228-090418-gFNOXH stop` | 请求正常关机，保留本版本的文件。暂停时先恢复再关机 |
 
 [指定登录镜像版本](DEVELOPMENT.md#指定登录镜像版本) · [暂停与恢复](DEVELOPMENT.md#暂停与恢复) · [本版验证记录](ACCEPTANCE.md#2026-12-28-登录版交接) · [历史版本与验证](#历史版本与验证)
 

@@ -453,13 +453,14 @@ def wait_frame(name,condition,seconds=6,*,keep=True):
             """,optional=True),flush=True)
     raise SystemExit("FAIL missing display state "+name)
 
-def click(x, y):
+def click(x, y, button="left"):
+    require(button in ("left", "right"), "Unknown pointer button")
     send([
        {"type":"abs","data":{"axis":"x","value":round(x*32767/1439)}},
        {"type":"abs","data":{"axis":"y","value":round(y*32767/899)}}])
     time.sleep(.18)
     for down in [True,False]:
-        send([{"type":"btn","data":{"button":"left","down":down}}])
+        send([{"type":"btn","data":{"button":button,"down":down}}])
         time.sleep(.08)
     time.sleep(.68)
 

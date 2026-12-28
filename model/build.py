@@ -96,7 +96,8 @@ def runtime(source, cache, target, scratch, network):
     shutil.copy(node / "node", target / "node/bin/node")
     shutil.copyfile(node.parent / "LICENSE", target / "node/LICENSE")
     model = target / "tandem-qwen3"
-    for name in ("package.json", "package-lock.json"):
+    # Keep the model's upstream LICENSE intact beside the worker's notice.
+    for name in ("package.json", "package-lock.json", "LICENSE-tandem"):
         shutil.copyfile(source / name, model / name)
     packages = json.loads((model / "package-lock.json").read_text())["packages"]
     # npm ci accepts integrity-addressed package data offline. No registry
