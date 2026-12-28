@@ -1,4 +1,4 @@
-import QtQuick 2.15
+import QtQuick
 import "WidgetData.js" as Data
 
 Column {
@@ -45,7 +45,13 @@ Column {
     }
     Text { x:3; width:parent.width-6; topPadding:12; wrapMode:Text.Wrap; color:desk.muted; font.pixelSize:13; text:forecast.weather.note }
     Text {
-        x:3; topPadding:3; font.pixelSize:13; font.underline:true; color:desk.muted; text:"天气数据由 Open-Meteo 提供"
-        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked:Qt.openUrlExternally("https://open-meteo.com/") }
+        id:provider;objectName:"weather-source";activeFocusOnTab:true
+        x:3; topPadding:3; font.pixelSize:13; font.underline:true; color:activeFocus?desk.accent:desk.muted; text:"天气数据由 Open-Meteo 提供"
+        Accessible.role:Accessible.Button;Accessible.name:"打开 Open-Meteo 网站"
+        Accessible.onPressAction:desk.browserLinks.visit(provider)
+        Keys.onReturnPressed:desk.browserLinks.visit(provider)
+        Keys.onEnterPressed:desk.browserLinks.visit(provider)
+        Keys.onSpacePressed:desk.browserLinks.visit(provider)
+        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked:desk.browserLinks.visit(provider) }
     }
 }

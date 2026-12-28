@@ -117,6 +117,7 @@ def exercise(args):
             wait(lambda:"已连接" in item("control-device-status")[1], "connection status")
             wait(lambda:any(r[1]=="Tandem guest" for r in query("items")) and
                  not any(r[1]=="Test Wi-Fi" for r in query("items")), "active network name")
+            assert item("control-device-choose-0")[1]=="断开" and not backend()["deactivations"]
             snap("wifi-connected")
             click("control-back")
             assert query()["panel"]=="controls" and not item("control-scan")
@@ -213,7 +214,7 @@ def exercise(args):
             def settings_result():
                 return item("device-status") and any(r[1]=="Tandem guest" for r in query("items"))
             wait(settings_result, "active network in settings")
-            assert not item("device-choose-0"), "must not reconnect to the current network"
+            assert item("device-choose-0")[1]=="断开", "must not reconnect to the current network"
             click("status-controls")
             click("control-wifi-details")
             assert not item("control-scan") and not item("control-device-choose-0")
@@ -227,6 +228,14 @@ def exercise(args):
             click("control-wifi-details")
             assert item("control-scan") and not item("control-device-choose-0")
             print("PASS",tag,"settings retains its list; Control Center never reuses another scan",flush=True)
+            scan()
+            assert item("control-device-choose-0")[1]=="断开" and not backend()["deactivations"]
+            click("control-device-choose-0")
+            wait(lambda:"已断开" in item("control-device-status")[1], "disconnect readback")
+            assert backend()["deactivations"]==backend()["activations"]==1
+            assert backend()["wifi"] and backend()["wifiSets"]==2 and not item("control-device-choose-0")
+            snap("wifi-disconnected")
+            print("PASS",tag,"disconnect current Wi-Fi only and leave radio enabled",flush=True)
             print("STATE",json.dumps(backend(),sort_keys=True),flush=True)
         except BaseException:
             if desktop.poll() is None:

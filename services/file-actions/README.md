@@ -1,5 +1,7 @@
 # 文件操作安全实验 · 可恢复的多步重命名
 
+普通桌面上可直接使用[文件助手](../../docs/TASKS.md#给所选文件加前缀)。其[事务层](STORE.md)和 ACI 宿主有独立测试。下文保留 C++ 实验的范围和复验方法。
+
 这是受控的 Linux 集成测试。运行需要 C++17 编译器、Python 3、OpenSSL 开发包（Debian 的 libssl-dev）、可用的 /proc/self/exe，以及能读取 statx 出生时间并支持 renameat2 的 /tmp 文件系统。在本目录执行即可。
 
 ~~~sh

@@ -1,4 +1,5 @@
-import QtQuick 2.15
+import QtQuick
+import "ChecklistTarget.js" as Targets
 
 Item {
     id: store
@@ -12,6 +13,7 @@ Item {
     property string clipboardMode: ""
     property string newlyCreatedNote: ""
     readonly property string storageKey: "tandem.files.v1"
+    property string savedPayload: ""
 
     function initial() {
         var now=Date.now()
@@ -31,17 +33,45 @@ Item {
     }
     Component.onCompleted: {
         try {
-            var existing=JSON.parse(bridge.read(storageKey,"null"))
-            if(!Array.isArray(existing) || !existing.every(function(i){return i && typeof i.id==="string" && typeof i.name==="string" && typeof i.parent==="string" && ["folder","image","note"].indexOf(i.type)!==-1})) existing=null
-            entries=existing===null ? initial() : existing
-            if(existing===null)bridge.write(storageKey,JSON.stringify(entries))
-        } catch(e) { entries=initial() }
+            // Only seed a missing key. An existing empty or malformed value
+            // may contain the user's only copy of a notebook.
+            var payload=bridge.read(storageKey,"")
+            if(payload==="" && bridge.read(storageKey,"missing")==="missing"){
+                payload=JSON.stringify(initial())
+                if(!bridge.write(storageKey,payload))throw Error("storage")
+            }
+            var existing=JSON.parse(payload), ids=Object.create(null), tasks=Object.create(null)
+            if(!Array.isArray(existing) || !existing.every(function(i){
+                if(!i || typeof i.id!=="string" || !i.id || ids[i.id] || typeof i.name!=="string" ||
+                   typeof i.parent!=="string" || ["folder","image","note"].indexOf(i.type)<0)return false
+                ids[i.id]=true
+                if(i.taskReceipt!==undefined && (i.taskReceipt!==i.id || !i.taskId))return false
+                if(i.taskInboxRequested!==undefined && (i.taskInboxRequested!==true || i.taskWantsList!==true ||
+                   i.taskReceipt!==i.id || i.taskUndone || i.trashed || i.parent!=="notebook" ||
+                   typeof i.taskCreated!=="number" || i.taskCreated!==i.modified))return false
+                if(i.taskChecklistTarget!==undefined &&
+                   (i.taskInboxRequested!==true || !Targets.valid(i.taskChecklistTarget)))return false
+                if(i.taskId!==undefined){
+                    if(i.type!=="note" || typeof i.taskId!=="string" || !i.taskId || tasks[i.taskId])return false
+                    tasks[i.taskId]=true
+                }
+                return true
+            }))throw Error("invalid library")
+            entries=existing
+            savedPayload=payload
+        } catch(e) { error="本地资料无法读取，已停止写入，请先检查资料库" }
         ready=true
         revision++
     }
     function commit(next) {
         try {
-            if(bridge.write(storageKey,JSON.stringify(next))===false)throw Error("storage")
+            if(!savedPayload || bridge.read(storageKey,"")!==savedPayload){
+                error="本地资料无法读取或已更改，请检查资料库并重新打开桌面"
+                return false
+            }
+            var payload=JSON.stringify(next)
+            if(!bridge.write(storageKey,payload))throw Error("storage")
+            savedPayload=payload
         } catch(e) {error="无法保存本地资料";return false}
         error="";entries=next;revision++
         return true
@@ -112,12 +142,79 @@ Item {
         newlyCreatedNote=key
         return key
     }
+    // Write the document, source links and creation receipt in the same commit.
+    // A retry of the same task must never create a second document.
+    function createTaskNote(title,body,refs,taskId,wantsList,inboxRequested,checklistTarget) {
+        if((inboxRequested!==undefined && typeof inboxRequested!=="boolean") ||
+           (inboxRequested===true && wantsList!==true) ||
+           (checklistTarget!=null && (inboxRequested!==true || !Targets.valid(checklistTarget)))){
+            error="请重新核对清单的待办选项";return ""
+        }
+        if(typeof taskId!=="string" || !taskId || !Array.isArray(refs) || !refs.length || !String(body||"").trim()){
+            error="草稿不完整，请重新查找";return ""
+        }
+        for(var i=0;i<entries.length;i++){
+            var previous=entries[i]
+            if(previous.taskId!==taskId)continue
+            if(!taskUndoable(previous.id) || previous.name!==title.trim() || previous.text!==body ||
+               !!previous.taskWantsList!==!!wantsList ||
+               (previous.taskInboxRequested===true)!==(inboxRequested===true) ||
+               !Targets.equal(previous.taskChecklistTarget,checklistTarget) ||
+               JSON.stringify(previous.sources)!==JSON.stringify(refs)){
+                error="这份草稿已经保存或撤销，请查看手记";return ""
+            }
+            error="";return previous.id
+        }
+        if(!folderOK("notebook")){error="请先从废纸篓还原「我的手记」";return ""}
+        error=checkName("notebook",title,"")
+        if(error)return ""
+        var now=Date.now(),key=uid()
+        var doc={id:key,parent:"notebook",type:"note",name:title.trim(),text:body,
+                 modified:now,trashed:false,sources:clone(refs),taskId:taskId,
+                 taskCreated:now,taskReceipt:key,taskWantsList:!!wantsList}
+        // A reminder for resuming a partial save, never an Inbox grant.
+        if(inboxRequested===true)doc.taskInboxRequested=true
+        if(checklistTarget!=null)doc.taskChecklistTarget=Targets.copy(checklistTarget)
+        return commit(entries.concat([doc]))?key:""
+    }
+    function lastTaskNote() {
+        for(var i=entries.length-1;i>=0;--i){
+            var o=entries[i]
+            if(o.type==="note" && o.taskId && !o.taskUndone && !hidden(o))return o
+        }
+        return null
+    }
+    function taskUndoable(key) {
+        var o=get(key)
+        return !!(o && o.type==="note" && o.taskId && o.taskReceipt===key &&
+                  o.modified===o.taskCreated && o.parent==="notebook" && !hidden(o))
+    }
+    function undoTaskNote(key) {
+        if(!taskUndoable(key)){error="手记已修改或移走，无法撤销创建";return false}
+        // Keep it recoverable in the same trash as a manually removed note.
+        return change(key,function(n){n.trashed=true;n.removed=Date.now();n.taskUndone=true})
+    }
     function createFolder(parent,name) {return create(parent,name,"folder","")}
     function change(key,fun) {
         var next=entries.slice(),i=next.findIndex(function(o){return o.id===key})
         if(i<0){error="项目不存在";return false}
-        var o=clone(next[i]);fun(o);next[i]=o
+        var o=clone(next[i]);fun(o)
+        // Discard even when an edit is later reverted or a note moved back.
+        delete o.taskReceipt
+        delete o.taskInboxRequested
+        delete o.taskChecklistTarget
+        next[i]=o
         return commit(next)
+    }
+    function checkSource(key,index,done) {
+        var note=get(key)
+        if(!note || note.type!=="note" || hidden(note) || !Array.isArray(note.sources) ||
+           !Number.isInteger(index) || index<0 || index>=note.sources.length || typeof done!=="boolean")return false
+        return change(key,function(n){
+            if(!Array.isArray(n.sourceChecks))n.sourceChecks=[]
+            n.sourceChecks[index]=done
+            n.modified=Date.now()
+        })
     }
     function saveNote(key,text) {
         var o=get(key);if(!o||o.type!=="note"||hidden(o))return false
@@ -161,6 +258,9 @@ Item {
         while(queue.length){
             var a=queue.pop(),n=clone(a.item)
             n.id=uid();n.parent=a.parent;n.modified=Date.now()
+            delete n.taskReceipt;delete n.taskId;delete n.taskCreated;delete n.taskUndone;delete n.taskWantsList
+            delete n.taskInboxRequested
+            delete n.taskChecklistTarget
             if(!rootId){rootId=n.id;n.name=availableName(dest,n.name,"")}
             next.push(n)
             if(n.type==="folder"){

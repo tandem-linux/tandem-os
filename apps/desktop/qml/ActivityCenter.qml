@@ -1,9 +1,20 @@
-import QtQuick 2.15
-import QtQuick.Controls 2.15
+import QtQuick
+import QtQuick.Controls
 Item {
     id: center
     property var history: []
     property var jobs: ({})
+    // Only the current presentation of a live notification has actions.
+    // History entries (including expired messages) never contain callbacks.
+    property var actionMap: ({})
+    function updateActions(number){
+        var key="dbus:"+number,info=sessionNotices.actions(number)
+        if(!info.revision && !actionMap[key])return
+        var next=Object.assign({},actionMap)
+        if(info.revision)next[key]=info
+        else delete next[key]
+        actionMap=next
+    }
     property bool quiet: desk.stored("notice.silent",false)
     property int sequence:0
     property bool initialized:false
@@ -28,6 +39,7 @@ Item {
         return a
     }
     Component.onCompleted:{
+        sessionNotices.setLocked(systemServices.locked)
         var previous=desk.stored("notice.history.v1",[])
         if(Array.isArray(previous))history=previous.filter(function(r){return r&&r.uid&&r.id&&!r.remote}).slice(0,70)
         initialized=true
@@ -40,9 +52,13 @@ Item {
         history=[r].concat(history.filter(function(row){return !r.remote||row.id!==r.id})).slice(0,100)
         if(!r.remote)save()
     }
-    function mark(id){
-        if(!history.some(function(r){return !r.read&&(!id||r.id===id)}))return
-        history=history.map(function(r){return !id||r.id===id?Object.assign({},r,{read:true}):r});save()
+    function matches(row,id,ref){
+        return (!id || row.id===id) && (!ref || (row.reminder && row.reminder.id===ref.id &&
+            row.reminder.revision===ref.revision))
+    }
+    function mark(id,ref){
+        if(!history.some(function(r){return !r.read && matches(r,id,ref)}))return
+        history=history.map(function(r){return matches(r,id,ref)?Object.assign({},r,{read:true}):r});save()
     }
     function clearRow(r,request){
         history=history.filter(function(e){return e.uid!==r.uid})
@@ -59,11 +75,16 @@ Item {
     }
     Connections {
         target:sessionNotices
+        function onActionsRevoked(number){center.updateActions(number)}
         function onPosted(number,source,title,text,progress,temporary){
             var id="dbus:"+number,n={id:id,app:"settings",title:title||source||"通知",text:text,source:source,remote:number,temporary:temporary}
+            center.updateActions(number)
+            if(temporary || (progress>=0&&progress<100))
+                center.history=center.history.filter(function(r){return r.id!==id})
             if(progress>=0&&progress<100){
+                if(desk.banner&&desk.banner.id===id)desk.banner=null
                 var updated=Object.assign({},center.jobs)
-                updated[id]={id:id,title:n.title,text:text||source,progress:progress/100}
+                updated[id]={id:id,title:n.title,text:text||source,progress:progress/100,remote:number}
                 center.jobs=updated
                 return
             }
@@ -72,6 +93,7 @@ Item {
             if(!center.quiet&&desk.panel!=="notifications")desk.presentBanner(n)
         }
         function onExpired(number,reason){
+            center.updateActions(number)
             var id="dbus:"+number;center.drop(id)
             if(desk.banner&&desk.banner.id===id)desk.banner=null
             if(reason!==1)center.history=center.history.filter(function(r){return r.id!==id})
@@ -106,7 +128,7 @@ Item {
             Repeater {
                 model:center.live
                 delegate:Rectangle{
-                    width:column.width;height:77;radius:17
+                    width:column.width;height:77+(jobActions.visible?jobActions.height+9:0);radius:17
                     color:desk.dark?"#b036495f":"#b7ffffff"
                     Caption {x:16;y:10;strong:true;width:parent.width-132;text:modelData.title;px:15}
                     Caption {x:16;y:33;px:12;color:desk.muted;width:parent.width-40;text:modelData.text}
@@ -117,7 +139,14 @@ Item {
                                 NumberAnimation{from:0;to:230;duration:810}NumberAnimation{to:0;duration:810}}
                         }
                     }
-                    MouseArea {anchors.fill:parent;onClicked:desk.followActivity(modelData)}
+                    MouseArea {
+                        width:parent.width;height:jobActions.visible?70:parent.height
+                        onClicked:modelData.remote?desk.followAlert(modelData):desk.followActivity(modelData)
+                    }
+                    NoticeActions {
+                        id:jobActions;notice:modelData;prefix:"activity-action-"+index
+                        x:14;y:72;width:parent.width-2*x
+                    }
                 }
             }
             Item {
@@ -131,14 +160,21 @@ Item {
             Repeater {
                 model:center.history
                 delegate:Rectangle {
-                    width:column.width;height:Math.max(88,body.height+57);radius:17
+                    width:column.width;height:historyActions.visible?historyActions.y+historyActions.height+11:Math.max(88,body.height+57);radius:17
                     color:desk.dark?"#981d2d43":"#b8ffffff"
                     Image{x:13;y:17;width:35;height:35;source:desk.icon(modelData.app)}
                     Rectangle{x:39;y:14;width:10;height:10;radius:5;color:"#558bdf";visible:!modelData.read}
                     Caption{x:59;y:14;text:modelData.title;strong:true;px:15;width:parent.width-182}
                     Caption{x:parent.width-116;y:15;text:Qt.formatDateTime(new Date(modelData.time),"M/d hh:mm");px:12;color:desk.muted}
                     Text{id:body;x:59;y:40;textFormat:Text.PlainText;wrapMode:Text.Wrap;maximumLineCount:5;elide:Text.ElideRight;width:parent.width-76;text:(modelData.source?modelData.source+" · ":"")+modelData.text;color:desk.muted;font.pixelSize:13}
-                    MouseArea {anchors.fill:parent;objectName:"notice-"+index;onClicked:desk.followAlert(modelData)}
+                    MouseArea {
+                        width:parent.width;height:historyActions.visible?historyActions.y:parent.height
+                        objectName:"notice-"+index;onClicked:desk.followAlert(modelData)
+                    }
+                    NoticeActions {
+                        id:historyActions;notice:modelData;prefix:"notice-action-"+index
+                        x:14;y:Math.max(68,body.y+body.height+9);width:parent.width-2*x
+                    }
                     TileButton{x:parent.width-34;y:9;symbol:"close";objectName:"dismiss-"+index;width:26;height:26;onClicked:center.clearRow(modelData,true)}
                 }
             }

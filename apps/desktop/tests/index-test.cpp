@@ -9,6 +9,14 @@
 #include <cstdlib>
 
 static int fds(){return QDir("/proc/self/fd").entryList(QDir::AllEntries|QDir::NoDotAndDotDot).size();}
+static int pooledThreads(){
+    int count=0;
+    for(const auto &tid:QDir("/proc/self/task").entryList(QDir::Dirs|QDir::NoDotAndDotDot)){
+        QFile f("/proc/self/task/"+tid+"/comm");
+        if(f.open(QIODevice::ReadOnly)&&f.readAll().trimmed()=="Thread (pooled)")++count;
+    }
+    return count;
+}
 static qint64 written(){
     QFile file("/proc/self/io");if(!file.open(QIODevice::ReadOnly))return -1;
     for(auto row:file.readAll().split('\n'))if(row.startsWith("wchar:"))return row.mid(6).trimmed().toLongLong();
@@ -188,11 +196,13 @@ int main(int argc,char **argv){
         }),"purge accepted");
         until([&]{return acknowledged;});
     }
-    // Qt can keep global smooth-image worker eventfds until its thread
-    // pool expires. Join the global pool in this isolated test process only.
+    // Qt 6 keeps its internal smooth-image thread pool (1 eventfd per pooled
+    // worker) alive until process exit. Join the global pool and discount only
+    // those pooled workers so any FileIndex descriptor leak still fails.
     QThreadPool::globalInstance()->waitForDone(3000);
-    printf("Session shutdown: initial descriptors %d, final %d\n",initialFds,fds());
-    ensure(fds()<=initialFds+1,"shutdown cleanup");
+    const int pooled=pooledThreads();
+    printf("Session shutdown: initial descriptors %d, final %d (pooled threads %d)\n",initialFds,fds(),pooled);
+    ensure(fds()<=initialFds+1+pooled,"shutdown cleanup");
     puts("PASS cache restore, explicit purge and shutdown");
     return 0;
 }

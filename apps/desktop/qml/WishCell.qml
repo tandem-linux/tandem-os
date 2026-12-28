@@ -1,6 +1,6 @@
-import QtQuick 2.15
-import QtQuick.Controls 2.15
-import QtQuick.Layouts 1.15
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
 
 Item {
     id: cell
@@ -8,7 +8,7 @@ Item {
     property string componentKey: ""
     property string kind: ""
     property bool embedded: false
-    readonly property var store: desk.wishes
+    property var store: desk.wishes
     readonly property var part: store.lookup(appId,componentKey)
     readonly property var spec: part ? (part.component[kind]||{}) : ({})
     implicitHeight: loader.item ? loader.item.implicitHeight : 0
@@ -86,6 +86,9 @@ Item {
                     id:addField;objectName:"wishNewTask";Layout.fillWidth:true;padding:0;maximumLength:90
                     selectByMouse:true;font.pixelSize:14;color:desk.ink;placeholderText:"添加一项任务";placeholderTextColor:desk.muted
                     background:Item{}
+                    readonly property bool pending:text.length>0 || inputMethodComposing
+                    onPendingChanged:if(store && store.trackTaskEdit)store.trackTaskEdit(addField,cell.appId,pending)
+                    Component.onDestruction:if(pending && store && store.trackTaskEdit)store.trackTaskEdit(addField,cell.appId,false)
                     onAccepted:parent.parent.add();Accessible.name:"新任务"
                 }
                 WishButton{text:"添加";implicitHeight:30;onClicked:parent.parent.add()}

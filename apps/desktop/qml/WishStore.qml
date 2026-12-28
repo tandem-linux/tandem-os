@@ -1,5 +1,6 @@
-import QtQuick 2.15
+import QtQuick
 import "WishEngine.js" as Engine
+import "ChecklistTarget.js" as Targets
 
 Item {
     id: store
@@ -9,6 +10,14 @@ Item {
     // may be written into the desktop session or reopened on the next login.
     property var savedWindows: ({})
     property var documents: []
+    property var taskDocuments: []
+    // TaskReceipts is also run as standalone JavaScript, without QML imports.
+    readonly property var checklistTargets: Object.freeze({copy:Targets.copy,equal:Targets.equal})
+    property string taskListError: ""
+    property var taskEditors: []
+    property bool writingTask: false
+    readonly property string storageKey: "tandem.native.wishes.v1"
+    property string savedPayload: ""
     property string target: ""
     property string draft: ""
     property string feedback: ""
@@ -39,7 +48,7 @@ Item {
         var ids={}, added=false
         for(var id in docs){
             var doc=docs[id]
-            if(controlled(id)||doc.root!=="root")continue
+            if(controlled(id)||doc.root!=="root"||doc.taskStatus==="undone")continue
             if(!doc.components.some(function(p){return p&&p.id==="root"&&p.component&&p.component.Column}))continue
             ids[id]=true
             if(!savedWindows[id])added=true
@@ -48,35 +57,80 @@ Item {
         // A long preview can outlive the window manager's autosave timer.
         if(added&&desk.ready)desk.saveSession()
     }
-    function save() {
+    function persist(source) {
+        // Never replace an unreadable library or a newer copy from another writer.
+        if(!savedPayload || bridge.read(storageKey,"{}")!==savedPayload)return false
         // A partially received remote layout must not become the recovered layout.
-        var output=records
+        var output=source
         if(networkJob&&working){
-            output=Object.assign({},records)
+            output=Object.assign({},source)
             if(previousSchema)output[streamId]=rollbackView()
             else delete output[streamId]
         }
-        if(bridge.write("tandem.native.wishes.v1",JSON.stringify(output)))rememberSaved(output)
+        var payload=JSON.stringify(output)
+        if(!bridge.write(storageKey,payload))return false
+        savedPayload=payload
+        rememberSaved(output)
+        return true
+    }
+    function save(){
+        if(persist(records))return true
+        feedback="本次更改未保存，请检查本机存储或重新打开桌面"
+        return false
     }
     Timer { id: autosave; interval: 230; onTriggered: store.save() }
     Component.onCompleted: {
         try {
-            var data=JSON.parse(bridge.read("tandem.native.wishes.v1","{}"))
-            for(var id in data)if((controlled(id)||/^generated:[\w-]+$/.test(id))&&data[id]&&Array.isArray(data[id].components)&&data[id].data)records[id]=data[id]
+            var payload=bridge.read(storageKey,"{}"),data=JSON.parse(payload)
+            if(data && typeof data==="object" && !Array.isArray(data)){
+                var tasks=Object.create(null)
+                for(var id in data){
+                    var d=data[id]
+                    if(!(controlled(id)||/^generated:[\w-]+$/.test(id)) || !d || !Array.isArray(d.components) || !d.data ||
+                       d.components.some(function(p){return !p || !p.component}))throw Error("invalid surface")
+                    if(d.taskInboxRequested!==undefined && (d.taskInboxRequested!==true || !d.taskId ||
+                       d.taskStatus!=="created" || typeof d.taskCreated!=="number" ||
+                       d.taskCreated!==d.modified))throw Error("invalid task reminder")
+                    if(d.taskChecklistTarget!==undefined &&
+                       (d.taskInboxRequested!==true || !Targets.valid(d.taskChecklistTarget)))throw Error("invalid checklist target")
+                    if(d.taskId!==undefined){
+                        if(controlled(id) || d.id!==id || typeof d.taskId!=="string" || !d.taskId || tasks[d.taskId] ||
+                           ["created","changed","undone"].indexOf(d.taskStatus)<0)throw Error("invalid task")
+                        tasks[d.taskId]=true
+                    }
+                }
+                records=data
+                savedPayload=payload
+            }
         } catch(err){}
         rememberSaved(records); publish(); discoverTimers(); Qt.callLater(checkTimers)
     }
     Component.onDestruction: { if(autosave.running)save() }
     function publish(){
-        var list=Object.keys(records).filter(function(id){return !controlled(id)&&records[id].root}).map(function(id){return {id:id,title:records[id].title}})
-        documents=list.sort(function(a,b){return records[b.id].modified-records[a.id].modified})
+        var list=Object.keys(records).filter(function(id){return !controlled(id)&&records[id].root})
+        list.sort(function(a,b){return records[b].modified-records[a].modified})
+        documents=list.filter(function(id){return records[id].taskStatus!=="undone"}).map(function(id){return {id:id,title:records[id].title}})
+        taskDocuments=list.filter(function(id){return records[id].taskId}).map(function(id){
+            var doc=records[id]
+            return {id:id,title:doc.title,status:doc.taskStatus}
+        })
         schemaRevision++
     }
     function extensionExists(id) { var rev=schemaRevision;return controlled(id)&&Boolean(records[id]&&records[id].root) }
     function extensionVisible(id){var rev=expansionRevision;return extensionExists(id)&&expanded[id]!==false}
     function toggleExtension(id){expanded[id]=!extensionVisible(id);expansionRevision++}
-    function edit(id) { selectTarget(id||"");desk.showApp("studio") }
-    function selectTarget(id){if(id && !controlled(id) && !records[id])id="";target=id;draft="";feedback="";makeWidget=!!id&&!controlled(id)&&desk.widgets.isPinned(id)}
+    function edit(id) {
+        if(isTaskList(id)){
+            if(records[id].taskStatus!=="undone")desk.showApp(id)
+            return
+        }
+        selectTarget(id||"");desk.showApp("studio")
+    }
+    function selectTarget(id){
+        if(isTaskList(id)){feedback="任务清单只能在本机编辑。";return}
+        if(id && !controlled(id) && !records[id])id=""
+        target=id;draft="";feedback="";makeWidget=!!id&&!controlled(id)&&desk.widgets.isPinned(id)
+    }
     function titleFor(id) { var rev=schemaRevision;return records[id]?records[id].title:controlled(id)?hostName(id)+"扩展":"新建窗口" }
     function lookup(id,key){var rev=schemaRevision;return records[id]?Engine.find(records[id].components,key):null}
     function rows(id){
@@ -97,6 +151,13 @@ Item {
     function value(id,key,fallback){var rev=dataRevision,doc=records[id];return doc&&typeof doc.data[key]!=="undefined"?doc.data[key]:fallback}
     function setValue(id,key,v){
         var doc=records[id];if(!doc||doc.data[key]===v)return
+        if(isTaskList(id)){
+            if(doc.taskStatus==="undone" || typeof v!=="boolean" || typeof doc.data[key]!=="boolean")return
+            var next=changedList(doc)
+            next.data[key]=v
+            if(!commitList(next))desk.toast(taskListError)
+            return
+        }
         if(networkJob && id===streamId)touchedData[key]=true
         doc.data[key]=v;doc.modified=Date.now();dataRevision++;autosave.restart()
     }
@@ -108,7 +169,7 @@ Item {
     function activateButton(id,key){
         var p=lookup(id,key), conf=p&&p.component.Button
         if(!conf)return
-        if(conf.action.name==="save_record"){save();desk.toast("记录已保存。")}
+        if(conf.action.name==="save_record")desk.toast(save()?"记录已保存。":feedback)
         if(conf.action.name==="clear_fields")rows(id).forEach(function(row){
             if(row.component.TextField)setValue(id,row.component.TextField.text.path,"")
         })
@@ -117,14 +178,170 @@ Item {
         var data=dataRevision, all=rows(id).filter(function(p){return p.component.CheckBox})
         return {total:all.length,done:all.filter(function(p){return Boolean(value(id,p.component.CheckBox.value.path,false))}).length}
     }
+    // Local task receipts live in the same synced record as the A2UI surface.
+    // Never run Engine.plan on a label: it can contain arbitrary file text.
+    function isTaskList(id){return !!(id && records[id] && records[id].taskId)}
+    function listText(input,limit){
+        if(typeof input!=="string")return ""
+        var s=input.trim()
+        return s.length<=limit && !/[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]/.test(s)?s:""
+    }
+    function taskList(taskId){
+        if(!taskId)return null
+        for(var id in records){
+            var d=records[id]
+            if(d.taskId!==taskId || d.id!==id || controlled(id))continue
+            var status=d.taskStatus
+            if(status!=="undone" && (status!=="created" || desk.widgets.isPinned(id)))status="changed"
+            return {id:id,title:d.title,status:status}
+        }
+        return null
+    }
+    function changedList(doc){
+        var next=JSON.parse(JSON.stringify(doc))
+        // Taking over is permanent, even if every check and title is reverted.
+        delete next.taskInboxRequested
+        delete next.taskChecklistTarget
+        next.taskStatus="changed";next.modified=Date.now()
+        return next
+    }
+    function commitList(doc){
+        if(writingTask){taskListError="清单正在保存，请稍后重试";return false}
+        var next=Object.assign({},records)
+        next[doc.id]=doc
+        writingTask=true
+        try {
+            if(!persist(next)){taskListError="清单未能保存，请检查本机存储或重新打开桌面";return false}
+            records=next;publish();dataRevision++
+            taskListError=""
+            return true
+        } finally {writingTask=false}
+    }
+    function createTaskList(taskId,title,labels,inboxRequested,checklistTarget){
+        taskListError=""
+        if(!savedPayload){taskListError="清单资料无法读取，已停止写入";return ""}
+        if((inboxRequested!==undefined && typeof inboxRequested!=="boolean") ||
+           (checklistTarget!=null && (inboxRequested!==true || !Targets.valid(checklistTarget)))){
+            taskListError="请重新核对清单的待办选项";return ""
+        }
+        title=listText(title,72)
+        if(!listText(taskId,128) || !title || !Array.isArray(labels) || !labels.length || labels.length>150){
+            taskListError="请提供标题和 1 至 150 项清单内容";return ""
+        }
+        var items=[]
+        for(var i=0;i<labels.length;i++){
+            var text=listText(labels[i],90)
+            if(!text){taskListError="每个清单项应为 1 至 90 字的单行文字";return ""}
+            items.push(text)
+        }
+        var previous=taskList(taskId)
+        if(previous){
+            var old=records[previous.id]
+            if(previous.status==="created" && previous.title===title && items.length===progress(previous.id).total &&
+               (old.taskInboxRequested===true)===(inboxRequested===true) &&
+               Targets.equal(old.taskChecklistTarget,checklistTarget) &&
+               items.every(function(label,n){return old.components[n+1].component.CheckBox.label.literalString===label}))
+                return previous.id
+            taskListError="这次任务已有清单记录，请到许愿画室查看";return ""
+        }
+        if(busy){taskListError="许愿画室正在生成，请稍后重试";return ""}
+        var id
+        do {id="generated:task-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10)}
+        while(records[id])
+        var ids=["heading"], data={}
+        var parts=[Engine.part("heading","Text",{text:Engine.lit(title),usageHint:"h2"})]
+        items.forEach(function(label,n){
+            var key="task_"+n
+            ids.push(key);parts.push(Engine.taskPart(key,label));data["/"+key]=false
+        })
+        ids.push("addTask")
+        parts.push(Engine.part("addTask","TandemAddTask",{}),Engine.column(ids,"list"))
+        var now=Date.now()
+        var doc={id:id,title:title,taskId:taskId,taskStatus:"created",taskCreated:now,modified:now,
+                 components:parts,data:data,root:"root"}
+        if(inboxRequested===true)doc.taskInboxRequested=true
+        if(checklistTarget!=null)doc.taskChecklistTarget=Targets.copy(checklistTarget)
+        return commitList(doc)?id:""
+    }
+    function trackTaskEdit(editor,id,active){
+        var next=taskEditors.filter(function(item){return item.editor && item.editor!==editor})
+        if(active && isTaskList(id))next.push({editor:editor,id:id})
+        taskEditors=next
+    }
+    function undoTaskList(taskId){
+        taskListError=""
+        var receipt=taskList(taskId)
+        if(!receipt){taskListError="找不到这次任务的清单";return false}
+        if(receipt.status==="undone")return true
+        var id=receipt.id
+        if(receipt.status!=="created"){taskListError="清单已手动修改或固定，已保留";return false}
+        if(busy || taskEditors.some(function(e){return e.id===id && !!e.editor})){
+            taskListError="清单正在编辑，请先完成或取消编辑";return false
+        }
+        var next=Object.assign({},records[id],{taskStatus:"undone",modified:Date.now()})
+        delete next.taskInboxRequested
+        delete next.taskChecklistTarget
+        if(!commitList(next))return false
+        var frame=desk.lookup(id)
+        if(frame)desk.close(frame)
+        return true
+    }
+    function restoreTaskList(id){
+        if(!isTaskList(id) || records[id].taskStatus!=="undone")return false
+        return commitList(changedList(records[id]))
+    }
+    function renameTaskList(id,input){
+        var title=listText(input,72)
+        if(!title){taskListError="标题应为 1 至 72 字的单行文字";return false}
+        if(!isTaskList(id) || records[id].taskStatus==="undone")return false
+        if(records[id].title===title)return true
+        var next=changedList(records[id])
+        next.title=title
+        Engine.find(next.components,"heading").component.Text.text=Engine.lit(title)
+        if(!commitList(next))return false
+        desk.setTitle(id,title)
+        return true
+    }
+    Connections {
+        target:desk.widgets
+        function onShownChanged(){
+            // Pinning from the menu, the window, or the card editor all count.
+            desk.widgets.shown.forEach(function(id){
+                var doc=store.records[id]
+                if(!doc || doc.taskStatus!=="created")return
+                if(!store.commitList(store.changedList(doc))){
+                    delete doc.taskInboxRequested
+                    delete doc.taskChecklistTarget
+                    doc.taskStatus="changed"
+                    store.publish()
+                    desk.toast(store.taskListError)
+                }
+            })
+        }
+    }
     function addTask(id,label){
-        var d=records[id];label=label.trim().slice(0,90)
+        var d=records[id]
+        if(isTaskList(id)){
+            if(d.taskStatus==="undone")return false
+            label=listText(label,90)
+            if(!label){desk.toast("请填写 1 至 90 字的清单项");return false}
+            if(progress(id).total>=150){desk.toast("每份清单最多 150 项");return false}
+            d=changedList(d)
+        }else label=label.trim().slice(0,90)
         if(!d||!label)return false
         if(d.components.length>=156){desk.toast("窗口组件已达上限");return false}
         var key="user_"+Date.now().toString(36)+"_"+Math.floor(Math.random()*1000)
         var p=Engine.taskPart(key,label),root=Engine.find(d.components,"root"),ids=root.component.Column.children.explicitList
         var before=ids.indexOf("addTask");ids.splice(before<0?ids.length:before,0,key)
-        d.components.push(p);d.userTasks=d.userTasks||[];d.userTasks.push(key);d.modified=Date.now();publish();save();return true
+        d.components.push(p)
+        if(d.taskId){
+            d.data["/"+key]=false
+            if(commitList(d))return true
+            desk.toast(taskListError);return false
+        }
+        d.userTasks=d.userTasks||[];d.userTasks.push(key);d.modified=Date.now();publish()
+        if(save())return true
+        desk.toast(feedback);return false
     }
     function nativeCards(prompt) {
         // System data originates in trusted, built-in cards only. A prompt
@@ -155,6 +372,8 @@ Item {
         if(!prompt){feedback="先描述想做的窗口。";return false}
         if(prompt.length>800){feedback="描述请控制在 800 字以内。";return false}
         var selected=typeof id==="string"?id:target, isHost=controlled(selected)
+        // Never include a task's title, fields or checkboxes in a model request.
+        if(isTaskList(selected)){feedback="任务清单仅限本机编辑，不会发送给模型。";return false}
         if(selected&&!isHost&&!records[selected]){feedback="目标窗口已不存在。";return false}
         if(onDevice&&isHost){feedback="本机模型只支持新建或改造清单窗口。";return false}
         if(!onDevice&&!selected&&/相册/.test(prompt)&&/图片|照片|壁纸|本周|今天|上周|上个月|昨天|色/.test(prompt)){
@@ -375,7 +594,8 @@ Item {
             if(!store.step||!store.surfaced||!store.validTree()){store.failNetwork("网关未完成有效的窗口布局。");return}
             var commitPin=store.pinOnRender&&!desk.widgets.isPinned(surface)
             store.working.modified=Date.now();store.target=surface;store.draft="";store.feedback="已更新「"+store.working.title+"」。"
-            store.clearJob();store.publish();store.discoverTimers();store.save()
+            store.clearJob();store.publish();store.discoverTimers()
+            if(!store.save())return
             if(commitPin)store.makeWidget=desk.pinCard(surface)
         }
         function onFailed(surface,reason){if(surface===store.streamId)store.failNetwork(reason)}

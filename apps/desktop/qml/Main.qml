@@ -1,5 +1,5 @@
-import QtQuick 2.15
-import QtQuick.Window 2.15
+import QtQuick
+import QtQuick.Window
 
 Item {
     id: desk
@@ -27,10 +27,34 @@ Item {
     property bool pinZone:false
     property bool inWelcome: startWelcome
     property string requestedPower:""
+    readonly property bool loginDesktop:typeof sddmSession!=="undefined" && sddmSession===true
+    readonly property bool canLogout:loginDesktop && ready && Window.active && !systemServices.locked &&
+        !panel && !tiles.modalOpen && !windowReview.preview && !recovery.deciding &&
+        !windowActions.localBusy && !windowActions.pairingPid && !taskRunner.busy && !wishStore.busy && !fileOps.busy &&
+        !localFrames.some(function(f){return f.content && f.content.dialogOpen===true})
+    onCanLogoutChanged:if(!canLogout && requestedPower==="logout")requestedPower=""
+    function requestExit(){
+        if(!loginDesktop)return bridge.exitDesktop()
+        if(requestedPower || systemServices.locked || !Window.active)return
+        // Do not dismiss an approval, interrupt a write or layer two dialogs.
+        if(!canLogout)return toast("请先完成或取消当前操作，再注销。")
+        dismiss()
+        requestedPower="logout"
+    }
+    function confirmLogout(){
+        if(requestedPower!=="logout" || !canLogout)return
+        sessionNotices.revokeActions()
+        windowActions.stopHost()
+        windowActions.invalidate()
+        bridge.exitDesktop()
+    }
     function welcome(){dismiss();inWelcome=true}
     function askPower(action){dismiss();requestedPower=action}
     function lockScreen(){
+        pairing.cancel()
+        if(requestedPower==="logout")requestedPower=""
         // Revoke on intent, even if the lock service is absent or fails.
+        sessionNotices.revokeActions()
         windowActions.stopHost()
         windowActions.invalidate()
         if(wishStore.networkJob)wishStore.stop()
@@ -45,11 +69,17 @@ Item {
             else desk.toast(message)
         }
         function onLockedChanged(){
+            sessionNotices.setLocked(systemServices.locked)
             if(systemServices.locked){
                 if(wishStore.networkJob)wishStore.stop()
                 desk.dismiss();desk.banner=null;desk.requestedPower=""
             }
             else if(desk.ready)entry.reveal()
+        }
+        function onTaskSessionInvalidated(){
+            pairing.cancel()
+            if(desk.requestedPower==="logout")desk.requestedPower=""
+            sessionNotices.revokeActions()
         }
     }
     property var today:new Date()
@@ -62,6 +92,7 @@ Item {
     property alias upperWindows: windowLayer
     property alias overlayMap: contentTexture
     property alias library: repository
+    property alias tasks: taskRunner
     property alias wishes: wishStore
     property alias widgets: tiles
     property alias dock: bottom
@@ -77,6 +108,17 @@ Item {
     }
     readonly property real controlsX: top.controlsX
     Library {id:repository}
+    TaskController {id:taskRunner;planningAllowed:desk.localPlanning}
+    InboxController {id:inboxRunner}
+    DeliveryHistory {id:deliveryHistory}
+    readonly property alias deliveries: deliveryHistory
+    readonly property alias inbox: inboxRunner
+    readonly property bool inboxEnabled: taskCenterEnabled && inboxRunner.available
+    function openInbox(id,target){
+        if(!inboxEnabled || !active || active.appId!==id || !wishStore.isTaskList(id))return
+        openPanel("inbox")
+        if(panel==="inbox")inboxRunner.begin(id,target)
+    }
     WishStore {id:wishStore}
     readonly property var labels: ({files:"文件",notes:"手记",settings:"设置",studio:"许愿画室",trash:"废纸篓",about:"关于 tandem OS",keys:"键盘快捷键",guide:"使用台前调度",launcher:"启动器"})
     readonly property var sizes: ({files:[1100,718],notes:[815,530],studio:[765,550],settings:[610,520],trash:[895,557],about:[475,330],keys:[500,430],guide:[490,320]})
@@ -110,7 +152,87 @@ Item {
     property string lastId:""
     property var savedDesktop:[]
     property bool ready:false
-    readonly property bool assistantEnabled: windowActions.localAvailable===true && !windowActions.hosting && !desk.inWelcome && !systemServices.locked && !desk.requestedPower && !tiles.modalOpen
+    readonly property var renameChannel:typeof renameSession!=="undefined"?renameSession:null
+    readonly property bool renameAvailable:!!renameChannel && renameChannel.available
+    readonly property bool moveAvailable:renameAvailable && typeof renameChannel.bindDirectory==="function" &&
+        typeof renameChannel.previewMove==="function" && typeof renameChannel.latestMove==="function"
+    readonly property bool renameEnabled:renameAvailable && ready && Window.active && !systemServices.locked &&
+        !inWelcome && !requestedPower && !tiles.modalOpen && !windowActions.hosting &&
+        !windowActions.localBusy && !fileOps.busy
+    function openRename(source,prefix,undo,move){
+        if(!renameEnabled || (move && !moveAvailable))return
+        if(!undo && (!source || source!==taskView || !source.renameScope ||
+                     !source.renameSelection.length || source.renameSelection.length!==source.selected.length)){
+            toast("请在个人文件夹中重新选中 1 至 32 个普通文件")
+            return
+        }
+        openPanel("rename")
+        if(panel==="rename")renameSheet.begin(source,prefix,undo,move)
+    }
+    // This setting only controls new local requests. Retain the task center
+    // for existing results, calendar links and explicit undo. A live external
+    // window connection retains its own stop control and authorization.
+    readonly property bool localPlanning: !loginDesktop || loginPreferences.localPlanning
+    readonly property bool planningBusy: !!panel || !!windowActions.localBusy || !!windowActions.pairingPid ||
+        windowReview.visible || recovery.deciding || taskRunner.busy || tiles.modalOpen
+    readonly property bool canChangePlanning: loginDesktop && ready && Window.active && !systemServices.locked &&
+        !inWelcome && !requestedPower && !menu.visible && !planningBusy && !loginPreferences.working
+    function changePlanning(allow){
+        if(!canChangePlanning || allow===localPlanning || !active || active.appId!=="settings" ||
+           !active.content || !active.content.accountOpen)return
+        if(!loginPreferences.chooseLocalPlanning(allow))toast("无法保存本机助手设置，请稍后重试")
+    }
+    readonly property bool assistantInstalled: windowActions.localAvailable===true || taskRunner.available || renameAvailable
+    readonly property bool assistantEnabled: localPlanning && assistantInstalled && !windowActions.hosting && !desk.inWelcome && !systemServices.locked && !desk.requestedPower && !tiles.modalOpen
+    readonly property bool canPreparePair: panel==="assistant" && ready && assistantEnabled && Window.active &&
+        windowActions.localAvailable && windowActions.canHost && !windowActions.localBusy &&
+        canActivatePreview && !pairedPreviews && !entry.visible && !menu.visible && !banner && !stage &&
+        !pinZone && !snapPreview && !slide.running && !windowReview.visible && !recovery.visible &&
+        !recovery.deciding && !taskRunner.busy && !wishStore.busy && !fileOps.busy && !systemServices.deviceBusy
+    readonly property bool taskCenterEnabled: taskRunner.available && !inWelcome && !systemServices.locked && !requestedPower && !tiles.modalOpen && !windowActions.hosting && !windowActions.localBusy
+    onTaskCenterEnabledChanged:if(!taskCenterEnabled && panel==="taskCenter")dismiss()
+    readonly property var taskView: {
+        if(!active || active.appId!=="files" || active.closing || !active.visible ||
+           active.minimized || active.parked || !active.content)return null
+        var fm=active.content
+        return !fm.archive && !fm.overlay && fm.view && fm.view.live ? fm.view : null
+    }
+    property var taskOrigin:null
+    readonly property bool taskSelectionValid: !taskOrigin || (!!taskView &&
+        taskView===taskOrigin.view && taskView.taskEpoch===taskOrigin.epoch && taskView.taskScopeCurrent())
+    onTaskSelectionValidChanged:if(taskOrigin && !taskSelectionValid && panel==="taskCenter"){
+        dismiss()
+        toast("文件选区或授权已变化，已关闭任务")
+    }
+    // Dismiss synchronously on invalidation. Release the old view after
+    // the validity binding has unwound, never during its own evaluation.
+    onPanelChanged:if(panel!=="taskCenter" && taskOrigin)
+        Qt.callLater(function(){if(panel!=="taskCenter")taskOrigin=null})
+    function openTasks(text,selection,selectedOutput,review,selectedInbox,checklistTarget){
+        if(!taskCenterEnabled)return
+        if(!localPlanning){
+            // The shortcut and linked receipts pass no input. Don't transfer
+            // even an implicit query from a foreground Files window.
+            if(!text && !(selection && selection.length) && !review && !selectedOutput &&
+               !selectedInbox && !checklistTarget)openPanel("taskCenter")
+            return
+        }
+        var source=taskView, refs=selection || []
+        if(refs.length && (!source || refs!==source.taskSelection || !source.verifyTaskSelection())){
+            toast("图片或授权已变化，请重新选图")
+            return
+        }
+        var prompt=text===undefined?(source?source.query:""):text
+        openPanel("taskCenter")
+        if(panel!=="taskCenter")return
+        taskOrigin=refs.length?{view:source,epoch:source.taskEpoch}:null
+        if(panel!=="taskCenter")return
+        taskRunner.prepare(prompt,refs,selectedOutput,selectedInbox,checklistTarget)
+        // Only transfer an intent. Authorization always needs a second,
+        // deliberate action in the foreground task center.
+        if(review===true && panel==="taskCenter" && taskRunner.prompt)
+            taskRunner.submit(taskRunner.prompt,checklistTarget)
+    }
     // Only the view that opened a discovery session may release its rows.
     // A settings window can stay open behind Control Center.
     property QtObject deviceBrowser: null
@@ -158,11 +280,13 @@ Item {
     property string message:""
     function toast(text){message=text;messageTimer.restart()}
     function presentBanner(a){
-        if(systemServices.locked||inWelcome||panel==="controls"||panel==="notifications")return
+        if(systemServices.locked||inWelcome||panel==="controls"||panel==="notifications"||panel==="taskCenter"||panel==="rename"||panel==="inbox")return
+        if(a.remote && (panel || requestedPower || menu.visible || tiles.modalOpen || windowReview.visible))return
         banner=a;bannerTimer.restart()
     }
-    function alert(id,title,text){
+    function alert(id,title,text,reminder){
         var a={id:id,title:title,text:text,app:art(id)}
+        if(id==="card:calendar" && reminder)a.reminder=reminder
         center.post(a,active&&active.appId===id)
         if(!center.quiet&&panel!=="notifications")presentBanner(a)
         if(!active||active.appId!==id){
@@ -170,13 +294,51 @@ Item {
             if(!center.quiet&&!systemServices.locked)bottom.bounce(a.app)
         }
     }
-    function readAlert(id){
-        center.mark(id)
-        notices=notices.filter(function(t){return t.id!==id})
-        if(banner&&banner.id===id)banner=null
+    function readAlert(id,reminder){
+        center.mark(id,reminder)
+        notices=notices.filter(function(t){return !center.matches(t,id,reminder)})
+        if(banner&&center.matches(banner,id,reminder))banner=null
+    }
+    function noticeActions(a){return a && a.remote ? center.actionMap[a.id] || null : null}
+    function invokeNotice(a,revision,index){
+        var action=noticeActions(a)
+        if(!action || action.revision!==revision || !ready || !Window.active ||
+           systemServices.locked || inWelcome || requestedPower || menu.visible ||
+           tiles.modalOpen || windowReview.visible || (panel && panel!=="notifications"))return
+        if(sessionNotices.invoke(a.remote,revision,index))readAlert(a.id)
+    }
+    function planReminder(item){
+        if(!item || panel!=="taskCenter" || !assistantEnabled || !Window.active ||
+           taskRunner.busy || taskRunner.phase!=="saved" || item!==taskRunner.recent)return
+        var link={taskId:item.taskId,id:item.id,listId:item.listId}
+        if(!tiles.reminderSource(link)){toast("原任务已变化，请重新选择。");return}
+        openPanel("assistant")
+        if(!localAgent.planReminder(link)){dismiss();toast("当前无法为这项任务设置提醒。")}
+    }
+    function followReminder(id,rev,delivered){
+        if(!ready || !Window.active || systemServices.locked || inWelcome || requestedPower ||
+           tiles.modalOpen || windowReview.visible || menu.visible || (panel && panel!=="notifications"))return
+        var target=tiles.reminderDestination(id,rev,delivered)
+        if(!target){toast("提醒或原任务已变化，请在日历中查看。");return}
+        if(target.calendar){
+            dismiss()
+            if(!tiles.openReminder(id,rev))toast("请在日历中查看提醒。")
+            return
+        }
+        if(!taskCenterEnabled){toast("任务中心暂不可用，请稍后重试。");return}
+        openTasks("",[])
+        if(panel==="taskCenter" && !taskRunner.resumeLinkedReceipt(target.link))
+            toast("原任务已变化，请重新选择。")
     }
     function followAlert(a){
         if(!a)return
+        if(!a.remote && a.id==="card:calendar" && a.reminder){
+            readAlert(a.id,a.reminder)
+            followReminder(a.reminder.id,a.reminder.revision,true)
+            return
+        }
+        var action=noticeActions(a)
+        if(action && action.hasDefault){invokeNotice(a,action.revision,-1);return}
         readAlert(a.id)
         if(a.remote){if(panel!=="notifications")openPanel("notifications");return}
         showApp(a.id)
@@ -270,6 +432,21 @@ Item {
         if(panel!=="overview")toggleOverview()
         overview.step(1)
     }
+    function focusFrame(f){
+        // Becoming frontmost can already have focused the file grid or
+        // the search field. Moving focus back to AppFrame loses Ctrl+A.
+        if(f.appId==="files" && f.content){
+            var fm=f.content
+            for(var item=Window.activeFocusItem;item && item!==f;item=item.parent)
+                if(item.parent===f)return
+            if(fm.ready && fm.allow && !fm.dialogOpen && !menu.visible &&
+               !systemServices.locked && fm.view && fm.view.live && fm.view.visible){
+                fm.view.forceActiveFocus()
+                return
+            }
+        }
+        f.forceActiveFocus()
+    }
     function focusWindow(f,restore){
         if(!f||f.closing)return
         if(f.space!==spaceIndex)switchSpace(f.space)
@@ -277,7 +454,7 @@ Item {
         f.minimized=false
         var changed=f!==active
         active=f;lastId=f.appId
-        if(changed)f.forceActiveFocus()
+        if(changed)focusFrame(f)
         f.order=++serial
         if(restore&&was)f.restore()
         readAlert(f.appId)
@@ -290,12 +467,52 @@ Item {
         active=next
         if(next)lastId=next.appId
         if(panel==="overview")overview.forceActiveFocus()
-        else if(next)next.forceActiveFocus()
+        else if(next)focusFrame(next)
         else forceActiveFocus()
         saveSoon()
     }
+    // FileManager1 is synchronous. Check every refusal before showApp()
+    // can dismiss a prompt, restore a frame or change workspaces.
+    function showFileLocations(directory,marks,detail){
+        return locateInFiles(directory,Array.prototype.slice.call(marks),false,detail)
+    }
+    function revealMarkdown(){
+        var path=inboxRunner.filePath
+        if(panel!=="inbox" || !inboxRunner.foreground || !inboxRunner.markdown ||
+           ["created","changed","undone"].indexOf(inboxRunner.phase)<0)return
+        if(!path || typeof sessionFiles==="undefined" || !sessionFiles.canReveal(path)){
+            toast("找不到这份清单，请重新核对")
+            return
+        }
+        if(!locateInFiles(fileOps.parent(path),[path],true))toast("请先完成文件窗口中的操作，再试一次")
+    }
+    function locateInFiles(directory,marks,manual,detail){
+        if(!ready || !Window.active || !canActivatePreview || entry.visible ||
+           panel!==(manual?"inbox":"") || menu.visible || tiles.modalOpen ||
+           windowReview.visible || recovery.visible || recovery.deciding ||
+           windowActions.hosting || windowActions.localBusy || taskRunner.busy ||
+           wishStore.busy || fileOps.busy || systemServices.deviceBusy ||
+           pinZone || snapPreview || slide.running || (!manual && (stage || banner)))return false
+        for(var i=0;i<localFrames.length;i++){
+            var w=localFrames[i]
+            if(w.closing || w.moving || (w.minimized?w.visible:w.t!==0))return false
+            if(["files","notes","trash"].indexOf(w.appId)>=0 &&
+               (!w.content || w.content.dialogOpen))return false
+        }
+        var f=lookup("files")
+        if(f && (f.space!==spaceIndex || f.parked || !f.content ||
+                 !f.content.acceptsLocation(manual)))return false
+        f=showApp("files")
+        if(!f || !f.content || !f.content.ready)return false
+        f.content.showLocation(directory,marks,detail)
+        return true
+    }
     function showApp(id,arg,state){
         dismiss()
+        return presentFrame(id,arg,state)
+    }
+    // A reviewed pair can be opened underneath the assistant in one event.
+    function presentFrame(id,arg,state){
         if(id==="launcher"||id==="search"){openPanel(id);return}
         if(!labels[id]&&!generated(id)&&!card(id))return
         var f=lookup(id)
@@ -356,8 +573,9 @@ Item {
     function toggleStage(){dismiss();stage=!stage;if(stage&&localFrames.length<2)toast("打开其他窗口后，可在侧栏切换")}
     function dismiss(){if(panel)forceActiveFocus();panel="";if(menu.visible)menu.hide()}
     function openPanel(which){
+        if(which==="assistant" && !localPlanning)return
         var already=panel===which;dismiss()
-        if(which==="notifications"||which==="controls"){bannerTimer.stop();banner=null}
+        if((banner&&banner.remote)||which==="notifications"||which==="controls"||which==="taskCenter"||which==="inbox"||which==="rename"){bannerTimer.stop();banner=null}
         if(!already){panel=which;if(which==="search"||which==="launcher")finder.begin();else if(which==="overview")overview.begin()}
     }
     function openWifi() {
@@ -407,7 +625,7 @@ Item {
     property double requestPhotoEpoch:0
     readonly property string requestWindows: {
         if(!(windowActions.enabled || trackingRequest) || !ready || !active || inWelcome || systemServices.locked ||
-           (panel && panel!=="assistant") || menu.visible || tiles.modalOpen || requestedPower || stage || pinZone ||
+           pairing.visible || (panel && panel!=="assistant") || menu.visible || tiles.modalOpen || requestedPower || stage || pinZone ||
            snapPreview || fileOps.busy || !Window.active) return ""
         var rows=[],allowed=["files","notes","settings","studio"]
         if(allowed.indexOf(active.appId)<0)return ""
@@ -473,11 +691,11 @@ Item {
         return true
     }
     function pointerStart(x,y){
-        if(systemServices.locked || windowReview.hits(x,y))return
+        if(pairing.visible || systemServices.locked || windowReview.hits(x,y))return
         if(recovery.visible && recovery.contains(recovery.mapFromItem(desk,x,y)))return
         if(albumCard.visible && albumCard.contains(albumCard.mapFromItem(desk,x,y)))return
         if(inWelcome||requestedPower||panel||menu.visible||tiles.modalOpen||y<barH||y>=dockY)return
-        if(banner&&x>width-355&&y<barH+102)return
+        if(banner && noticeBanner.contains(noticeBanner.mapFromItem(desk,x,y)))return
         var hit=null
         localFrames.forEach(function(f){
             if(f&&!f.minimized&&!f.parked&&f.containsPoint(x,y)&&(!hit||f.order>hit.order))hit=f
@@ -580,7 +798,13 @@ Item {
         acceptedButtons:Qt.AllButtons;onPressed:desk.dismiss();onWheel:wheel.accepted=true
     }
     ControlPanel {id:controls;z:160;visible:desk.panel==="controls"}
-    LocalAgent {z:170;visible:desk.panel==="assistant"}
+    LocalAgent {id:localAgent;z:170;visible:desk.panel==="assistant"}
+    TaskCenter {id:taskSheet;z:170;visible:desk.panel==="taskCenter"}
+    InboxSheet {z:170;visible:desk.panel==="inbox" && !inboxRunner.followup.open}
+    CopyFollowupSheet {z:170;visible:desk.panel==="inbox" && inboxRunner.followup.open;control:inboxRunner.followup}
+    RenameSheet {id:renameSheet;z:170;visible:desk.panel==="rename"}
+    BrowserLinks {id:links}
+    readonly property alias browserLinks:links
     Finder {id:finder;z:170;visible:desk.panel==="search"||desk.panel==="launcher"}
     Overview {id:overview;z:170;visible:desk.panel==="overview"}
     ActivityCenter {id:center;z:175}
@@ -593,14 +817,27 @@ Item {
     }
     Timer {id:bannerTimer;interval:5500;onTriggered:desk.banner=null}
     Glass {
-        z:190;visible:!!desk.banner;width:335;height:74;radius:19;x:desk.width-width-16;y:desk.barH+12
+        id:noticeBanner
+        z:190;visible:!!desk.banner;width:Math.min(335,desk.width-32)
+        height:bannerActions.visible?bannerActions.y+bannerActions.height+12:74
+        radius:19;x:desk.width-width-16;y:desk.barH+12
         tint:desk.dark?"#e9212c3e":"#def2f6fd";texture:desk.overlayMap
         Image {x:15;y:17;width:40;height:40;source:desk.banner?desk.icon(desk.banner.app):""}
-        Column {x:68;y:14;spacing:4
-            Caption {text:desk.banner?desk.banner.title:"";strong:true;width:215}
-            Caption {text:desk.banner?desk.banner.text:"";color:desk.muted;px:13;width:230}
+        Column {x:68;y:14;spacing:4;width:parent.width-x-42
+            Caption {text:desk.banner?desk.banner.title:"";strong:true;width:parent.width}
+            Caption {text:desk.banner?(desk.banner.source?desk.banner.source+" · ":"")+desk.banner.text:"";color:desk.muted;px:13;width:parent.width}
         }
-        MouseArea {anchors.fill:parent;onClicked:desk.followAlert(desk.banner)}
+        MouseArea {
+            objectName:"banner-body";width:parent.width;height:bannerActions.visible?bannerActions.y:parent.height
+            property var pressedNotice:null
+            onPressed:pressedNotice=desk.banner
+            onCanceled:pressedNotice=null
+            onClicked:{if(pressedNotice===desk.banner)desk.followAlert(pressedNotice);pressedNotice=null}
+        }
+        NoticeActions {
+            id:bannerActions;notice:desk.banner;prefix:"banner-action"
+            x:14;y:68;width:parent.width-2*x
+        }
         TileButton {anchors.right:parent.right;anchors.rightMargin:9;y:8;symbol:"close";width:26;height:26;onClicked:desk.banner=null}
         onVisibleChanged:if(visible&&!reduceMotion)arrive.restart()
         NumberAnimation on scale {id:arrive;from:.93;to:1;duration:245;easing.type:Easing.OutCubic;running:false}
@@ -611,10 +848,19 @@ Item {
     LayoutRestore {id:recovery;z:295}
     WindowReview {id:windowReview;z:300}
     Welcome {id:entry;anchors.fill:parent;z:400}
+    PairingPrompt {
+        id:pairing;z:420
+        allowed:desk.ready && !desk.inWelcome && !desk.requestedPower && !systemServices.locked &&
+                !menu.visible && !tiles.modalOpen && !windowReview.preview && !recovery.deciding &&
+                !!desk.deviceBrowser && desk.deviceBrowser.visible && desk.deviceBrowser.page==="bluetooth" &&
+                (desk.deviceBrowser.compact ? desk.panel==="controls" && controls.detail==="bluetooth" :
+                 !desk.panel && !!desk.active && desk.active.appId==="settings")
+    }
     Shortcut {sequence:"Ctrl+Alt+L";onActivated:desk.lockScreen()}
     Shortcut {sequence:"Ctrl+Shift+N";enabled:!desk.active||desk.active.appId!=="files";onActivated:desk.openPanel("notifications")}
     Shortcut {sequence:"Ctrl+Alt+W";onActivated:desk.welcome()}
     Shortcut {sequence:"Ctrl+K";onActivated:desk.openPanel("search")}
+    Shortcut {sequence:"Ctrl+Shift+J";enabled:desk.taskCenterEnabled;onActivated:desk.openTasks()}
     Shortcut {sequence:"Ctrl+Shift+K";enabled:desk.assistantEnabled
         onActivated:desk.openPanel("assistant")}
     Shortcut {sequence:"F3";onActivated:desk.toggleOverview()}
@@ -628,10 +874,19 @@ Item {
     Shortcut {sequence:"Alt+S";onActivated:desk.toggleStage()}
     Shortcut {sequence:"Alt+Left";onActivated:desk.tile(desk.active,"left")}
     Shortcut {sequence:"Alt+Right";onActivated:desk.tile(desk.active,"right")}
-    Shortcut {sequence:"Ctrl+W";onActivated:{if(!desk.active||!desk.active.content||!desk.active.content.closeTab||!desk.active.content.closeTab())desk.close(desk.active)}}
-    Shortcut {sequence:"Ctrl+Q";onActivated:bridge.exitDesktop()}
+    Shortcut {sequence:"Ctrl+W";onActivated:{
+        if(desk.panel==="taskCenter" || desk.panel==="inbox" || desk.panel==="rename" || localAgent.preparingPair)desk.dismiss()
+        else if(!desk.active||!desk.active.content||!desk.active.content.closeTab||!desk.active.content.closeTab())desk.close(desk.active)
+    }}
+    Shortcut {sequence:"Ctrl+Q";autoRepeat:false;onActivated:desk.requestExit()}
     Shortcut {sequence:"Ctrl+M";onActivated:desk.minimize(desk.active)}
     Shortcut {sequence:"F11";onActivated:bridge.fullScreen()}
     Shortcut {sequence:"Alt+`";onActivated:if(desk.frames.length)desk.focusWindow(desk.frames[(desk.frames.indexOf(desk.active)+1)%desk.frames.length],true)}
-    Shortcut {sequence:"Esc";enabled:!!desk.panel||menu.visible;onActivated:if(desk.panel==="launcher")finder.leaveFolder();else if(desk.panel==="controls" && controls.detail)controls.back();else desk.dismiss()}
+    Shortcut {sequence:"Esc";enabled:!!desk.panel||menu.visible;onActivated:{
+        if(desk.panel==="launcher")finder.leaveFolder()
+        else if(desk.panel==="controls" && controls.detail)controls.back()
+        else if(desk.panel==="taskCenter" && deliveryHistory.open)taskSheet.hideDeliveries()
+        else if(desk.panel==="taskCenter" && taskSheet.previewing)taskSheet.closePicture()
+        else desk.dismiss()
+    }}
 }

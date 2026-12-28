@@ -1,6 +1,6 @@
-import QtQuick 2.15
-import QtQuick.Controls 2.15
-import QtQuick.Layouts 1.15
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
 
 Item {
     id: pane
@@ -24,8 +24,13 @@ Item {
         if(store.busy){store.stop();return}
         store.submit(prompt.text,store.target)
     }
+    function openTaskList(id,archived){
+        if(!archived){desk.showApp(id);return}
+        if(!store.restoreTaskList(id))desk.toast(store.taskListError)
+        else desk.toast("清单已恢复，可在本机继续编辑。")
+    }
     readonly property var targets: {
-        var generated=store.documents
+        var generated=store.documents.filter(function(d){return !store.isTaskList(d.id)})
         if(store.onDevice)return [{key:"",name:"新建窗口"}].concat(generated.map(function(d){return {key:d.id,name:d.title}}))
         return [{key:"",name:"新建窗口"},{key:"files",name:"文件 · 窗口扩展"},{key:"notes",name:"手记 · 窗口扩展"}].concat(generated.map(function(d){return {key:d.id,name:d.title}}))
     }
@@ -118,6 +123,36 @@ Item {
                     WishButton {
                         text:modelData.label;enabled:!store.busy
                         onClicked:{store.draft=modelData.wish;prompt.forceActiveFocus();prompt.cursorPosition=prompt.length}
+                    }
+                }
+            }
+            Column {
+                visible:store.taskDocuments.length>0
+                width:parent.width;spacing:8
+                Caption {text:"任务清单";strong:true;px:15}
+                Caption {
+                    width:parent.width;font.pixelSize:12;color:desk.muted
+                    wrapMode:Text.Wrap;elide:Text.ElideNone
+                    text:"仅在本机打开和编辑，不会发送给模型。已撤销的清单保留在这里，可手动恢复。"
+                }
+                Repeater {
+                    model:store.taskDocuments
+                    Rectangle {
+                        width:parent.width;height:49;radius:10;color:desk.paper
+                        RowLayout {
+                            anchors.fill:parent;anchors.leftMargin:14;anchors.rightMargin:10;spacing:9
+                            Caption {Layout.fillWidth:true;Layout.minimumWidth:0;text:modelData.title;px:14}
+                            Caption {
+                                visible:parent.width>255;px:12;color:desk.muted
+                                text:modelData.status==="undone"?"已撤销":modelData.status==="changed"?"手动管理":"任务创建"
+                            }
+                            WishButton {
+                                objectName:"wishTaskOpen_"+modelData.id
+                                implicitHeight:30;text:modelData.status==="undone"?"恢复":"打开"
+                                Accessible.name:text+"清单 "+modelData.title
+                                onClicked:pane.openTaskList(modelData.id,modelData.status==="undone")
+                            }
+                        }
                     }
                 }
             }

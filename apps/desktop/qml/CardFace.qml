@@ -1,4 +1,4 @@
-import QtQuick 2.15
+import QtQuick
 import "WidgetData.js" as Data
 
 Item {
@@ -18,8 +18,8 @@ Item {
         case "battery":return systemServices.batteryStatus
         case "focus":return store.focusEnd?"专注中":store.pausedTime?"已暂停":"准备开始"
         case "media":return systemServices.mediaAvailable?systemServices.mediaArtist||systemServices.mediaPlayer:"打开支持 MPRIS 的播放器"
-        case "photos":return face.store.albumQuery?"暂无匹配的图片":widgetBackend.folder?"未找到可用照片":"从本机选择相册"
-        case "recent":return "暂无最近文件"
+        case "photos":return face.store.albumStatus||(widgetBackend.folder?"未找到可用照片":"从本机选择相册")
+        case "recent":return face.store.recentStatus
         case "news":return widgetBackend.feedStatus
         case "clipboard":return widgetBackend.recording?"已记住 "+widgetBackend.history.length+" 条文本 · 仅本次":"点击查看隐私设置"
         case "activity":return "暂无正在进行的活动"
@@ -129,6 +129,7 @@ Item {
         id:photo
         Item {
             Image {
+                objectName:"widget-photo-image"
                 width:242;height:125;anchors.centerIn:parent
                 fillMode:Image.PreserveAspectFit;autoTransform:true;asynchronous:true;sourceSize.width:500;sourceSize.height:300
                 source:face.store.photoList[face.store.photo]||""
@@ -241,17 +242,17 @@ Item {
                 Row {
                     spacing:9
                     Rectangle {anchors.verticalCenter:parent.verticalCenter;width:8;height:8;radius:4;color:face.kind==="tasks"?"transparent":desk.accent;border.color:desk.accent;border.width:1.5}
-                    CardText {width:221;text:modelData.name||modelData.title||modelData.text||""}
+                    CardText {objectName:face.kind==="recent"?"widget-recent-"+index:"";width:221;text:modelData.name||modelData.title||modelData.text||""}
                 }
             }
-            CardText {visible:!parent.entries.length;text:face.kind==="tasks"?"今天暂无提醒":face.info;color:desk.muted}
+            CardText {objectName:face.kind==="recent"?"widget-recent-status":"";visible:!parent.entries.length;width:parent.width;text:face.kind==="tasks"?"今天暂无提醒":face.info;color:desk.muted}
         }
     }
     Component {
         id:basic
         Column {
             topPadding:3;spacing:14
-            CardText {width:parent.width;color:desk.muted;text:face.info}
+            CardText {objectName:face.kind==="photos"?"widget-photo-status":"";width:parent.width;color:desk.muted;text:face.info}
             WidgetsButton {
                 primary:face.kind==="wish"
                 text:face.kind==="wish"?"打开许愿画室":face.kind==="photos"?"选取文件夹":widgetBackend.recording?"管理记录":"隐私设置"

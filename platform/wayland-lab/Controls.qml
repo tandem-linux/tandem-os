@@ -1,5 +1,5 @@
-import QtQuick 2.15
-import QtQuick.Window 2.15
+import QtQuick
+import QtQuick.Window
 
 // Use the unchanged shared title buttons. A separate explicit local
 // showNormal button also lets us test restoration after a minimize request.

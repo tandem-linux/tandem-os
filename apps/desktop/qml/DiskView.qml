@@ -1,5 +1,6 @@
-import QtQuick 2.15
-import QtQuick.Controls 2.15
+import QtQuick
+import QtQuick.Window
+import QtQuick.Controls
 FocusScope {
     id:v
     property var host
@@ -8,6 +9,13 @@ FocusScope {
     property bool live:false
     property var rows:[]
     property var selected:[]
+    // A location is visual feedback only. No selection, anchor, task
+    // reference or file operation can be derived from this path.
+    property var marks:[]
+    readonly property string located:marks.length?marks[0]:""
+    property var locating:null
+    Timer{id:fadeLocation;interval:6500;onTriggered:v.marks=[]}
+    onRequestChanged:{locating=null;marks=[]}
     // In-memory only. Reloading a directory or restoring navigation history
     // must not grant access to a replacement at an old selection's path.
     property var photoIds:({})
@@ -16,7 +24,52 @@ FocusScope {
     property string rowsGrant:""
     property string selectionGrant:""
     property var selectedProbe:null
-    onSelectedChanged:if(!selected.length){photoIds=({});selectionGrant="";selectedProbe=null}
+    // Separate from the four-photo album grant. Only an explicit selection
+    // can bind task references, never a pathname restored by navigation.
+    property var taskSelection:[]
+    readonly property bool allowNewTasks:desk.localPlanning!==false
+    onAllowNewTasksChanged:if(!allowNewTasks && taskSelection.length)taskSelection=[]
+    property int taskEpoch:0
+    onTaskSelectionChanged:taskEpoch++
+    // Only a fresh, unfiltered directory listing may offer a manual
+    // selection. Never reinterpret query rows or a revoked index grant.
+    property string manualRequestKey:""
+    property string manualRowsKey:""
+    readonly property bool manualFolder:!inScope && !virtualPlace && !hits && !detachedPlace &&
+        !!place && (place===fileOps.home() || place.startsWith(fileOps.home()+"/"))
+    readonly property bool manualScope:manualFolder && !!manualRowsKey && !rowsGrant &&
+        desk.taskView===v && visible && live && Window.active && !error
+    onManualFolderChanged:if(!manualFolder)forgetManualRows()
+    onManualScopeChanged:if(!manualScope)forgetManualSelection()
+    function forgetManualSelection(){
+        if(taskSelection.length && taskSelection[0].manual===true)taskSelection=[]
+    }
+    function forgetManualRows(){
+        manualRequestKey="";manualRowsKey=""
+        forgetManualSelection()
+    }
+    // A directory highlight (including back/forward) is never a grant.
+    // Only this foreground pane's explicit selection can bind file versions.
+    property var renameSelection:[]
+    property int renameEpoch:0
+    readonly property bool renameScope:desk.renameEnabled && desk.taskView===v &&
+        visible && !virtualPlace && !hits && !rowsGrant && !!place && !detachedPlace
+    onRenameScopeChanged:if(!renameScope)forgetRename()
+    onPlaceChanged:{forgetRename();forgetManualRows()}
+    onRenameSelectionChanged:renameEpoch++
+    function forgetRename(){if(renameSelection.length)renameSelection=[]}
+    Connections {
+        target:systemServices
+        function onTaskSessionInvalidated(){v.forgetRename();v.forgetManualSelection()}
+    }
+    onSelectedChanged:{
+        if(selected.length){locating=null;marks=[]}
+        if(renameSelection.length && (selected.length!==renameSelection.length ||
+            renameSelection.some(function(ref,i){return ref.path!==v.selected[i]})))forgetRename()
+        if(!selected.length){photoIds=({});selectionGrant="";selectedProbe=null}
+        if(taskSelection.length && (selected.length!==taskSelection.length ||
+            taskSelection.some(function(ref,i){return ref.path!==v.selected[i]})))taskSelection=[]
+    }
     property int anchor:-1
     property string query:""
     property string category:""
@@ -108,12 +161,94 @@ FocusScope {
         openState({place:p,selection:focusPath||""})
         forceActiveFocus()
     }
+    function locate(directory,paths){
+        rows=[];rowsGrant=""
+        go(directory)
+        if(loading)locating={request:request,directory:directory,paths:paths}
+    }
     function history(forward){
         var list=forward?future:past
         if(!list.length)return
         if(forward){past=past.concat([saveState()]);future=future.slice(0,-1)}
         else{future=future.concat([saveState()]);past=past.slice(0,-1)}
         openState(list[list.length-1]);forceActiveFocus()
+    }
+    function bindTaskPictures(paths,extend){
+        var manual=manualScope && !desk.panel
+        if(!allowNewTasks || !desk.tasks.available || (!indexed && !manual) || loading || !paths.length || paths.length>150 ||
+           (hits && !rowsGrant) || (rowsGrant && rowsGrant!==fileIndex.grantId))return []
+        var root=manual?place:fileIndex.root, key=fileIndex.directoryKey(root), refs=[]
+        if(!key || (manual && key!==manualRowsKey))return []
+        var visibleRows=Object.create(null)
+        shown.forEach(function(r){if(r.kind==="photo"&&!r.link)visibleRows[r.path]=r})
+        for(var i=0;i<paths.length;++i){
+            var path=paths[i], row=visibleRows[path]
+            if(!row || !path.startsWith(root+"/") ||
+               (manual && (row.hidden || !fileOps.historyIdentity(path))))return []
+            // Remote and embedded index rows must carry the version the
+            // index actually checked. A plain folder uses the same native
+            // ReferenceImage version at the moment of selection.
+            var version=rowsGrant?row.sourceVersion:fileOps.referenceIdentity(path)
+            if(!version)return []
+            if(!rowsGrant){
+                var info=fileOps.info(path)
+                if(!info.regular || info.modified!==row.modified || info.size!==row.size)return []
+            }
+            var oldIndex=extend?selected.indexOf(path):-1
+            if(oldIndex>=0 && (!taskSelection[oldIndex] || taskSelection[oldIndex].version!==version ||
+               (taskSelection[oldIndex].manual===true)!==manual))return []
+            var ref={path:path,version:version,root:root,directoryKey:key}
+            if(manual){
+                ref.manual=true
+                if(!taskSession.manualValid(ref))return []
+            }else{
+                ref.grant=fileIndex.grantId
+                ref.indexRevision=fileIndex.revision
+                if(!taskSession.valid(ref))return []
+            }
+            refs.push(ref)
+        }
+        return refs
+    }
+    function taskScopeCurrent(){
+        if(!allowNewTasks)return false
+        var ref=taskSelection[0]
+        if(!ref || taskSelection.length!==selected.length)return false
+        if(ref.manual===true)return manualScope && ref.root===place && ref.directoryKey===manualRowsKey
+        return indexed && ref.root===fileIndex.root && ref.grant===fileIndex.grantId &&
+               ref.indexRevision===fileIndex.revision
+    }
+    function verifyTaskSelection(){
+        if(!taskScopeCurrent() || taskSelection.some(function(ref,i){
+            return v.selected[i]!==ref.path ||
+                   !(ref.manual===true?taskSession.manualValid(ref):taskSession.valid(ref))
+        })){
+            if(taskSelection.length)taskSelection=[]
+            return false
+        }
+        return true
+    }
+    function bindRenameFiles(paths,extend){
+        if(!renameScope || desk.panel || loading || error || !paths.length || paths.length>32)return []
+        var refs=[], visibleRows=Object.create(null)
+        shown.forEach(function(row){visibleRows[row.path]=row})
+        for(var i=0;i<paths.length;++i){
+            var path=paths[i], row=visibleRows[path]
+            if(!row || row.link || row.kind==="folder" || fileOps.parent(path)!==place)return []
+            var old=extend?selected.indexOf(path):-1
+            // Never renew an earlier selection when Ctrl/Shift adds a file.
+            if(old>=0){
+                if(!renameSelection[old] || renameSelection[old].path!==path)return []
+                refs.push(renameSelection[old])
+                continue
+            }
+            var ref=desk.renameChannel.bindFile(path)
+            if(!ref || ref.path!==path || !ref.version)return []
+            var info=fileOps.info(path)
+            if(!info.regular || info.size!==row.size || info.modified!==row.modified)return []
+            refs.push({path:ref.path,version:ref.version})
+        }
+        return refs
     }
     function selectPaths(paths,extend){
         if((rowsGrant&&(!fileIndex.online||rowsGrant!==fileIndex.grantId))||
@@ -131,9 +266,13 @@ FocusScope {
             var key=paths[0]
             if(!extend||selected.indexOf(key)<0)selectedProbe=makeProbe(key)
         }else selectedProbe=null
+        var taskRefs=bindTaskPictures(paths,extend)
+        var renameRefs=bindRenameFiles(paths,extend)
         photoIds=ids
         selectionGrant=paths.length?rowsGrant:""
         selected=paths
+        taskSelection=taskRefs
+        renameSelection=renameRefs
     }
     function choose(path,mods){
         var i=shown.findIndex(function(r){return r.path===path})
@@ -220,7 +359,8 @@ FocusScope {
         for(var i=0;i<s.length&&j<key.length;i++)if(s[i]===key[j])j++
         return j===key.length
     }
-    function apply(a,err,origin){
+    function apply(a,err,origin,folderKey){
+        manualRowsKey=folderKey || ""
         rowsGrant=origin||""
         if(selected.length&&selectionGrant!==rowsGrant)selected=[]
         loading=false;error=err;rows=a
@@ -232,6 +372,7 @@ FocusScope {
             return !!v.photoIds[p] && (!valid[p] || fileOps.photoIdentity(p)!==v.photoIds[p])
         })
         selected=stale?[]:selected.filter(function(p){return valid[p]})
+        if(taskSelection.length)verifyTaskSelection()
         if(pending){
             var target=pending;pending=""
             var idx=shown.findIndex(function(r){return r.path===target})
@@ -247,7 +388,10 @@ FocusScope {
         if(inScope&&hits&&!fileIndex.online){apply([],"索引服务未连接");return}
         if(collection)fileOps.listCollection(request,place,host.historyStore.records(place))
         else if(hits&&indexed)fileIndex.search(request,query.trim(),recent?"":place,reference,probe?probe.id:"")
-        else fileOps.list(request,place,host.hiddenFiles)
+        else {
+            manualRequestKey=manualFolder?fileIndex.directoryKey(place):""
+            fileOps.list(request,place,host.hiddenFiles)
+        }
     }
     Timer{id:debounce;interval:175;onTriggered:v.reload()}
     Connections{
@@ -260,20 +404,39 @@ FocusScope {
     }
     Connections{
         target:fileSupport
-        function onUpdated(path){if(v.watched===path)debounce.restart()}
+        function onUpdated(path){if(v.watched===path){v.forgetRename();debounce.restart()}}
     }
     Connections{
         target:fileOps
         function onListed(tag,path,entries,err){
             if(tag!==v.request)return
+            var marker=v.locating
+            v.locating=null
             var q=v.query.trim().toLowerCase()
             if(q)entries=entries.filter(function(r){return v.match(r.name,q)})
             if(!err&&path&&path!==v.place&&!v.trash){v.place=path;if(v.current)v.host.syncView()}
-            v.apply(entries,err)
+            var key=v.manualRequestKey
+            v.manualRequestKey=""
+            v.apply(entries,err,"",!err && path===v.place && v.manualFolder && key &&
+                    fileIndex.directoryKey(path)===key ? key : "")
+            if(!marker || marker.request!==tag || !marker.paths.length || err || path!==marker.directory ||
+               v.place!==path || !v.current || !v.host.front || v.selected.length)return
+            var i=-1,found=0
+            for(var j=0;j<v.shown.length;j++){
+                var row=v.shown[j]
+                if(row.link || marker.paths.indexOf(row.path)<0)continue
+                if(row.path===marker.paths[0])i=j
+                if(++found===marker.paths.length)break
+            }
+            if(i<0 || found!==marker.paths.length){desk.toast("文件位置已变化");return}
+            v.marks=marker.paths
+            fadeLocation.restart()
+            v.revealIndex(i)
         }
     }
     Connections{
         target:fileIndex
+        function onChanged(){if(v.taskSelection.length && !v.taskScopeCurrent())v.taskSelection=[]}
         function onResults(tag,entries,err){if(tag===v.request&&v.verifyReference())v.apply(entries,err,err?"":fileIndex.grantId)}
         function onRefreshed(){if(v.hits)debounce.restart()}
     }
@@ -311,9 +474,10 @@ FocusScope {
             FileButton{objectName:"fm-up-"+v.side;iconName:"arrowup";tip:"上一级";visible:!v.collection;enabled:!v.virtualPlace&&v.place!=="/";onClicked:{host.activate(v);host.command("up")}}
         }
         FileButton {
-            objectName:"fm-path-"+v.side;leading:true;prominent:v.current&&host.split;tip:v.place+"  ·  输入路径"
+            readonly property string remoteAddress:host.networkAddress(v.place)
+            objectName:"fm-path-"+v.side;leading:true;prominent:v.current&&host.split;tip:(remoteAddress||v.place)+"  ·  输入路径"
             anchors.verticalCenter:parent.verticalCenter;anchors.left:nav.right;anchors.right:folderTools.left;pixels:12
-            text:v.collection?v.header:v.recent?(v.reference?"以图搜图":v.query?"全部索引":"最近修改"):v.trash?"系统废纸篓":v.place===fileOps.home()?"个人文件":v.place.indexOf(fileOps.home()+"/")===0?"~"+v.place.slice(fileOps.home().length):v.place
+            text:v.collection?v.header:v.recent?(v.reference?"以图搜图":v.query?"全部索引":"最近修改"):v.trash?"系统废纸篓":v.place===fileOps.home()?"个人文件":v.place.indexOf(fileOps.home()+"/")===0?"~"+v.place.slice(fileOps.home().length):remoteAddress||v.place
             onClicked:{host.activate(v);host.dialog("location")}
         }
         Row {
@@ -419,7 +583,7 @@ FocusScope {
             readonly property bool hoverDrop:host.dropPath===row.path&&dest
             Rectangle{anchors.fill:parent;anchors.margins:3;radius:12
                 color:entry.chosen||entry.hoverDrop?(desk.dark?"#374968":"#dceaff"):hit.containsMouse?desk.hover:"transparent"
-                border.color:entry.hoverDrop?desk.accent:"transparent";border.width:2}
+                border.color:entry.hoverDrop||v.marks.indexOf(entry.row.path)>=0?desk.accent:"transparent";border.width:2}
             FilePicture{
                 id:pic;entry:entry.row
                 height:v.listing?(v.hits?46:34):80;width:v.listing?(v.hits?59:44):104
@@ -465,7 +629,8 @@ FocusScope {
                     host.activate(v)
                     dragged=false;down=mapToItem(host,mouse.x,mouse.y)
                     if(!entry.chosen||mouse.modifiers&(Qt.ShiftModifier|Qt.ControlModifier)
-                       ||(mouse.button===Qt.LeftButton && v.selected.length===1 && entry.row.kind==="photo"))
+                       ||(mouse.button===Qt.LeftButton && v.selected.length===1 &&
+                          (entry.row.kind==="photo" || (v.renameScope && !v.renameSelection.length))))
                         v.choose(entry.row.path,mouse.modifiers)
                     if(mouse.button===Qt.RightButton)host.context(true)
                 }

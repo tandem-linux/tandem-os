@@ -1,4 +1,4 @@
-import QtQuick 2.15
+import QtQuick
 
 // Isolated from search, document contents, the Agent and system-wide history.
 // --fresh routes these preferences to the transient desktop store.

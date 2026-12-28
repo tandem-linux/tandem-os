@@ -3,14 +3,19 @@ set -eu
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -f "$tmp/moc_widgets.cpp" "$tmp/widgets-test"; rmdir "$tmp"' EXIT
-: "${QT_MOC:=moc}"
-"$QT_MOC" WidgetsBackend.h -o "$tmp/moc_widgets.cpp"
-if pkg-config --exists Qt5Widgets Qt5Network; then
-    set -- $(pkg-config --cflags --libs Qt5Widgets Qt5Network)
+moc=${QT_MOC:-}
+if [ -z "$moc" ]; then
+    if [ -x /usr/lib/qt6/libexec/moc ]; then moc=/usr/lib/qt6/libexec/moc
+    else moc=$(command -v moc-qt6 || command -v moc || true)
+    fi
+fi
+"$moc" WidgetsBackend.h -o "$tmp/moc_widgets.cpp"
+if pkg-config --exists Qt6Widgets Qt6Network; then
+    set -- $(pkg-config --cflags --libs Qt6Widgets Qt6Network)
 else
-    base=${QT_BASE_INCLUDE:?Install qtbase5-dev}
+    base=${QT_BASE_INCLUDE:?Install qt6-base-dev}
     set -- -I"$base" -I"$base/QtWidgets" -I"$base/QtGui" -I"$base/QtCore" -I"$base/QtNetwork" \
-        -l:libQt5Widgets.so.5 -l:libQt5Gui.so.5 -l:libQt5Core.so.5 -l:libQt5Network.so.5
+        -l:libQt6Widgets.so.6 -l:libQt6Gui.so.6 -l:libQt6Core.so.6 -l:libQt6Network.so.6
 fi
 c++ -std=c++17 -fPIC -Wall -Wextra -I. -I"$tmp" tests/widgets-test.cpp -o "$tmp/widgets-test" "$@"
 if [ -n "${TANDEM_QT_RUNTIME:-}" ]; then

@@ -12,7 +12,7 @@
 
 ## 复跑
 
-在 Debian 13 以普通用户运行。基本依赖为 g++、pkg-config、qtbase5-dev、qtdeclarative5-dev、qtwayland5、qml-module-qtquick2、qml-module-qtquick-window2、qml-module-qtquick-controls2、libqt5svg5、sway、dbus-daemon 和 python3。完整模式另需 python3-gi、gir1.2-gtk-3.0 和 grim。推荐安装 fonts-noto-cjk。
+在 Debian 13 以普通用户运行。基本依赖为 g++、pkg-config、qt6-base-dev、qt6-declarative-dev、qt6-wayland、qml6-module-qtquick、qml6-module-qtquick-window、qml6-module-qtquick-controls、qt6-svg-plugins、sway、dbus-daemon 和 python3。完整模式另需 python3-gi、gir1.2-gtk-3.0 和 grim。推荐安装 fonts-noto-cjk。
 
 ~~~sh
 cd platform/wayland-lab

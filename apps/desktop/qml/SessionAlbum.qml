@@ -1,4 +1,4 @@
-import QtQuick 2.15
+import QtQuick
 
 // A temporary card is intentionally independent of the persistent photo
 // widget and settings. The local process owns all of its display pixels.

@@ -151,18 +151,31 @@ void IndexClient::setPaused(bool on){
     if (local) local->setPaused(on);
     else if(ready)send({{"op","pause"},{"value",on}});
 }
-void IndexClient::search(QString tag,QString query,QString scope,QString imagePath,QString imageVersion){
-    if(local){local->search(tag,query,scope,imagePath,imageVersion);return;}
+void IndexClient::search(QString tag,QString query,QString scope,QString imagePath,QString imageVersion,bool review){
+    if(local){local->search(tag,query,scope,imagePath,imageVersion,review);return;}
+    if(ready && review && !state["reviewSearch"].toBool()){
+        emit results(tag,{},"任务中心需要同版索引服务，请更新并重启索引服务");
+        return;
+    }
     if(ready&&!imagePath.isEmpty()&&(!state["referenceSearch"].toBool()||imageVersion.isEmpty())){
         emit results(tag,{},"请更新并重启索引服务，重新选择参考图");
         return;
     }
     const auto key=QString::number(++sequence);
     QJsonObject request{{"op","search"},{"tag",key},{"query",query},{"scope",scope},{"image",imagePath}};
+    if(review)request["review"]=true;
     if(!imageVersion.isEmpty())request["imageVersion"]=imageVersion;
     if(!ready || queries.size()>=32 || !send(request)){
         emit results(tag,{},"索引服务未就绪或查询繁忙，请重试");
         return;
     }
     queries.insert(key,{tag,revision()});
+    // A connected worker can stall on one request. End just that search
+    // before the task centre's deadline. Keys are never reused on reconnect,
+    // so neither a late reply nor this timer can finish another request.
+    QTimer::singleShot(25000,Qt::PreciseTimer,this,[this,key]{
+        if(!queries.contains(key))return;
+        const auto expired=queries.take(key);
+        emit results(expired.tag,{},"索引查询超时，请重试");
+    });
 }

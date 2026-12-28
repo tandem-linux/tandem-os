@@ -1,5 +1,5 @@
-import QtQuick 2.15
-import QtQuick.Controls 2.15
+import QtQuick
+import QtQuick.Controls
 
 FocusScope {
     id: pane
@@ -29,6 +29,8 @@ FocusScope {
     readonly property bool hasExtension:!isTrash&&desk.wishes&&desk.wishes.extensionExists(appId)
     readonly property bool showExtension:hasExtension&&desk.wishes.extensionVisible(appId)
     property string dialogMode:""
+    readonly property bool dialogOpen:!!dialogMode || createMenu.visible || contextMenu.visible ||
+        (!!noteLoader.item && noteLoader.item.menuOpen)
     property string dialogKey:""
     property string dialogParent:"home"
     property string errorText:""

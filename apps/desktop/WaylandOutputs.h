@@ -5,7 +5,6 @@
 #include <QGuiApplication>
 #include <QHash>
 #include <QObject>
-#include <qpa/qplatformnativeinterface.h>
 #include <wayland-client.h>
 #include <cstring>
 #include <functional>
@@ -54,9 +53,9 @@ public:
     WaylandOutputs(QObject *parent, std::function<void()> callback)
         : QObject(parent), changed(std::move(callback)) {}
     bool watch() {
-        auto *native = QGuiApplication::platformNativeInterface();
-        if (!native || registry) return false;
-        auto *display = static_cast<wl_display *>(native->nativeResourceForIntegration("wl_display"));
+        auto *wayland = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
+        if (!wayland || registry) return false;
+        auto *display = wayland->display();
         if (!display) return false;
         registry = wl_display_get_registry(display);
         static const wl_registry_listener globals{added, removed};

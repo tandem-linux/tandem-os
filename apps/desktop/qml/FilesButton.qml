@@ -1,5 +1,5 @@
-import QtQuick 2.15
-import QtQuick.Controls 2.15
+import QtQuick
+import QtQuick.Controls
 
 Button {
     id: control
@@ -16,7 +16,7 @@ Button {
     implicitHeight: compact ? 30 : 32
     padding: 0
     opacity: enabled ? 1 : 0.40
-    ToolTip.visible: hovered&&hint.length>0
+    ToolTip.visible: hovered&&!desk.panel&&hint.length>0
     ToolTip.delay: 650
     ToolTip.text: hint
     Accessible.name: hint || text

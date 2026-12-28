@@ -18,6 +18,7 @@
 #include <QQuickView>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QQuickStyle>
 #include <QSocketNotifier>
 #include <QTimer>
 #include <QIcon>
@@ -30,6 +31,8 @@
 #include "WishStream.h"
 #include "WeatherNetwork.h"
 #include "SystemServices.h"
+#include "LoginPreferences.h"
+#include "WifiPrompt.h"
 #include "WindowActions.h"
 #include "NativeTask.h"
 #include "SessionLayout.h"
@@ -38,8 +41,13 @@
 #endif
 #include "WidgetsBackend.h"
 #include "NotificationService.h"
+#include "FileManagerService.h"
 #include "FileSupport.h"
 #include "IndexClient.h"
+#include "TaskSession.h"
+#include "VolumeSession.h"
+#include "InboxSession.h"
+#include "RenameSession.h"
 #include "FileOps.h"
 #include <pwd.h>
 #include <unistd.h>
@@ -69,8 +77,28 @@ public:
         if(isolated) { transient.insert(k,v); return true; }
         data.setValue(k,v);
         // Confirm durable storage before allowing the editor to show “已保存”.
-        if (k == "tandem.files.v1" || k == "tandem.native.wishes.v1") data.sync();
+        if (k == "tandem.files.v1" || k == "tandem.native.wishes.v1" || k == "tandem.deliveries.v1") data.sync();
         return data.status() == QSettings::NoError;
+    }
+    // A reminder and its delivery/undo state share one atomic settings entry.
+    // Sync only the calendar transactions, not each edit to the sticky note.
+    Q_INVOKABLE bool commitWidgets(const QString &expected,const QString &next) {
+        const QString key="widgets";
+        const auto doc=QJsonDocument::fromJson(next.toUtf8());
+        if (system.blockPointerPress() || !doc.isObject() || !doc.object().value("tasks").isArray())
+            return false;
+        if (isolated) return transient.value(key)==expected && write(key,next);
+        if (data.status()!=QSettings::NoError || !data.isAtomicSyncRequired()) return false;
+        data.sync();
+        const auto previous=data.value(key);
+        if (data.status()!=QSettings::NoError || previous.toString()!=expected ||
+            (!expected.isEmpty() && !QJsonDocument::fromJson(expected.toUtf8()).isObject())) return false;
+        data.setValue(key,next);
+        data.sync();
+        if (data.status()==QSettings::NoError && data.value(key).toString()==next) return true;
+        if (previous.isValid()) data.setValue(key,previous);
+        else data.remove(key);
+        return false;
     }
     Q_INVOKABLE bool saveDesktop(const QString &names,int space,const QString &session) {
         if (isolated || !data.contains(SessionLayout::key)) {
@@ -187,7 +215,7 @@ public:
         }
         if(watched==view&&event->type()==QEvent::MouseButtonPress&&view->rootObject()){
             auto m=static_cast<QMouseEvent*>(event);
-            QMetaObject::invokeMethod(view->rootObject(),"pointerStart",Q_ARG(QVariant,m->localPos().x()),Q_ARG(QVariant,m->localPos().y()));
+            QMetaObject::invokeMethod(view->rootObject(),"pointerStart",Q_ARG(QVariant,m->position().x()),Q_ARG(QVariant,m->position().y()));
         }
         return false;
     }
@@ -235,7 +263,7 @@ static void handleInput(QQuickView &view,QSocketNotifier &input) {
                   action=="doubleClick"?QEvent::MouseButtonDblClick:QEvent::MouseButtonRelease;
         auto button=msg["right"].toBool()?Qt::RightButton:Qt::LeftButton;
         auto held=action=="press"||action=="doubleClick"||msg["held"].toBool();
-        QMouseEvent ev(type,point,point,view.mapToGlobal(point.toPoint()),action=="move"?Qt::NoButton:button,
+        QMouseEvent ev(type,point,view.mapToGlobal(point),action=="move"?Qt::NoButton:button,
                        held?button:Qt::NoButton,Qt::KeyboardModifiers(msg["mod"].toInt()));
         QApplication::sendEvent(&view,&ev);
     }else if(action=="capture"){
@@ -248,7 +276,7 @@ static void handleInput(QQuickView &view,QSocketNotifier &input) {
 }
 
 int main(int argc,char **argv){
-    QCoreApplication::setAttribute(Qt::AA_EnableHighDpiScaling);
+    if(qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE"))QQuickStyle::setStyle("Basic");
     QApplication app(argc,argv);
     app.setApplicationName("tandem OS"); app.setOrganizationName("tandem");
     QFont font("Noto Sans CJK SC");font.setPixelSize(14);app.setFont(font);
@@ -296,6 +324,11 @@ int main(int argc,char **argv){
     SystemServices system;
     WidgetsBackend cards;
     NotificationService notifications(args.contains("--notifications"));
+    const bool desktopLogin=qgetenv("XDG_SESSION_DESKTOP")=="tandem" && app.platformName().startsWith("wayland")
+        && !args.contains("--fresh") && !args.contains("--inspect") && !args.contains("--agent-workspace");
+    FileManagerService fileManager(args.contains("--file-manager") && desktopLogin,
+        [&system]{return system.windowSessionActive() && !QGuiApplication::modalWindow()
+                         && !QApplication::activePopupWidget();});
     FileOps operations;
     FileSupport files;
     IndexClient index;
@@ -311,7 +344,21 @@ int main(int argc,char **argv){
                           && !args.contains("--aci-windows") && !args.contains("--agent-workspace"));
     QObject::connect(&index,&IndexClient::scopeChanged,&actions,&WindowActions::indexScopeChanged);
     actions.indexScopeChanged(index.online()?index.grantId():QString());
+    auto taskImages=new TaskImages;
+    TaskSession taskSession(index,*taskImages);
+    const bool localTaskAccess=!args.contains("--fresh") && !args.contains("--aci-windows")
+        && !args.contains("--agent-workspace") && (!inspect || isolated)
+        && QGuiApplication::platformName().startsWith("wayland");
+    TaskSession calendarSession(TaskSession::Scope::Calendar,system,localTaskAccess);
+    VolumeSession volumeSession(system,localTaskAccess);
+    TaskSession followupSession(TaskSession::Scope::Followup,system,localTaskAccess);
+    InboxSession inboxSession(!args.contains("--fresh") && !args.contains("--aci-windows")
+                              && (!inspect || isolated));
+    RenameSession renameSession(system,!args.contains("--fresh") && !args.contains("--aci-windows")
+                                && !args.contains("--agent-workspace") && (!inspect || isolated)
+                                && QGuiApplication::platformName().startsWith("wayland"));
     QQuickView view;
+    view.engine()->addImageProvider("task-source",taskImages);
     view.engine()->addImageProvider("native",new NativeThumbnails);
     view.setTitle("tandem OS");
     view.setResizeMode(QQuickView::SizeRootObjectToView);
@@ -319,6 +366,23 @@ int main(int argc,char **argv){
     service.reset(new Host(&view,system,assets,args.contains("--fresh")));
     Host &host=*service;
     auto ctx=view.rootContext();
+    const bool sddm=desktopLogin && qgetenv("TANDEM_SDDM_SESSION")=="1"
+        && !args.contains("--windowed") && !args.contains("--aci-windows") && getuid()!=0;
+    ctx->setContextProperty("sddmSession",sddm);
+    if(sddm)ctx->setContextProperty("loginPreferences",new LoginPreferences(&view,system,cards));
+    if(sddm && qgetenv("TANDEM_LOGIN_VIEWER")=="1"){
+        new WifiPrompt(&view,system);
+        system.setPairingView([window=QPointer<QWindow>(&view)]{
+            return window && window->isVisible() && window->isActive();
+        });
+        QObject::connect(&view,&QWindow::activeChanged,&system,&SystemServices::pairingFocusChanged);
+    }
+    ctx->setContextProperty("taskSession",&taskSession);
+    ctx->setContextProperty("calendarSession",&calendarSession);
+    ctx->setContextProperty("volumeSession",&volumeSession);
+    ctx->setContextProperty("followupSession",&followupSession);
+    ctx->setContextProperty("inboxSession",&inboxSession);
+    ctx->setContextProperty("renameSession",&renameSession);
     ctx->setContextProperty("windowActions",&actions);
     ctx->setContextProperty("nativeTasks",nativeTasks);
 #ifdef TANDEM_BUILD_MENU
@@ -341,6 +405,7 @@ int main(int argc,char **argv){
     ctx->setContextProperty("systemServices",&system);
     ctx->setContextProperty("widgetBackend",&cards);
     ctx->setContextProperty("sessionNotices",&notifications);
+    ctx->setContextProperty("sessionFiles",&fileManager);
     ctx->setContextProperty("wishStream",&stream);
     ctx->setContextProperty("weatherNetwork",&weather);
     ctx->setContextProperty("bridge",&host);
@@ -351,6 +416,7 @@ int main(int argc,char **argv){
     ctx->setContextProperty("reduceMotion",args.contains("--reduced-motion"));
     view.setSource(QUrl::fromLocalFile(base+"/qml/Main.qml"));
     if(view.status()!=QQuickView::Ready)return 2;
+    fileManager.attach(view.rootObject());
     actions.attach(view,agentWorkspace);
     view.installEventFilter(&host);
     // A bare X server has no WM to negotiate the initial fullscreen size.
@@ -363,8 +429,13 @@ int main(int argc,char **argv){
     return app.exec();
 }
 #include "main.moc"
+#include "moc_login.cpp"
 #include "moc_wish.cpp"
 #include "moc_task.cpp"
+#include "moc_session.cpp"
+#include "moc_volume.cpp"
+#include "moc_inbox.cpp"
+#include "moc_rename.cpp"
 #include "moc_weather.cpp"
 #include "moc_system.cpp"
 #include "moc_widgets.cpp"

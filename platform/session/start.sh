@@ -17,6 +17,10 @@ for tool in sway swaymsg swayidle swaylock; do
 done
 export TANDEM_SESSION_DIR="$session_dir" TANDEM_LOCKER=swaylock
 export XDG_CURRENT_DESKTOP=tandem:sway XDG_SESSION_DESKTOP=tandem XDG_SESSION_TYPE=wayland
+unset TANDEM_SDDM_SESSION
+if [[ $(loginctl show-session "${XDG_SESSION_ID:-self}" -p Service --value 2>/dev/null || :) == sddm ]]; then
+    export TANDEM_SDDM_SESSION=1
+fi
 if [[ -z ${DBUS_SESSION_BUS_ADDRESS:-} ]]; then
     if [[ -S $XDG_RUNTIME_DIR/bus ]]; then
         export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"

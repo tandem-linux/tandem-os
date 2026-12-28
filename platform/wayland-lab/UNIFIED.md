@@ -4,7 +4,7 @@
 
 ## 复验
 
-使用 Debian 13 普通账号。依赖见 [玻璃验收](NATIVE-GLASS.md)、[单窗流程](FRAME.md) 与 [niri 说明](NIRI.md)。动态模糊额外需要与 Qt 5.15.15 匹配的 qtbase5-private-dev、libwayland-dev、libwayland-bin 以及包含 staging/ext-background-effect/ext-background-effect-v1.xml 的 wayland-protocols。运行时需要支持该协议的合成器。另需允许用户命名空间、可执行的临时目录、Python 3.11 以上、Pillow、FFmpeg、grim、swaylock 和支持 edition 2024 的 Rust。先准备两个 Cargo.lock 所指定的依赖缓存。以下命令从主仓源码根目录执行。
+使用 Debian 13 普通账号。依赖见 [玻璃验收](NATIVE-GLASS.md)、[单窗流程](FRAME.md) 与 [niri 说明](NIRI.md)。动态模糊额外需要与 Qt 6 匹配的 qt6-base-private-dev、libwayland-dev、libwayland-bin 以及包含 staging/ext-background-effect/ext-background-effect-v1.xml 的 wayland-protocols。运行时需要支持该协议的合成器。另需允许用户命名空间、可执行的临时目录、Python 3.11 以上、Pillow、FFmpeg、grim、swaylock 和支持 edition 2024 的 Rust。先准备两个 Cargo.lock 所指定的依赖缓存。以下命令从主仓源码根目录执行。
 
 ~~~sh
 work="$(mktemp -d)"

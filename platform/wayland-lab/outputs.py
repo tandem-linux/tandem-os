@@ -164,7 +164,7 @@ def qt_env(lab,theme):
              QT_AUTO_SCREEN_SCALE_FACTOR="1",QT_WAYLAND_SHELL_INTEGRATION="xdg-shell",
              WAYLAND_DEBUG="client",TANDEM_LAB_GLASS="1",TANDEM_LAB_THEME=theme)
     if Path("/qt/lib").is_dir():
-        env.update(LD_LIBRARY_PATH="/qt/lib",QML2_IMPORT_PATH="/qt/qml",QT_PLUGIN_PATH="/qt/plugins")
+        env.update(LD_LIBRARY_PATH="/qt/lib",QML_IMPORT_PATH="/qt/qml",QT_PLUGIN_PATH="/qt/plugins")
     return env
 
 

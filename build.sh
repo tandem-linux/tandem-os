@@ -10,6 +10,7 @@ case ${1:-all} in
     --agent)
         apps/desktop/build.sh
         services/window-actions/build.sh
+        services/task-actions/build.sh
         (cd services/aci; cargo build --release --locked -p aci-manager -p aci-cli -p aci-mcp)
         for name in aci-cli aci-mcp aci-manager;do
             install -m755 "${CARGO_TARGET_DIR:-services/aci/target}/release/$name" "apps/desktop/$name"

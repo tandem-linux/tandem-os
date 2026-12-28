@@ -43,7 +43,7 @@ public:
     Q_INVOKABLE int submitSettings(QString path, bool enableOcr, bool selected, QString selection);
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void setPaused(bool on);
-    Q_INVOKABLE void search(QString tag, QString query, QString scope, QString imagePath, QString imageVersion=QString());
+    Q_INVOKABLE void search(QString tag, QString query, QString scope, QString imagePath, QString imageVersion=QString(), bool review=false);
 signals:
     // Dispatch independently of the QML property notification. QML may
     // synchronously clear the selection while processing changed().

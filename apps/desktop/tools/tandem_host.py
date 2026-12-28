@@ -216,6 +216,8 @@ if __name__ == "__main__":
     parser.add_argument("task", choices=["status", "split", "album", "split-album", "ask"], default="status", nargs="?")
     parser.add_argument("--runtime", type=Path)
     parser.add_argument("--node", type=Path)
+    parser.add_argument("--prepared", choices=["split","split-album"],
+                        help="A specific desktop button selected this layout. No prompt or model.")
     parser.add_argument("--check", action="store_true", help="Classify only, without discovering any windows.")
     parser.add_argument("--hold", type=int, choices=range(1, 31), default=5,
                         help="Seconds to wait before checking whether to propose undo.")
@@ -223,7 +225,11 @@ if __name__ == "__main__":
     if opts.check and opts.task != "ask":
         parser.error("--check requires ask")
     try:
-        if opts.task == "ask":
+        desktop = opts.task == "ask"
+        if opts.prepared:
+            require(desktop and not opts.check and opts.runtime is None and opts.node is None)
+            opts.task = opts.prepared
+        elif desktop:
             # Private QProcess pipes. Inference must exit before discovery.
             sys.path.insert(0, str(LAUNCHER.parent))
             try:
@@ -241,6 +247,7 @@ if __name__ == "__main__":
                 report("stopped", reason="inference-timeout")
                 sys.exit(1)
             del line
+        if desktop:
             report("planned", task=opts.task)
             if opts.task == "reject" or opts.check:
                 sys.exit(0)

@@ -1,5 +1,5 @@
-import QtQuick 2.15
-import QtQuick.Controls 2.15 as Controls
+import QtQuick
+import QtQuick.Controls as Controls
 Item {
     id:fly
     property string key:""
@@ -14,6 +14,7 @@ Item {
     Connections {
         target:desk
         function onAssistantEnabledChanged(){if(fly.key==="brand")fly.hide()}
+        function onTaskCenterEnabledChanged(){if(fly.key==="brand")fly.hide()}
     }
     Connections {
         target:fly.menuLayer
@@ -79,19 +80,25 @@ Item {
         switch(name){
         case "brand":
             doc.push(about,settings,keys)
-            if(windowActions.localAvailable===true){
-                var assistant=action("本机助手",function(){
+            if(desk.assistantInstalled){
+                var assistant=action(desk.localPlanning?"本机助手":"本机助手（已关闭）",function(){
                     if(desk.assistantEnabled)desk.openPanel("assistant")
                 },"Ctrl Shift K",!desk.assistantEnabled)
                 assistant.objectName="brand-assistant"
                 doc.push(assistant)
             }
+            if(desk.tasks.available){
+                var center=action("任务中心",desk.openTasks,"Ctrl Shift J",!desk.taskCenterEnabled)
+                center.objectName="brand-task-center"
+                doc.push(center)
+            }
             return doc.concat([null,widgets,overview,stage,home,
             action("通知中心",function(){desk.openPanel("notifications")}),null,
             action("欢迎页",desk.welcome),action("锁定屏幕",desk.lockScreen,"Ctrl Alt L",!systemServices.lockAvailable),
-            action("睡眠…",function(){desk.askPower("suspend")},"",!systemServices.canSuspend),
+            action(systemServices.vmPause?"暂停虚拟机…":"睡眠…",function(){desk.askPower("suspend")},"",!systemServices.canSuspend),
             action("重新启动…",function(){desk.askPower("reboot")},"",!systemServices.canReboot),
-            action("关机…",function(){desk.askPower("poweroff")},"",!systemServices.canPowerOff),null,action("退出 tandem OS",function(){bridge.exitDesktop()},"Ctrl Q")])
+            action("关机…",function(){desk.askPower("poweroff")},"",!systemServices.canPowerOff),null,
+            action(desk.loginDesktop?"注销…":"退出 tandem OS",desk.requestExit,"Ctrl Q")])
         case "context":return [launch("打开启动器"),open("生成窗口…","studio"),open("打开个人空间","files","local"),null,showCards,widgets,overview,stage,settings,home]
         case "desk":
             if(!f)return [launch("启动器"),open("许愿画室","studio"),search,null,showCards,widgets,stage,home]
@@ -101,7 +108,14 @@ Item {
         case "file":
             if(f&&f.content&&f.content.archive===false){
                 if(id==="trash")return [op("还原所选项目","restore"),op("快速查看","quick"),op("手记废纸篓","library")]
-                if(id==="files")return [op("新建文件夹","new-folder"),op("新建标签页","tab"),null,op("打开","open"),op("快速查看","quick"),op("重命名","rename"),op("信息与权限","info"),op("移入废纸篓…","delete"),null,op("搜索与索引…","index"),op("连接服务器…","connect"),op("手记资料库","library")]
+                if(id==="files"){
+                    doc.push(op("新建文件夹","new-folder"),op("新建标签页","tab"),null)
+                    if(desk.localPlanning && desk.tasks.available && !f.content.view.trash){
+                        if(f.content.view.taskSelection.length)doc.push(op("将所选图片整理成手记…","task-selection"))
+                        doc.push(op(f.content.view.query?"带搜索词去任务中心…":"任务中心…","task"),null)
+                    }
+                    return doc.concat([op("打开","open"),op("快速查看","quick"),op("重命名","rename"),op("信息与权限","info"),op("移入废纸篓…","delete"),null,op("搜索与索引…","index"),op("连接服务器…","connect"),op("手记资料库","library")])
+                }
             }
             if(id==="trash")return [op("还原所选项目","restore"),op("清空废纸篓…","empty-trash")]
             if(id==="files")return [op("新建文件夹","new-folder"),op("新建手记","new-note"),op("导入文本…","import"),null,op("打开","open"),op("重命名","rename"),op("导出图片…","export"),op("移入废纸篓","delete")]

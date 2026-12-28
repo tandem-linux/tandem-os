@@ -1,5 +1,5 @@
-import QtQuick 2.15
-import QtQuick.Controls 2.15
+import QtQuick
+import QtQuick.Controls
 
 // The app supplies actions, never a draggable area or its own window controls.
 // The two rows measure only visible children, including on a page switch.
@@ -13,6 +13,8 @@ Item {
     readonly property real start: Math.max(86, sidebarWidth) + 18
     readonly property real availableWidth: Math.max(0, layoutAction.x - start - 6)
     readonly property bool compact: width < 560 || targetFrame.height < 370
+    // NativeFrame also uses this bar, without a desktop panel.
+    readonly property bool panelOpen: typeof desk.panel !== "undefined" && !!desk.panel
     height: compact ? 50 : sidebarWidth ? 68 : 54
     objectName: targetFrame.appId + "-titlebar"
 
@@ -58,7 +60,7 @@ Item {
             height: 32
             hoverEnabled: true
             Accessible.name: label
-            ToolTip.visible: hovered
+            ToolTip.visible: hovered && !bar.panelOpen
             ToolTip.delay: 650
             ToolTip.text: label
             background: Rectangle {
@@ -99,7 +101,7 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         hoverEnabled: true
         Accessible.name: "窗口布局"
-        ToolTip.visible: hovered
+        ToolTip.visible: hovered && !bar.panelOpen
         ToolTip.delay: 600
         ToolTip.text: "窗口布局"
         background: Rectangle {

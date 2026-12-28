@@ -142,7 +142,7 @@ def trial(parent, env, theme, blur, target, overlap=False):
         qt = dict(env, WAYLAND_DISPLAY=display, QT_QPA_PLATFORM="wayland",
                   QT_QUICK_BACKEND="software", QT_WAYLAND_SHELL_INTEGRATION="xdg-shell")
         if Path("/qt/lib").is_dir():
-            qt.update(QT_PLUGIN_PATH="/qt/plugins", QML2_IMPORT_PATH="/qt/qml",
+            qt.update(QT_PLUGIN_PATH="/qt/plugins", QML_IMPORT_PATH="/qt/qml",
                       LD_LIBRARY_PATH="/qt/lib")
         glass = dict(qt, TANDEM_LAB_THEME=theme, TANDEM_LAB_GLASS="1")
         if target:

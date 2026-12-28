@@ -1,4 +1,4 @@
-import QtQuick 2.15
+import QtQuick
 
 // The trend is built from actual completed samples. Missing values do not
 // silently become zero in the graph or the gauge.

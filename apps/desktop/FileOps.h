@@ -6,6 +6,8 @@
 #include "ReferenceImage.h"
 #include <QClipboard>
 #include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QDBusConnection>
 #include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
@@ -20,7 +22,8 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QStorageInfo>
-#include <QTemporaryDir>
+#include <QScopeGuard>
+#include <QTimer>
 #include <QUrl>
 #include <QVariant>
 #include <QVector>
@@ -28,6 +31,7 @@
 #include <atomic>
 #include <cerrno>
 #include <condition_variable>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <functional>
@@ -40,6 +44,7 @@
 #include <linux/openat2.h>
 #include <linux/magic.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <sys/vfs.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -135,6 +140,44 @@ class FileOps final : public QObject {
     QVariantList volumes;
     QPointer<QMimeData> cutData;
     bool isolated=false,refreshing=false,refreshAgain=false;
+    QTimer deviceDelay,shareDelay;
+    bool watchingDevices=false;
+    Q_SLOT void scheduleDevices() { deviceDelay.start(); }
+    Q_SLOT void scheduleShares() {
+        // MountTracker and gvfsd-fuse receive the same notification. FUSE can
+        // lag behind, especially on first activation. No idle polling.
+        scheduleDevices();
+        shareDelay.start();
+    }
+    void watchDevices() {
+        watchingDevices=true;
+        deviceDelay.setSingleShot(true);
+        deviceDelay.setInterval(350);
+        connect(&deviceDelay,&QTimer::timeout,this,&FileOps::refreshDevices);
+        shareDelay.setSingleShot(true);
+        shareDelay.setInterval(1450);
+        connect(&shareDelay,&QTimer::timeout,this,&FileOps::refreshDevices);
+        auto session=QDBusConnection::sessionBus();
+        const QString gvfs="org.gtk.vfs.Daemon";
+        for (const auto member:{"Mounted","Unmounted"})
+            session.connect(gvfs,"/org/gtk/vfs/mounttracker","org.gtk.vfs.MountTracker",
+                            member,this,SLOT(scheduleShares()));
+        session.connect("org.freedesktop.DBus","/org/freedesktop/DBus","org.freedesktop.DBus",
+                        "NameOwnerChanged",QStringList{gvfs},QString(),this,SLOT(scheduleShares()));
+#ifndef TANDEM_FILEOPS_TEST
+        // Subscribe lazily. No periodic lsblk or service activation is needed.
+        auto bus=QDBusConnection::systemBus();
+        const QString service="org.freedesktop.UDisks2";
+        for (const auto member:{"InterfacesAdded","InterfacesRemoved"})
+            bus.connect(service,"/org/freedesktop/UDisks2","org.freedesktop.DBus.ObjectManager",
+                        member,this,SLOT(scheduleDevices()));
+        for (const auto kind:{"Block","Filesystem","Partition"})
+            bus.connect(service,"","org.freedesktop.DBus.Properties","PropertiesChanged",
+                        QStringList{service+"."+kind},QString(),this,SLOT(scheduleDevices()));
+        bus.connect("org.freedesktop.DBus","/org/freedesktop/DBus","org.freedesktop.DBus",
+                    "NameOwnerChanged",QStringList{service},QString(),this,SLOT(scheduleDevices()));
+#endif
+    }
 
     struct FD {
         int value;
@@ -294,12 +337,15 @@ class FileOps final : public QObject {
 
     // Subprocesses are invoked by absolute executable name. Both pipes are
     // consumed during the wait, and only capped diagnostics return to the UI.
+#ifdef TANDEM_FILEOPS_TEST
+    static Result testVolumeCommand(const QString &,const QStringList &,QByteArray *);
+#endif
     static Result command(const QString &program,const QStringList &args,const Cancel &cancel,
                           QByteArray *output=nullptr,int timeout=15000) {
         if (cancel) return Result::fail("已取消");
 #ifdef TANDEM_FILEOPS_TEST
-        if (program!="/usr/bin/lsblk"&&(program!="/usr/bin/gio"||args.value(0)!="trash"))
-            return Result::fail("外部操作已在单元测试中禁用");
+        if (program!="/usr/bin/gio"||args.value(0)!="trash")
+            return testVolumeCommand(program,args,output);
 #endif
         if (!QFileInfo(program).isExecutable()) return Result::fail("缺少系统组件 "+QFileInfo(program).fileName());
         QProcess p;
@@ -308,6 +354,7 @@ class FileOps final : public QObject {
         env.remove("LD_LIBRARY_PATH");
         env.remove("QT_PLUGIN_PATH");
         env.remove("QML2_IMPORT_PATH");
+        env.remove("QML_IMPORT_PATH");
         p.setProcessEnvironment(env);
         p.setStandardInputFile(QProcess::nullDevice());
         if (!output) p.setStandardOutputFile(QProcess::nullDevice());
@@ -495,16 +542,35 @@ class FileOps final : public QObject {
         if (QFileInfo(target).exists()||QFileInfo(target).isSymLink()) return failErrno(EEXIST);
         // Build under a private, destination-local directory. A partially
         // written file is never exposed under the requested final name.
-        QTemporaryDir temp(QDir(dest).filePath(".tandem-copy-XXXXXX"));
-        if (!temp.isValid()) return Result::fail("无法在目标目录创建临时文件");
-        FD stage(::open(QFile::encodeName(temp.path()).constData(),O_NOFOLLOW|O_DIRECTORY|O_CLOEXEC|O_RDONLY));
-        if (stage.value<0) return failErrno();
+        // Ask for 0700 at creation. GVFS SMB can create this directory
+        // but rejects the separate chmod performed by Qt 5 QTemporaryDir.
+        auto temp=QFile::encodeName(QDir(dest).filePath(".tandem-copy-XXXXXX"));
+        if (!::mkdtemp(temp.data())) return failErrno();
+        FD stage(::open(temp.constData(),O_NOFOLLOW|O_DIRECTORY|O_CLOEXEC|O_RDONLY));
+        if (stage.value<0) {
+            const int error=errno;
+            ::rmdir(temp.constData());
+            return failErrno(error);
+        }
+        auto cleanup=qScopeGuard([&]{
+            struct stat held{},current{};
+            if (::fstat(stage.value,&held)||::lstat(temp.constData(),&current)||
+                !S_ISDIR(current.st_mode)||held.st_dev!=current.st_dev||held.st_ino!=current.st_ino) return;
+            if (!::rmdir(temp.constData())||errno!=ENOTEMPTY) return;
+            // Only the partially copied entry belongs to this operation.
+            struct stat entry{};
+            if (!::fstatat(stage.value,"entry",&entry,AT_SYMLINK_NOFOLLOW)) {
+                if (S_ISDIR(entry.st_mode)) QDir(QFile::decodeName(temp)+"/entry").removeRecursively();
+                else ::unlinkat(stage.value,"entry",0);
+            }
+            ::rmdir(temp.constData());
+        });
         Copy copy(cancel,report,top.st_dev);
         auto result=copy.item(AT_FDCWD,from,stage.value,"entry");
         if (!result.ok) return result;
         if (cancel) return Result::fail("已取消");
-        const int status=noReplace(temp.filePath("entry"),target);
-        if (status) return failErrno(status);
+        if (::syscall(SYS_renameat2,stage.value,"entry",AT_FDCWD,QFile::encodeName(target).constData(),
+                      RENAME_NOREPLACE)) return failErrno();
         if (!move) return Result::done("已复制",target);
         // Crossing a mount boundary cannot be an atomic rename. Keep the
         // source recoverable, even if the target is unplugged after copying.
@@ -561,22 +627,64 @@ class FileOps final : public QObject {
     static bool usableMount(const QString &p) {
         return clean(p)&&(p.startsWith("/media/")||p.startsWith("/run/media/")||p.startsWith("/mnt/"));
     }
-    static void collectVolumes(QVariantList &out,const QJsonArray &items,bool parentRemovable=false) {
+    static QString diskSequence(const QJsonObject &obj) {
+#ifdef TANDEM_FILEOPS_TEST
+        return obj.value("diskseq").toString();
+#else
+        const auto key=obj.value("maj:min").toString();
+        if (key.isEmpty()||key.contains('/')||key.contains(QChar(0))) return {};
+        QFile seq("/sys/dev/block/"+key+"/diskseq");
+        return seq.open(QIODevice::ReadOnly)?QString::fromLatin1(seq.read(32).trimmed()):QString();
+#endif
+    }
+    static QString volumeIdentity(const QJsonObject &obj,QString sequence) {
+        const auto device=obj.value("path").toString(),path=obj.value("mountpoint").toString();
+        const auto key=obj.value("maj:min").toString();
+        if (!clean(device)||key.isEmpty()) return {};
+        QString mount;
+#ifdef TANDEM_FILEOPS_TEST
+        if (!path.isEmpty()) mount=obj.value("mountid").toString();
+#else
+        struct stat node{};
+        if (::lstat(QFile::encodeName(device).constData(),&node)||!S_ISBLK(node.st_mode)||
+            key!=QString("%1:%2").arg(major(node.st_rdev)).arg(minor(node.st_rdev))) return {};
+        // Older kernels do not expose diskseq. Bind to this devtmpfs node.
+        if (sequence.isEmpty()) sequence=QString("node:%1:%2:%3").arg(node.st_ino)
+                .arg(node.st_ctim.tv_sec).arg(node.st_ctim.tv_nsec);
+        if (!path.isEmpty()) {
+            struct statx point{};
+            if (::statx(AT_FDCWD,QFile::encodeName(path).constData(),AT_SYMLINK_NOFOLLOW|AT_NO_AUTOMOUNT,
+                        STATX_MNT_ID|STATX_TYPE,&point)||!(point.stx_mask&STATX_MNT_ID)||
+                !S_ISDIR(point.stx_mode)) return {};
+            mount=QString::number(point.stx_mnt_id);
+        }
+#endif
+        if (sequence.isEmpty()||(!path.isEmpty()&&mount.isEmpty())) return {};
+        // The disk lifetime survives mounting. The mount ID changes even
+        // when the same volume is remounted at exactly the same location.
+        const QJsonArray fields{device,key,sequence,obj.value("uuid"),obj.value("partuuid"),obj.value("fstype")};
+        return QString::fromLatin1(QCryptographicHash::hash(QJsonDocument(fields).toJson(QJsonDocument::Compact),
+                                                            QCryptographicHash::Sha256).toHex())+":"+mount;
+    }
+    static void collectVolumes(QVariantList &out,const QJsonArray &items,bool allBlocks,
+                               bool parentRemovable=false,const QString &parentSequence={}) {
         for (const auto raw:items) {
             auto obj=raw.toObject();
             QString device=obj.value("path").toString(),path=obj.value("mountpoint").toString();
             const auto type=obj.value("type").toString();
+            const auto sequence=type=="part"?parentSequence:diskSequence(obj);
             bool removable=parentRemovable||obj.value("rm").toBool()||obj.value("hotplug").toBool()
                          ||obj.value("tran")=="usb"||type=="rom";
             if (device.startsWith("/dev/")&&(type=="part"||type=="disk"||type=="rom")
-                    &&!obj.value("fstype").toString().isEmpty()&&(removable||usableMount(path))
+                    &&!obj.value("fstype").toString().isEmpty()&&(allBlocks||removable||usableMount(path))
                     &&(path.isEmpty()||usableMount(path))) {
                 auto label=obj.value("label").toString();
                 if (label.isEmpty()) label=QFileInfo(device).fileName();
                 out.append(QVariantMap{{"device",device},{"name",label},{"path",path},{"uri",""},
+                              {"identity",volumeIdentity(obj,sequence)},
                               {"mounted",!path.isEmpty()},{"removable",removable},{"readOnly",obj.value("ro").toBool()}});
             }
-            if (obj.contains("children")) collectVolumes(out,obj.value("children").toArray(),removable);
+            if (obj.contains("children")) collectVolumes(out,obj.value("children").toArray(),allBlocks,removable,sequence);
         }
     }
     static QString gvfsDir() {
@@ -588,57 +696,121 @@ class FileOps final : public QObject {
     static QVariantList sharedVolumes() {
         const auto root=gvfsDir();
         if (root.isEmpty()||!QFileInfo(root).isDir()||QFileInfo(root).isSymLink()) return {};
+#ifndef TANDEM_FILEOPS_TEST
+        // gvfsd-fuse can leave its directory behind when it stops.
+        struct statfs fs{};
+        if (::statfs(QFile::encodeName(root).constData(),&fs)||fs.f_type!=FUSE_SUPER_MAGIC) return {};
+#endif
         QVariantList out;
         for (const auto &name:QDir(root).entryList(QDir::Dirs|QDir::NoDotAndDotDot|QDir::NoSymLinks)) {
             const bool smb=name.startsWith("smb-share:");
             if (!smb&&!name.startsWith("sftp:")) continue;
             QMap<QString,QString> fields;
+            // GMountSpec escapes each value separately, including commas
+            // and slashes in a non-root mount prefix.
             for (const auto &kv:name.section(':',1).split(',')) {
                 const int eq=kv.indexOf('=');
-                if (eq>0) fields.insert(kv.left(eq),QUrl::fromPercentEncoding(kv.mid(eq+1).toUtf8()));
+                const auto key=kv.left(eq);
+                const auto value=QUrl::fromPercentEncoding(kv.mid(eq+1).toUtf8());
+                if (eq<=0||fields.contains(key)||value.contains(QChar(0))) {fields.clear();break;}
+                fields.insert(key,value);
             }
             const auto host=fields.value(smb?"server":"host");
-            if (host.isEmpty()) continue;
+            const auto prefix=fields.value("prefix","/");
+            const auto share=fields.value("share");
+            if (host.isEmpty()||!clean(prefix)||(smb&&!simpleName(share))) continue;
             QUrl uri;
             uri.setScheme(smb?"smb":"sftp");uri.setHost(host);
-            if (!fields.value("user").isEmpty()) uri.setUserName(fields.value("user"));
-            if (fields.value("port").toInt()>0) uri.setPort(fields.value("port").toInt());
-            if (smb) uri.setPath("/"+fields.value("share"));
-            out.append(QVariantMap{{"device",""},{"path",QDir(root).filePath(name)},{"mounted",true},
+            QString user=fields.value("user");
+            if (smb&&!fields.value("domain").isEmpty()) user=fields.value("domain")+";"+user;
+            if (!user.isEmpty()) uri.setUserName(user);
+            if (fields.contains("port")) {
+                const int port=fields.value("port").toInt();
+                if (port<1||port>65535||QString::number(port)!=fields.value("port")) continue;
+                uri.setPort(port);
+            }
+            uri.setPath((smb?"/"+share:QString())+(prefix=="/"?QString():prefix));
+            if (!shareAllowed(uri)) continue;
+            out.append(QVariantMap{{"device",""},{"identity",""},{"path",QDir(root).filePath(name)},{"mounted",true},
                      {"name",smb?fields.value("share")+" · "+host:host},{"removable",false},
                      {"uri",uri.toString(QUrl::FullyEncoded)}});
         }
         return out;
     }
-    static QVariantList findVolumes(const Cancel &cancel) {
+    static QVariantList findVolumes(const Cancel &cancel,bool allBlocks=false) {
         QVariantList out;
         QByteArray raw;
         auto r=command("/usr/bin/lsblk",{"--json","--tree","--paths","-o",
-                 "NAME,PATH,FSTYPE,LABEL,RM,HOTPLUG,TYPE,MOUNTPOINT,TRAN,RO"},cancel,&raw,4500);
-        if (r.ok) collectVolumes(out,QJsonDocument::fromJson(raw).object().value("blockdevices").toArray());
-        if (cancel) return out;
+                 "NAME,PATH,FSTYPE,LABEL,RM,HOTPLUG,TYPE,MOUNTPOINT,TRAN,RO,MAJ:MIN,UUID,PARTUUID"},cancel,&raw,4500);
+        if (r.ok) collectVolumes(out,QJsonDocument::fromJson(raw).object().value("blockdevices").toArray(),allBlocks);
+        if (cancel||allBlocks) return out;
         out.append(sharedVolumes());
         return out;
     }
     static QString sharePath(const QUrl &uri) {
+        const bool smb=uri.scheme()=="smb";
+        const int defaultPort=smb?445:22;
+        const auto path=uri.path();
+        const auto requested=QDir::cleanPath("/"+(smb?path.section('/',2):path.mid(1)));
+        QString base,scope;
         for (const auto &v:sharedVolumes()) {
             const auto item=v.toMap();
             const QUrl mounted(item.value("uri").toString());
-            int defaultPort=uri.scheme()=="sftp"?22:445;
             if (mounted.scheme()!=uri.scheme()||mounted.host()!=uri.host()
+                    ||mounted.userName()!=uri.userName()
                     ||mounted.port(defaultPort)!=uri.port(defaultPort)) continue;
-            if (!uri.userName().isEmpty()&&!mounted.userName().isEmpty()&&uri.userName()!=mounted.userName()) continue;
-            const auto path=uri.path();
-            if (uri.scheme()=="smb"&&path.section('/',1,1).compare(mounted.path().section('/',1,1),Qt::CaseInsensitive)) continue;
-            QString rest=uri.scheme()=="smb"?path.section('/',2):path.mid(1);
-            auto base=item.value("path").toString();
-            const QString location=QDir::cleanPath(base+"/"+rest);
-            if (inside(location,base)&&QFileInfo(location).isDir()) return location;
+            if (smb&&path.section('/',1,1).compare(mounted.path().section('/',1,1),Qt::CaseInsensitive)) continue;
+            const auto prefix=smb?"/"+mounted.path().section('/',2):mounted.path().isEmpty()?"/":mounted.path();
+            if (!inside(requested,prefix)||prefix.size()<=scope.size()) continue;
+            scope=prefix;
+            base=item.value("path").toString();
         }
-        return {};
+        if (base.isEmpty()) return {};
+        const QString location=QDir::cleanPath(base+"/"+requested.mid(scope.size()));
+        const QFileInfo dir(location);
+        return dir.isDir()&&inside(dir.canonicalFilePath(),base)?location:QString();
+    }
+    // Only wait after gio reports success. Keep retries on the worker and
+    // inspect the exact requested mapping, never just the GVFS root.
+    static Result awaitShare(const QUrl &uri,const QString &detach,const Cancel &cancel) {
+        QElapsedTimer timer;timer.start();
+        while (!cancel) {
+            if (detach.isEmpty()) {
+                const auto path=sharePath(uri);
+                if (!cancel&&!path.isEmpty()) return Result::done("已连接",path);
+            } else {
+                struct stat st{};
+                if (::lstat(QFile::encodeName(detach).constData(),&st)&&errno==ENOENT&&!cancel)
+                    return Result::done("已卸载");
+            }
+            if (timer.elapsed()>=1200) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(60));
+        }
+        if (cancel) return Result::fail("已取消，请刷新设备核对状态");
+        return Result::fail(detach.isEmpty()?"尚未找到挂载目录，请检查 gvfs-fuse 或刷新设备":
+                                               "未能确认网络卷已卸载，请刷新后再试");
+    }
+    static Result deviceResult(const Result &commandResult,const Cancel &cancel,const QString &device,
+                               const QString &identity,bool mounting) {
+        if (cancel) return Result::fail("已取消，请刷新设备核对状态");
+        if (!commandResult.ok) return Result::fail(mounting?"挂载失败，请检查设备、文件系统和访问权限":
+                                                          "卸载失败，请关闭正在使用此设备的文件后重试");
+        // A successful command alone is not proof. Even a non-removable
+        // disk hidden from the sidebar after unmount must still be present.
+        for (const auto &item:findVolumes(cancel,true)) {
+            const auto v=item.toMap();
+            if (v.value("device")!=device) continue;
+            const auto current=v.value("identity").toString();
+            if (current.isEmpty()||current.section(':',0,0)!=identity.section(':',0,0)) break;
+            if (!cancel&&v.value("mounted").toBool()==mounting)
+                return mounting?Result::done("设备已挂载",v.value("path").toString()):Result::done("已卸载");
+            break;
+        }
+        return Result::fail(mounting?"未能确认挂载，请刷新设备":"未能确认卸载，请勿拔出设备，刷新后再试");
     }
     static bool shareAllowed(const QUrl &uri) {
-        if (!uri.isValid()||(uri.scheme()!="sftp"&&uri.scheme()!="smb")||uri.host().isEmpty()
+        if (!uri.isValid()||(uri.scheme()!="sftp"&&uri.scheme()!="smb")||uri.host().isEmpty()||uri.port()==0
+                ||uri.userName().contains(QChar(0))
                 ||!uri.password().isEmpty()||uri.hasQuery()||uri.hasFragment()||uri.path().contains(QChar(0))) return false;
         if (uri.scheme()=="smb"&&uri.path().section('/',1,1).isEmpty()) return false;
         const auto parts=uri.path().split('/');
@@ -851,6 +1023,8 @@ public:
         });
     }
     Q_INVOKABLE void refreshDevices() {
+        if (!watchingDevices) watchDevices();
+        deviceDelay.stop();
         if (refreshing) {refreshAgain=true;return;}
         refreshing=true;
         reads.push("volumes",[q=reads.q]{
@@ -862,30 +1036,23 @@ public:
             });
         });
     }
-    Q_INVOKABLE void mount(const QString &device) {
+    Q_INVOKABLE void mount(const QString &device,const QString &identity) {
         submit("挂载设备",[=](const Cancel &cancel,const Report &){
             if (!device.startsWith("/dev/")||!clean(device)) return Result::fail("无效的设备名称");
-            bool allowed=false;
+            if (identity.isEmpty()) return Result::fail("无法确认设备身份，请刷新后重新选择");
             for (auto value:findVolumes(cancel)) {
                 const auto v=value.toMap();
                 if (v.value("device")!=device) continue;
-                if (v.value("mounted").toBool()) return Result::done("设备已挂载",v.value("path").toString());
-                allowed=v.value("removable").toBool();
-            }
-            if (!allowed) return Result::fail("请重新选择可移动设备");
-            auto result=QFileInfo("/usr/bin/udisksctl").isExecutable()
+                if (v.value("identity")!=identity||v.value("mounted").toBool()||!v.value("removable").toBool()) break;
+                const auto result=QFileInfo("/usr/bin/udisksctl").isExecutable()
                     ?command("/usr/bin/udisksctl",{"mount","-b",device},cancel,nullptr,30000)
                     :command("/usr/bin/gio",{"mount","-d",device},cancel,nullptr,30000);
-            if (!result.ok) return result;
-            for (auto value:findVolumes(cancel)) {
-                const auto v=value.toMap();
-                if (v.value("device")==device&&v.value("mounted").toBool())
-                    return Result::done("设备已挂载",v.value("path").toString());
+                return deviceResult(result,cancel,device,identity,true);
             }
-            return Result::fail("暂未确认挂载目录，请刷新设备");
+            return Result::fail("设备或挂载状态已变化，请刷新后重新选择");
         },true);
     }
-    Q_INVOKABLE void unmount(const QString &path) {
+    Q_INVOKABLE void unmount(const QString &path,const QString &identity) {
         submit("卸载设备",[=](const Cancel &cancel,const Report &){
             if (!clean(path)) return Result::fail("无效的挂载点");
             for (auto value:findVolumes(cancel)) {
@@ -893,29 +1060,41 @@ public:
                 if (v.value("path")!=path||!v.value("mounted").toBool()) continue;
                 const auto uri=v.value("uri").toString();
                 bool shared=!uri.isEmpty();
+                if (v.value("identity")!=identity||(!shared&&identity.isEmpty())) break;
                 auto result=!shared&&QFileInfo("/usr/bin/udisksctl").isExecutable()
                    ?command("/usr/bin/udisksctl",{"unmount","-b",v.value("device").toString()},cancel,nullptr,30000)
                    :command("/usr/bin/gio",{"mount","-u","--",shared?uri:path},cancel,nullptr,30000);
-                if (!result.ok) return result;
-                return Result::done("已卸载");
+                if (!shared) return deviceResult(result,cancel,v.value("device").toString(),identity,false);
+                if (cancel) return Result::fail("已取消，请刷新设备核对状态");
+                if (!result.ok) return Result::fail("网络卷卸载失败，请检查连接或稍后重试");
+                return awaitShare({},path,cancel);
             }
-            return Result::fail("挂载点不存在，请刷新设备");
+            return Result::fail("设备或挂载点已变化，请刷新后重新选择");
         },true);
     }
-    Q_INVOKABLE void connectShare(QString address) {
+    Q_INVOKABLE void connectShare(QString address,bool guest=false) {
         address=address.trimmed();
         QUrl uri(address,QUrl::StrictMode);
         if (!shareAllowed(uri)) {
             emit finished(false,"请输入 smb://主机/共享名 或 sftp://用户@主机，不要包含密码",{});
             return;
         }
-        submit("连接服务器",[uri](const Cancel &cancel,const Report &){
+        if (guest&&(uri.scheme()!="smb"||!uri.userInfo().isEmpty())) {
+            emit finished(false,"访客连接仅适用于不含用户名的 SMB 共享",{});
+            return;
+        }
+        submit("连接服务器",[uri,guest](const Cancel &cancel,const Report &){
             auto existing=sharePath(uri);
+            if (cancel) return Result::fail("已取消");
+            if (guest&&!existing.isEmpty()) return Result::fail("此共享已连接，请先卸载再以访客身份连接");
             if (!existing.isEmpty()) return Result::done("已连接",existing);
-            auto result=command("/usr/bin/gio",{"mount","--",uri.toString(QUrl::FullyEncoded)},cancel,nullptr,25000);
+            QStringList args{"mount"};
+            if (guest) args<<"--anonymous";
+            args<<"--"<<uri.toString(QUrl::FullyEncoded);
+            auto result=command("/usr/bin/gio",args,cancel,nullptr,25000);
+            if (cancel) return Result::fail("已取消，请刷新设备核对状态");
             if (!result.ok) return Result::fail("连接失败，请检查网络、系统凭据和 GVFS 支持");
-            const auto path=sharePath(uri);
-            return path.isEmpty()?Result::fail("尚未找到挂载目录，请检查 gvfs-fuse 或刷新设备"):Result::done("已连接",path);
+            return awaitShare(uri,{},cancel);
         },true);
     }
 signals:

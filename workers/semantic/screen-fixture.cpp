@@ -4,6 +4,7 @@
 #include <QImage>
 #include <QPainter>
 #include <QDir>
+#include <QStringConverter>
 #include <QTextStream>
 #include <QFontInfo>
 int main(int argc,char **argv){
@@ -12,7 +13,7 @@ int main(int argc,char **argv){
     QDir dir(QString::fromLocal8Bit(argv[1]));
     if(!dir.exists())return 3;
     QTextStream in(stdin);
-    in.setCodec("UTF-8");
+    in.setEncoding(QStringConverter::Utf8);
     int n=0;
     while(!in.atEnd()){
         auto line=in.readLine();

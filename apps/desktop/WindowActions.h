@@ -49,6 +49,7 @@ public:
     bool localBusy() const { return asking; }
     QString localTask() const { return intent; }
     Q_INVOKABLE void askLocal(const QString &prompt);
+    Q_INVOKABLE void askPreparedPair(bool photos);
     bool hosting() const {return live;}
     bool indexedPreview() const {return target=="album"&&!selectionGrant.isEmpty();}
     bool photoMode() const {return live && allowPhotos;}
@@ -111,6 +112,7 @@ private:
     QStringList submittedPhotoIds;
     bool checkSubmission();
     void initLocal();
+    void startRequest(const QString &prompt,const QString &prepared);
     void localMessage(const QJsonObject &);
     bool localPeer() const;
     bool localProposal(const QJsonObject &) const;

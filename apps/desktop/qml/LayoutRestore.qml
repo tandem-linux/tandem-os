@@ -1,5 +1,5 @@
-import QtQuick 2.15
-import QtQuick.Window 2.15
+import QtQuick
+import QtQuick.Window
 
 // A local choice at startup or from the Window menu after disconnection. There is deliberately no MCP action, global
 // shortcut, automatic timeout decision, or previous Agent connection here.

@@ -1,4 +1,4 @@
-import QtQuick 2.15
+import QtQuick
 import "WidgetData.js" as Data
 
 Item {
@@ -26,8 +26,8 @@ Item {
         refresh.stop()
         var previous = request
         request = null
-        if (typeof previous === "number") weatherNetwork.cancel()
-        else if (previous) previous.abort()
+        if (previous!==null && typeof weatherNetwork!=="undefined" && weatherNetwork)
+            weatherNetwork.cancel()
     }
     function failed() {
         cancel()
@@ -87,23 +87,11 @@ Item {
         }
         note = "正在获取最新预报…"
         var coords = Data.places[city]
-        if (typeof weatherNetwork !== "undefined" && weatherNetwork.useSystemTls()) {
-            request = ++nextRequest
-            watchdog.start()
-            if (!weatherNetwork.start(request, coords[0], coords[1])) failed()
-            return
-        }
-        var url = "https://api.open-meteo.com/v1/forecast?latitude="+coords[0]+"&longitude="+coords[1]
-                +"&timezone=Asia%2FShanghai&forecast_days=5&current=temperature_2m,weather_code,is_day"
-                +"&daily=weather_code,temperature_2m_max,temperature_2m_min"
-        var xhr = new XMLHttpRequest()
-        request = xhr
-        xhr.onreadystatechange = function() {
-            if (xhr.readyState !== XMLHttpRequest.DONE || store.request !== xhr) return
-            store.receive(xhr.status===200 ? xhr.responseText : "")
-        }
+        if (typeof weatherNetwork==="undefined" || !weatherNetwork) { failed(); return }
+        nextRequest = nextRequest===2147483647 ? 1 : nextRequest+1
+        request = nextRequest
         watchdog.start()
-        try { xhr.open("GET",url); xhr.send() } catch(e) { failed() }
+        if (!weatherNetwork.start(request,coords[0],coords[1])) failed()
     }
     onCityChanged: {
         cancel()

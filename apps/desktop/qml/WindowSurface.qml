@@ -1,4 +1,4 @@
-import QtQuick 2.15
+import QtQuick
 
 // One continuous glass sheet behind the title bar and sidebar. Fade the
 // content surface into the bar without blurring controls, text or thumbnails.

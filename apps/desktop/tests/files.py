@@ -73,6 +73,16 @@ if a.service:
         env['WAYLAND_DISPLAY']=str(Path(env['XDG_RUNTIME_DIR'])/env['WAYLAND_DISPLAY'])
     service=Activation(appRoot,env,'run-indexd.sh','index.sock',runtime,ocr_search=bool(a.ocr_search))
     env.update(XDG_RUNTIME_DIR=str(runtime),TANDEM_INDEX_MODE="service")
+    if a.index_grant:
+        # A directly chosen folder outside the indexed tree remains usable
+        # offline. Later the same card switches to an authorized search.
+        local=sandbox/'LocalAlbum'
+        local.mkdir()
+        shutil.copyfile(base/'assets/wallpaper-dark.jpg',local/'local.jpg')
+        cards={'shown':['photos','recent'],'folder':str(local),'showDesktopCards':True}
+        settings=sandbox/'config/tandem/desktop.ini'
+        settings.parent.mkdir(parents=True,exist_ok=True)
+        settings.write_text('[General]\nwidgets='+json.dumps(json.dumps(cards))+'\n')
     service.start()
 def start():
     return sp.Popen([str(appRoot/'run.sh'),'--offline','--inspect','--'+a.theme],env=env,stdin=sp.PIPE,stdout=sp.PIPE,text=True)
@@ -135,7 +145,14 @@ def check_index_grant():
     chosen=home/'品牌素材'
     tap(entry+chosen.name);key(enter)
     wait(lambda:f()['folder']==str(chosen))
-    tap('fm-index');tap('fm-use-folder')
+    def label(key):
+        return next((row[1] for row in cmd('items') if row[0]==key),None)
+    def toggle_desktop():
+        key('D',0x08000000)
+        time.sleep(.6)  # Let the file window finish moving to/from the dock.
+    tap('fm-index')
+    assert ('本机后台服务' if service else '桌面内置索引') in label('fm-index-status')
+    tap('fm-use-folder')
     chosen.rename(sandbox/'Original')
     chosen.mkdir()
     tap('fm-accept')
@@ -147,6 +164,20 @@ def check_index_grant():
     tap('fm-use-folder')
     tap('fm-accept')
     wait(lambda:not f()['indexBusy'] and f()['indexed']>=8 and not f()['overlay'],20)
+    if service:
+        wait(lambda:find('widget-photo-image',True) and label('widget-recent-0'))
+        toggle_desktop();tap('widget-recent')
+        wait(lambda:label('recent-0'))
+        service.stop()
+        wait(lambda:not f()['indexOnline'] and label('panel-recent-status'))
+        assert '未连接' in label('widget-recent-status')==label('panel-recent-status')
+        assert not label('widget-recent-0') and not label('recent-0')
+        assert find('widget-photo-image') and not label('widget-photo-status') and not cmd()['album']
+        grab('recent-offline')
+        service.start()
+        wait(lambda:f()['indexOnline'] and label('recent-0') and label('widget-recent-0'),20)
+        key(esc);toggle_desktop()
+        print('PASS local folder stays visible while recent files clear and recover',flush=True)
     tap('dock-studio',.7)
     tap('studioPrompt');typein('把今天的照片生成桌面相册');tap('studioSubmit')
     wait(lambda:cmd()['album']>=2)
@@ -157,11 +188,62 @@ def check_index_grant():
     wait(lambda:f() and f()['indexOnline'] and cmd()['album']==album,12)
     print('PASS restored authorized album',album,flush=True)
     if service:
+        toggle_desktop();tap('widget-photos')
+        wait(lambda:find('nextPhoto',True))
+        service.stop()
+        wait(lambda:not f()['indexOnline'] and label('panel-photo-status'))
+        assert '未连接' in label('widget-photo-status')==label('panel-photo-status')
+        assert not find('widget-photo-image',True) and not find('nextPhoto',True) and not find('重新读取',True)
+        assert not cmd()['album'] and not label('widget-recent-0')
+        grab('album-offline')
+        service.start()
+        wait(lambda:cmd()['album']==album and find('nextPhoto',True) and label('widget-recent-0'),20)
+        assert find('widget-photo-image') and find('重新读取') and not label('panel-photo-status')
+        key(esc);toggle_desktop()
+        print('PASS indexed album clears without exposing the local folder and restores after reconnect',flush=True)
+        tap('fm-index')
+        tap('fm-forget')
+        assert label('fm-accept')=='确认清除'
         service.stop()
         wait(lambda:not f()['indexOnline'] and not cmd()['album'])
+        assert not label('fm-accept') and not label('fm-browse') and not label('fm-ocr')
+        assert '未连接' in label('fm-index-status') and '项' not in label('fm-index-status')
+        assert label('fm-cancel')=='关闭'
         service.start()
         wait(lambda:f()['indexOnline'] and cmd()['album']==album,20)
+        wait(lambda:label('fm-accept')=='查看结果')
+        assert label('fm-forget')=='清除索引…' and '未连接' not in label('fm-index-status')
+        key(esc)
+        print('PASS offline settings hide stale rows and revoke pending clear, reconnect restores saved config',flush=True)
         print('PASS offline tiles emptied and same grant reconnected',flush=True)
+
+        # Hold only our private indexer so this assertion doesn't race a fast
+        # response. An outstanding search must not be presented as zero hits.
+        import signal
+        tap('status-search')
+        wait(lambda:cmd()['focus']=='finderInput')
+        service.proc.send_signal(signal.SIGSTOP)
+        try:
+            typein('tandemnofile4829')
+            wait(lambda:label('finder-status')=='正在搜索文件…')
+        finally:
+            service.proc.send_signal(signal.SIGCONT)
+        wait(lambda:label('finder-status')=='没有找到匹配的项目')
+        key('A',ctrl);typein('byha')
+        hit='finder-file-白崖海岸.jpg'
+        thumb='finder-photo-白崖海岸.jpg'
+        wait(lambda:find(hit,True) and find(thumb,True))
+        service.stop()
+        wait(lambda:not f()['indexOnline'] and label('finder-status')=='文件索引未连接，正在重试')
+        assert not find(hit,True) and not find(thumb,True) and label('finderInput')=='byha'
+        grab('finder-offline')
+        key(enter)  # Don't open a file on behalf of a disconnected request.
+        service.start()
+        wait(lambda:f()['indexOnline'] and find(hit,True) and find(thumb,True) and cmd()['album']==album,20)
+        assert label('finderInput')=='byha' and not label('finder-status')
+        grab('finder-reconnected')
+        key(esc)
+        print('PASS global search distinguishes pending, empty and offline; same query restored on reconnect',flush=True)
     if a.record_grant:
         from private_record import Recorder
         target=a.output/('grant-'+a.theme+'.mp4')
@@ -186,6 +268,8 @@ def check_index_grant():
     (home/'new.txt').write_text('新的可见内容')
     wait(lambda:'重新选择' in f()['indexStatus'] and not cmd()['album'] and not f()['indexed'])
     assert f()['indexRoot']==str(home) and not f()['shown'] and not f()['selected'], f()
+    if service:
+        assert label('widget-recent-status')=='请重新授权索引目录' and not label('widget-recent-0')
     print('PASS paused swap revoked album without user input',flush=True)
     if movie:time.sleep(1.4)
     key(esc)
@@ -474,7 +558,16 @@ try:
         check_history()
         sys.exit(0)
     grab('desktop')
-    tap('fm-filter-photo');tap(entry+'白崖海岸.jpg');key(' ')
+    tap('fm-filter-photo')
+    wait(lambda:not f()['reading'] and f()['shown']>=2 and not f()['selected'])
+    tap('dock-settings',.6)
+    wait(lambda:cmd()['active']=='settings')
+    key('W',ctrl)
+    wait(lambda:cmd()['active']=='files')
+    key('A',ctrl)
+    wait(lambda:len(f()['selected'])==f()['shown'] and f()['shown']>=2)
+    print('PASS keyboard selection after closing Settings without refocusing the grid',flush=True)
+    tap(entry+'白崖海岸.jpg');key(' ')
     assert f()['overlay']=='quick',cmd()
     grab('preview')
     key(esc);tap('fm-filter-all')
@@ -495,7 +588,8 @@ try:
         key(esc)
         assert not f()['overlay'] and not f()['ocr']
         print('PASS cancel OCR without rebuilding',flush=True)
-    tap('fm-search');typein('海岸')
+    tap('fm-search');typein('改写');key('A',ctrl);typein('海岸')
+    wait(lambda:f()['query']=='海岸' and not f()['selected'])
     wait(lambda:f()['shown']==4)
     grab('content')
     tap(entry+'行程安排.txt');tap('fm-show-0')
@@ -549,7 +643,7 @@ try:
     wait(lambda:f()['shown']>=2 and f()['category']=='photo')
     grab('similar')
     tap('fm-home');tap('status-search');typein('byha')
-    wait(lambda:find('finder-file-白崖海岸.jpg',True))
+    wait(lambda:find('finder-file-白崖海岸.jpg',True) and find('finder-photo-白崖海岸.jpg',True))
     grab('global')
     key(enter);wait(lambda:f()['selected']==[str(home/'白崖海岸.jpg')])
     if a.stress:

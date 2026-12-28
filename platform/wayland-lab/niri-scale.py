@@ -109,7 +109,7 @@ def trial(api, parent, env, mouse, theme, background, blur, assist=False):
         qt = dict(env, WAYLAND_DISPLAY=display, QT_QPA_PLATFORM="wayland", QT_QUICK_BACKEND="software",
                   QT_WAYLAND_SHELL_INTEGRATION="xdg-shell", QT_WAYLAND_DISABLE_WINDOWDECORATION="1")
         if Path("/qt/lib").is_dir():
-            qt.update(LD_LIBRARY_PATH="/qt/lib", QML2_IMPORT_PATH="/qt/qml", QT_PLUGIN_PATH="/qt/plugins")
+            qt.update(LD_LIBRARY_PATH="/qt/lib", QML_IMPORT_PATH="/qt/qml", QT_PLUGIN_PATH="/qt/plugins")
         if background == "desk":
             scene = launch(stack, "desktop", ["/desktop/tandem-os", "--windowed", "--fresh",
                            "--offline", "--reduced-motion", "--"+theme], qt)

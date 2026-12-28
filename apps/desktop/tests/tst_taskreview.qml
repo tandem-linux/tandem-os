@@ -1,0 +1,274 @@
+// QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software qmltestrunner -input tests/tst_taskreview.qml
+// Exercise the real task controller and selection controls without an index,
+// model, user files or a write-capable broker.
+import QtQuick
+import QtTest
+import "../qml"
+
+Item {
+    id: desk
+    width: 900; height: 760
+    property string panel: "taskCenter"
+    property int spaceIndex: 0
+    property int barH: 38
+    property bool softwareMode: true
+    property bool reduceMotion: true
+    property bool dark: false
+    property bool taskCenterEnabled: true
+    property bool taskSelectionValid: true
+    property var taskOrigin: desk
+    property bool inboxEnabled: false
+    property string assetBase: Qt.resolvedUrl("../assets/")
+    property color ink: "black"
+    property color paper: "white"
+    property color accent: "blue"
+    property color muted: "gray"
+    property color hover: "silver"
+    property color line: "silver"
+    property var overlayMap: ({scene:false})
+    property var wallMap: null
+    property var wishes: null
+    property var widgets: null
+    property var library: ({availableName:function(folder,title){return title}})
+    function icon(name){return ""}
+    property alias tasks: controller
+    QtObject { id:systemServices; signal taskSessionInvalidated() }
+    QtObject {
+        id: fileIndex
+        property bool online: true
+        property string status: "offline"
+        property string root: "/Pictures"
+        property string grantId: "grant"
+        property string revision: "revision"
+        signal changed()
+        signal results(string tag,var entries,string error)
+        property string folderKey:"folder"
+        property int searches:0
+        function directoryKey(path){return folderKey}
+        function search(tag,query,root,image,version,review){searches++}
+    }
+    QtObject {
+        id: taskSession
+        property bool available: true
+        signal action(string name,string op)
+        signal finished(string op,string status,int count)
+        signal lost()
+        function newId(){return "id"}
+        function answer(status,count){}
+        function request(op,task,revision){if(op==="search")action("index.search",op)}
+        function clearImages(){}
+        function stop(){}
+        function thumbnail(ref){return assetBase+"symbols/fm-photo-light.svg"}
+        function valid(ref){return fileIndex.online && !!fileIndex.grantId && !ref.manual &&
+                                  ref.root===fileIndex.root}
+        property int manualReads:0
+        property bool sameFile:true
+        function manualValid(ref){
+            return sameFile && ref.manual===true && !("grant" in ref) && !("indexRevision" in ref) &&
+                   ref.root==="/Home/Trip" && ref.directoryKey===fileIndex.folderKey
+        }
+        function manualThumbnail(ref){
+            if(!manualValid(ref))return ""
+            manualReads++
+            return thumbnail(ref)
+        }
+    }
+    TaskController {id:controller}
+    TaskCenter {id:sheet}
+
+    TestCase {
+        name:"TaskReview"
+        when:windowShown
+        function control(name){return findChild(sheet,"task-"+name)}
+        function search(reasons,prompt){
+            controller.submit(prompt || "找出差旅报销截图，整理成手记和核对清单")
+            compare(controller.phase,"grant")
+            compare(controller.items.length,0)
+            controller.authorize()
+            verify(!!controller.searchTag)
+            var hits=reasons.map(function(reason,i){
+                var name=i+".png"
+                return {kind:"photo",path:"/Pictures/"+name,name:name,reason:reason,
+                        sourceVersion:"v"+i,modified:1000+i,snippet:"excerpt-"+i}
+            })
+            fileIndex.results(controller.searchTag,hits,"")
+            controller.preview()
+            compare(controller.phase,"searching")
+            taskSession.action("review.show","search")
+            taskSession.finished("search","ok",hits.length)
+            tryCompare(controller,"phase","select")
+            tryCompare(control("results"),"count",hits.length)
+            wait(1)
+        }
+        function cleanup(){
+            controller.planningAllowed=true
+            controller.prepare("",[])
+            fileIndex.revision="revision"
+            fileIndex.folderKey="folder";fileIndex.searches=0
+            fileIndex.root="/Pictures";fileIndex.grantId="grant";fileIndex.online=true
+            taskSession.sameFile=true;taskSession.manualReads=0;desk.taskSelectionValid=true
+            desk.width=900;desk.dark=false
+            wait(1)
+        }
+        function test_disabled_entry_and_repeated_requests(){
+            controller.planningAllowed=false
+            verify(control("planning-off").visible)
+            verify(control("open-settings").visible)
+            verify(!control("prompt").visible && !control("submit").visible && !control("configure").visible)
+            for(var i=0;i<2;i++){
+                controller.prepare("截图",[{path:"/fixture.png"}])
+                controller.submit("查找全部图片")
+                controller.authorize()
+                compare(controller.phase,"idle")
+                compare(controller.selection.length,0)
+                compare(controller.prompt,"")
+            }
+            compare(fileIndex.searches,0)
+            compare(taskSession.manualReads,0)
+            controller.planningAllowed=true
+            verify(control("prompt").visible && control("submit").visible)
+            search(["文件名"])
+        }
+        function test_mixed(){
+            search(["文件名","图片文字","图文语义"])
+            compare(sheet.selectedCount,2)
+            compare(sheet.suggestions,1)
+            compare(sheet.height,494)
+            verify(control("result-heading").text.indexOf("勾选")>=0)
+            mouseClick(control("preview"))
+            compare(controller.phase,"draft")
+            compare(controller.references.length,2)
+            compare(controller.labels.length,2)
+            verify(controller.body.indexOf("2.png")<0 && controller.body.indexOf("excerpt-2")<0)
+            mouseClick(control("back"))
+            compare(sheet.selectedCount,2)
+            mouseClick(control("select-all"))
+            compare(sheet.selectedCount,3)
+            mouseClick(control("select-all"))
+            compare(sheet.selectedCount,0)
+            verify(!control("preview").enabled)
+        }
+        function test_suggestions_only(){
+            desk.width=390;desk.dark=true
+            search(["图文语义","图片文字语义"])
+            compare(sheet.selectedCount,0)
+            verify(!control("preview").enabled)
+            controller.preview()
+            compare(controller.phase,"select")
+            verify(!control("save").visible)
+            compare(control("match-hint-0").text,"画面可能相关")
+            compare(control("match-hint-1").text,"文字含义相近")
+            mouseClick(control("item-1"))
+            compare(sheet.selectedCount,1)
+            verify(control("preview").enabled)
+            mouseClick(control("preview"))
+            compare(controller.phase,"draft")
+            compare(controller.references.length,1)
+            compare(controller.references[0].name,"1.png")
+            verify(controller.body.indexOf("excerpt-1")>=0 && controller.body.indexOf("excerpt-0")<0)
+            fileIndex.revision="changed"
+            fileIndex.changed()
+            compare(controller.phase,"error")
+            compare(controller.references.length,0)
+            verify(!control("save").visible)
+        }
+        function test_explicit_selection(){
+            controller.prepare("",[{path:"/Pictures/chosen.png",root:fileIndex.root,grant:fileIndex.grantId,
+                                indexRevision:fileIndex.revision,version:"0:1:10:1000000:0",directoryKey:"folder"}],"list")
+            controller.submit(controller.selectionPrompt)
+            controller.authorize()
+            compare(controller.searchTag,"")
+            taskSession.action("review.show","search")
+            taskSession.finished("search","ok",1)
+            compare(sheet.selectedCount,1)
+            compare(sheet.suggestions,0)
+            mouseClick(control("preview"))
+            compare(controller.references.length,1)
+            compare(controller.references[0].name,"chosen.png")
+        }
+        function manualRef(){
+            return {manual:true,path:"/Home/Trip/one.png",root:"/Home/Trip",
+                    version:"0:1:10:1000000:0",directoryKey:"folder"}
+        }
+        function prepareManual(){
+            fileIndex.root="";fileIndex.grantId="";fileIndex.online=false
+            controller.prepare("",[manualRef()],"both")
+            controller.submit(controller.selectionPrompt)
+            compare(controller.phase,"grant")
+            verify(control("grant-detail").text.indexOf("不建立索引")>=0)
+            compare(taskSession.manualReads,0)
+            compare(controller.grant,"")
+            compare(controller.indexRevision,"")
+        }
+        function test_manual_review(){
+            prepareManual()
+            // An unrelated index coming online cannot change the selection.
+            fileIndex.online=true;fileIndex.root="/Pictures";fileIndex.grantId="other"
+            fileIndex.changed()
+            compare(controller.phase,"grant")
+            controller.authorize()
+            compare(taskSession.manualReads,1)
+            compare(fileIndex.searches,0)
+            compare(controller.searchTag,"")
+            taskSession.action("review.show","search")
+            taskSession.finished("search","ok",1)
+            compare(sheet.selectedCount,1)
+            sheet.showPicture(0)
+            verify(sheet.previewing)
+            sheet.closePicture()
+            mouseClick(control("preview"))
+            compare(controller.phase,"draft")
+            verify(controller.validProposal())
+            var saved=controller.references[0]
+            compare(saved.name,"one.png")
+            for(var key of ["manual","indexRevision","grant","preview"])verify(!(key in saved))
+            verify(!taskSession.valid(saved) && !taskSession.manualValid(saved))
+            verify(!controller.validSource(Object.assign({},saved,{path:"/Home/Trip/two.png"})))
+            taskSession.sameFile=false
+            verify(!controller.validProposal())
+            taskSession.sameFile=true;desk.taskSelectionValid=false
+            verify(!controller.validProposal())
+        }
+        function test_manual_revoke_before_read(){
+            prepareManual()
+            fileIndex.folderKey="replacement"
+            controller.authorize()
+            compare(controller.phase,"error")
+            compare(taskSession.manualReads,0)
+            compare(fileIndex.searches,0)
+        }
+        function test_manual_scope_changed(){
+            prepareManual()
+            fileIndex.root="/Home";fileIndex.changed()
+            compare(controller.phase,"error")
+            controller.authorize()
+            compare(taskSession.manualReads,0)
+        }
+        function test_no_downgrade(){
+            var indexed={path:"/Pictures/one.png",root:fileIndex.root,grant:fileIndex.grantId,
+                         indexRevision:fileIndex.revision,version:"0:1:10:1000000:0",directoryKey:"folder"}
+            controller.prepare("",[manualRef(),indexed])
+            controller.submit(controller.selectionPrompt)
+            compare(controller.phase,"error")
+            controller.prepare("",[indexed])
+            controller.submit(controller.selectionPrompt)
+            compare(controller.phase,"grant")
+            fileIndex.online=false;fileIndex.root="";fileIndex.grantId="";fileIndex.changed()
+            compare(controller.phase,"error")
+            controller.submit(controller.selectionPrompt)
+            compare(controller.phase,"error")
+            controller.authorize()
+            compare(taskSession.manualReads,0)
+            compare(fileIndex.searches,0)
+        }
+        function test_browse_only(){
+            search(["图文语义","文件名"],"找出差旅报销截图")
+            verify(controller.searchOnly && !control("select-all").visible && !control("preview").visible)
+            controller.setAll(true)
+            verify(!controller.items[0].checked)
+            controller.preview()
+            compare(controller.phase,"select")
+            compare(controller.references.length,0)
+        }
+    }
+}

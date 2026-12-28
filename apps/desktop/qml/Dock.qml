@@ -1,4 +1,4 @@
-import QtQuick 2.15
+import QtQuick
 Item {
     id: dock
     width:Math.round(desk.clamp(desk.width*(desk.dark ? .5025 : .508),628,830));height:desk.dockH

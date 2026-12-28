@@ -78,7 +78,7 @@ class Lab:
             cmd = [self.work / "client", role or key, LAB / "Native.qml"]
             if runtime := env.get("TANDEM_QT_RUNTIME"):
                 env["LD_LIBRARY_PATH"] = runtime + "/lib:" + env.get("LD_LIBRARY_PATH", "")
-                env["QML2_IMPORT_PATH"] = runtime + "/qml"
+                env["QML_IMPORT_PATH"] = runtime + "/qml"
                 env["QT_PLUGIN_PATH"] = runtime + "/plugins"
         self.clients[key] = self.launch(key, cmd, env)
         until(key + " mapped", lambda: self.node(key))

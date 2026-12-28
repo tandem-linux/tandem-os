@@ -1,8 +1,30 @@
 # tandem OS · 4.1 预览
 
-Debian 13 amd64 上的原生桌面环境。C++17 与 Qt Quick 5.15 / QML 负责交互，可在当前桌面中窗口化运行，也可以通过可选的 Sway 会话登录。窗口管理和流式 A2UI 改造限于 tandem 自有窗口。
+Debian 13 amd64 上的原生桌面环境。C++17 与 Qt Quick 6 / QML 负责交互，可在当前桌面中窗口化运行，也可以通过可选的 Sway 会话登录。窗口管理和流式 A2UI 改造限于 tandem 自有窗口。
 
 **维护口径**　14 个原生功能模块中有 2 个可选的用户服务，另有可选的 Rust ACI、ACI 客户端隔离和独立文件事务试验。Web 与 Flutter 对照项目保留在主仓之外。这一版的交付单位是桌面和应用安装包，不包含完整操作系统镜像。
+
+## 本地开发版 · 任务中心
+
+[Debian 13 登录版体验与交接](docs/LOGIN-PREVIEW.md)包括三个工作目录的检出步骤、无模型构建、登录和锁屏操作，以及在本机虚拟机上试用助手的方法。虚拟机工程单独维护，镜像和初始密码留在本机构建环境。
+
+在「设置 → 账户与登录 → 管理」可以[暂停本机助手与新图片任务](docs/TASKS.md#暂停本机助手)。关闭后仍可按 **Ctrl+Shift+J** 查看旧回执和撤销。
+
+带本机助手的独立登录版支持[首次登录分屏](docs/AGENT.md#首次登录时分屏)。按 **Ctrl+Shift+K** 输入「打开文件和手记，左右分屏」。可以先看要打开的窗口，再授权并确认布局。在有 PipeWire 输出的系统上，也可以输入「把音量调到 30%」，核对设备后[调节或恢复音量](apps/desktop/SYSTEM.md#让助手调节音量)。按 **Alt+L** 可在支持的会话中[打开终端](apps/desktop/SESSION.md#打开终端)和[Firefox](apps/desktop/SESSION.md#打开浏览器)。从控制中心进入[无线网络和蓝牙](apps/desktop/SYSTEM.md#wi-fi)，可通过系统密码框连接 Wi-Fi 或核对蓝牙设备显示的六位数字。
+
+按 **Ctrl+Shift+J** 选择已有副本的清单，再点[交付记录](docs/TASKS.md#交付记录)，可分别核对本机待办、Markdown 与第三方应用里的副本状态。
+
+按 **Ctrl+Shift+K** 说「把差旅报销截图保存为 Markdown 清单」。核对目标应用后再授权查找、复核图片、保存清单。点「核对 Markdown」检查路径和内容，单独确认才会创建文件。也可选中图片，点「清单应用」再点「分析」，选择已安装的应用。详见[先看方案](docs/TASKS.md#先看方案)。
+
+按 **Ctrl+Shift+K** 输入「找出差旅报销截图，整理成手记和核对清单，再把未完成项加入本机待办」。保存结果后，从回执核对待办并单独确认。可以取消，重启后说「继续上次任务」找回最近保存的结果。详见[报销整理与任务恢复](docs/TASKS.md#一句话整理报销并核对待办)。
+
+在「文件」中选中要整理的文件，按 **Ctrl+Shift+K** 输入 `把选中的文件移到文稿`。确认来源、目标和文件列表后才会移动。其他文件夹可以在双栏中打开并使用 `把选中的文件移到另一栏`。支持重启后重新核对并撤销。详见[跨目录移动](docs/TASKS.md#把所选文件移到文稿或另一栏)。
+
+在普通 Wayland 桌面的「文件」中打开个人文件夹，选中要处理的文件，按 **Ctrl+Shift+K**，选择「所选文件加前缀」。助手会列出原名和新名供核对，确认后才逐个改名。重启后也可以用「撤销上次批量改名」检查并恢复。详见[文件助手](docs/TASKS.md#给所选文件加前缀)。
+
+用 `./build.sh --agent` 构建后按 **Ctrl+Shift+J**，试试「找出差旅报销截图，整理成手记和核对清单」。逐张复核后，可以只存手记、只建清单或同时保存两项。重启后仍可查回执、补建中断的清单和撤销未修改的结果。详见[使用和复验步骤](docs/TASKS.md)。应用开发者可用 [Python SDK](services/aci/sdk/python/README.md) 与 Rust 应用互调和编排多步任务。
+
+也可按 **Ctrl+Shift+K**，在本机助手选择「手记和清单」再点「分析」。在保存的清单中打开「本机待办」后，点「切换应用」可以另存为 [Markdown 文件](docs/TASKS.md#把未完成项目交给独立应用)。核对标题、未完成项和文件路径后再确认。开发者可按[清单应用接入指南](docs/CHECKLIST-APPS.md)添加新的目标。
 
 ## 界面预览（4.1 预览二十一）
 
@@ -65,10 +87,10 @@ Debian 13 amd64 上的原生桌面环境。C++17 与 Qt Quick 5.15 / QML 负责�
 在 Debian 13 上从仓库根目录执行。下列依赖覆盖桌面、Go 网关、OCR 和非交互检查。Go 要求 1.22 以上，Node.js 要求 18 以上。
 
 ~~~bash
-sudo apt install git build-essential pkg-config qtbase5-dev qtdeclarative5-dev \
-  libsqlite3-dev libqt5svg5 qtwayland5 libicu76 qml-module-qtquick2 \
-  qml-module-qtquick-window2 qml-module-qtquick-layouts qml-module-qtgraphicaleffects \
-  qml-module-qtquick-controls2 qml-module-qtquick-templates2 libglib2.0-bin \
+sudo apt install git build-essential pkg-config qt6-base-dev qt6-declarative-dev \
+  qt6-shader-baker libsqlite3-dev qt6-svg-plugins qt6-wayland libicu76 \
+  qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtquick-layouts \
+  qml6-module-qtquick-controls qml6-module-qtquick-templates libglib2.0-bin \
   util-linux systemd golang-go nodejs python3 python3-jsonschema fonts-noto-cjk \
   curl ca-certificates poppler-utils tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim
 ./build.sh
@@ -84,7 +106,7 @@ sudo apt install git build-essential pkg-config qtbase5-dev qtdeclarative5-dev \
 apps/desktop/              Qt 应用、窗口交互、资源、应用级测试
 services/aci/              独立 Rust ACI、MCP 和只读接入验证
 services/window-actions/   Rust 窗口与临时相册提议、动作清单和受限桌面管道
-services/file-actions/     自建临时文件的改名、撤销与中断恢复测试
+services/file-actions/     前台批量改名事务与 ACI 宿主测试、原有 C++ 中断恢复实验
 services/indexd/           文件索引及查询服务，内置模式共用同一份 C++ 实现
 services/wish-gateway/     Go 请求代理与流式校验，内嵌 Node.js 本地规则脚本
 workers/semantic/          可选 C++ 推理进程与离线导出工具

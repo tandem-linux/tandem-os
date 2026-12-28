@@ -1,4 +1,4 @@
-import QtQuick 2.15
+import QtQuick
 
 // A separate surface below the viewer. The viewer has no access to its state.
 Rectangle {

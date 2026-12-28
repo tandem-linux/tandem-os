@@ -30,6 +30,9 @@ public:
     QString root() const { return dir; }
     static constexpr int protocolVersion=2;
     static QString directoryKey(const QString &path);
+    // Reopen only an exact version previously returned by the index. If
+    // bytes is null, verify the reference without reading the image.
+    static bool checkSource(const QVariantMap &source, QByteArray *bytes=nullptr);
     QString revision() const { return requestRevision; }
     QString grantId() const { return grant; }
     QString status() const { return message; }
@@ -48,7 +51,7 @@ public:
     Q_INVOKABLE void setPaused(bool on);
     Q_INVOKABLE void setLowBattery(bool on);
     Q_INVOKABLE void setOcr(bool on);
-    Q_INVOKABLE void search(QString tag, QString query, QString scope, QString imagePath, QString imageVersion=QString());
+    Q_INVOKABLE void search(QString tag, QString query, QString scope, QString imagePath, QString imageVersion=QString(), bool review=false);
 signals:
     void changed();
     void results(QString tag, QVariantList entries, QString error);

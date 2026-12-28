@@ -48,12 +48,22 @@ done
 install -m755 "$root"/{tandem-os,tandem-indexd,tandem-wish-gateway,run-indexd.sh,run.sh} "$app/"
 agentdeps=
 if [[ -f "$root/tools/tandem-agent" ]]; then
-    for executable in tandem-windows aci-cli aci-mcp aci-manager; do
+    for executable in tandem-windows tandem-tasks aci-cli aci-mcp aci-manager; do
         check_amd64 "$root/$executable"
         install -m755 "$root/$executable" "$app/"
     done
     [[ -d "$root/third-party" ]] || fail 'missing Agent dependency notices'
     cp -a "$root/third-party" "$app/"
+    if [[ -f "$root/tools/inbox_host.py" ]]; then
+        install -d "$app/sdk/python"
+        install -m644 "$root"/sdk/python/{tandem_aci.py,_workflow_plan.py,workflow.py,inbox.py,INBOX.md} "$app/sdk/python/"
+        if [[ -f "$root/tools/checklist_apps.py" ]]; then
+            install -m644 "$root"/sdk/python/{markdown_tasks.py,MARKDOWN_TASKS.md} "$app/sdk/python/"
+            if [[ -f "$root/sdk/python/reviewable_inbox.py" ]]; then
+                install -m644 "$root"/sdk/python/{reviewable_inbox.py,REVIEWABLE_INBOX.md} "$app/sdk/python/"
+            fi
+        fi
+    fi
     agentdeps='python3 (>= 3.11), dbus-bin, '
 fi
 install -d "$pkg/usr/lib/systemd/user"
@@ -62,7 +72,16 @@ for file in "$root"/*.md "$root"/LICENSE* "$root"/COPYING*; do
     if [[ -f $file ]]; then install -m644 "$file" "$app/"; fi
 done
 install -m644 "$here/../../apps/desktop/SESSION.md" "$app/"
-install -m755 "$here"/{start,desktop,lock}.sh "$app/session/"
+install -m755 "$here"/{start,desktop,lock,password}.sh "$app/session/"
+if [[ -n ${TANDEM_LOCK_DIR:-} ]]; then
+    locker=$(realpath -e "$TANDEM_LOCK_DIR")
+    check_amd64 "$locker/tandem-lock"
+    (cd "$here/locker" && sha256sum prepare.py tandem-face.h build.sh) | cmp - "$locker/source.sha256"
+    (cd "$locker" && sha256sum tandem-lock swaylock.LICENSE) | cmp - "$locker/binary.sha256"
+    install -m755 "$locker/tandem-lock" "$app/session/"
+    install -m644 "$locker/swaylock.LICENSE" "$app/session/"
+    agentdeps+="libpangocairo-1.0-0, libpango-1.0-0, libcairo2, libgdk-pixbuf-2.0-0, libpam0g, fonts-noto-cjk, "
+fi
 install -m644 "$here/sway.conf" "$app/session/"
 install -m644 "$here/tandem.desktop" "$sessions/"
 cp -a -- "$here/sddm/." "$greeter/"
@@ -88,7 +107,7 @@ Maintainer: tandem OS <maintainer@tandem.invalid>
 Installed-Size: $size
 Depends: ${agentdeps}libsqlite3-0, libglib2.0-bin, util-linux, bash (>= 5.1), sway (>= 1.9), swayidle, swaylock (>= 1.8), dbus-daemon, dbus-user-session, libpam-systemd, libc6 (>= 2.38), libstdc++6, libgcc-s1, libdbus-1-3, libegl1, libgl1, libgles2, libgl1-mesa-dri, libfontconfig1, libfreetype6, libglib2.0-0t64, libgssapi-krb5-2, libwayland-client0, libwayland-cursor0, libwayland-egl1, libxkbcommon0, zlib1g, libx11-6, libx11-xcb1, libxcomposite1, libxext6, libxcb1, libxcb-glx0, libxcb-icccm4, libxcb-image0, libxcb-keysyms1, libxcb-randr0, libxcb-render-util0, libxcb-render0, libxcb-shape0, libxcb-shm0, libxcb-sync1, libxcb-xfixes0, libxcb-xinerama0, libxcb-xkb1, libxkbcommon-x11-0
 Recommends: nodejs, libicu76, poppler-utils, tesseract-ocr, tesseract-ocr-chi-sim, tesseract-ocr-eng, gvfs-backends, gvfs-fuse, udisks2, fonts-noto-cjk, swaybg, curl, ca-certificates, python3-gi, gir1.2-glib-2.0, qml6-module-qtqml, qml6-module-qtqml-models, qml6-module-qtqml-workerscript, qml6-module-qtquick, qml6-module-qtquick-window, qml6-module-qtquick-controls, qml6-module-qtquick-templates
-Suggests: bubblewrap, ddcutil, libonnxruntime1.21, sddm, wireplumber, pulseaudio-utils, bluez, network-manager, python3
+Suggests: bubblewrap, ddcutil, libonnxruntime1.21, sddm, foot, passwd, wireplumber, pulseaudio-utils, bluez, network-manager, python3
 Description: tandem OS desktop and optional Wayland session
  Native Qt Quick desktop with an independent Sway session and a separate
  Qt 6 theme for SDDM. This package does not select a default session,

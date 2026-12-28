@@ -1,9 +1,9 @@
 name: Rust ACI integration
 on:
   push:
-    paths: ['services/aci/**', 'services/window-actions/**', 'services/file-actions/**', 'workers/wish-model/**', 'experiments/aci/app-functions.json', 'apps/desktop/**', 'build.sh', '.github/workflows/aci.yml']
+    paths: ['services/aci/**', 'services/window-actions/**', 'services/task-actions/**', 'services/indexd/**', 'services/file-actions/**', 'workers/semantic/screen-fixture.cpp', 'workers/wish-model/**', 'experiments/aci/app-functions.json', 'apps/desktop/**', 'build.sh', '.github/workflows/aci.yml']
   pull_request:
-    paths: ['services/aci/**', 'services/window-actions/**', 'services/file-actions/**', 'workers/wish-model/**', 'experiments/aci/app-functions.json', 'apps/desktop/**', 'build.sh', '.github/workflows/aci.yml']
+    paths: ['services/aci/**', 'services/window-actions/**', 'services/task-actions/**', 'services/indexd/**', 'services/file-actions/**', 'workers/semantic/screen-fixture.cpp', 'workers/wish-model/**', 'experiments/aci/app-functions.json', 'apps/desktop/**', 'build.sh', '.github/workflows/aci.yml']
 permissions:
   contents: read
 jobs:
@@ -17,10 +17,11 @@ jobs:
       - name: Install Qt and D-Bus test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config qtbase5-dev qtdeclarative5-dev \
-            libsqlite3-dev libssl-dev python3 libqt5svg5 qml-module-qtquick2 qml-module-qtquick-window2 \
-            qml-module-qtquick-layouts qml-module-qtquick-controls2 qml-module-qtquick-templates2 \
-            qml-module-qtgraphicaleffects libglib2.0-bin fonts-noto-cjk dbus-daemon dbus-bin qtwayland5 sway nodejs
+          sudo apt-get install -y build-essential pkg-config qt6-base-dev qt6-declarative-dev \
+            qt6-shader-baker libsqlite3-dev libssl-dev python3 qt6-svg-plugins qml6-module-qtquick qml6-module-qtquick-window \
+            qml6-module-qtquick-layouts qml6-module-qtquick-controls qml6-module-qtquick-templates \
+            libglib2.0-bin fonts-noto-cjk dbus-daemon dbus-bin qt6-wayland sway nodejs \
+            grim tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng qml6-module-qttest qt6-declarative-dev-tools
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
           rustup default stable
       - name: Build native desktop and independent ACI binaries
@@ -36,6 +37,23 @@ jobs:
           cargo clippy --workspace --all-targets --release --locked -- -D warnings
           cargo test --workspace --release --locked
           ./scripts/check.sh ../../apps/desktop
+      - name: Check the private task manager, notes and local A2UI lists
+        run: |
+          (
+            cd services/task-actions
+            cargo fmt --all --check
+            cargo clippy --release --all-targets --locked -- -D warnings
+            cargo test --release --locked
+          )
+          python3 -B services/task-actions/test.py apps/desktop
+          node apps/desktop/tests/task-plan.mjs
+          node apps/desktop/tests/task-intent.mjs
+          node apps/desktop/tests/task-goal.mjs
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/lib/qt6/bin/qmltestrunner -input apps/desktop/tests/tst_wishlists.qml
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/lib/qt6/bin/qmltestrunner -input apps/desktop/tests/tst_taskstores.qml
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/lib/qt6/bin/qmltestrunner -input apps/desktop/tests/tst_checklisttarget.qml
+          ./apps/desktop/tests/window-actions.sh tasks
+          TANDEM_TEST_HANDOFF_ONLY=1 ./apps/desktop/tests/window-actions.sh tasks
       - name: Check the window provider and private Wayland session
         run: |
           (
@@ -45,6 +63,9 @@ jobs:
             cargo test --release --locked
           )
           ./services/file-actions/test.sh
+          python3 -IB services/file-actions/test_store.py
+          python3 -IB services/file-actions/test_host.py
+          python3 -IB apps/desktop/tests/test_checklist_apps.py
           node workers/wish-model/frames.test.mjs
           for mode in launcher light dark live album; do
             ./apps/desktop/tests/window-actions.sh "$mode"

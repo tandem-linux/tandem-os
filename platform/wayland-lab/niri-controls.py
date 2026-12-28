@@ -78,7 +78,7 @@ def controls(stack,label,env,display,parent,mouse,ipc,peer=None):
     qt=dict(env,WAYLAND_DISPLAY=display,QT_QPA_PLATFORM="wayland",QT_QUICK_BACKEND="software",
             QT_WAYLAND_SHELL_INTEGRATION="xdg-shell",WAYLAND_DEBUG="client",TANDEM_LAB_GLASS="1")
     if Path("/qt/lib").is_dir():
-        qt.update(LD_LIBRARY_PATH="/qt/lib",QML2_IMPORT_PATH="/qt/qml",QT_PLUGIN_PATH="/qt/plugins")
+        qt.update(LD_LIBRARY_PATH="/qt/lib",QML_IMPORT_PATH="/qt/qml",QT_PLUGIN_PATH="/qt/plugins")
     owner=launch(stack,label,[LAB/"client","own",LAB/"Controls.qml"],qt)
     pin=os.pidfd_open(owner.pid)
     stack.callback(os.close,pin)

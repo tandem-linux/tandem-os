@@ -283,7 +283,12 @@ public:
         if(op=="imageQuery"){
             if(!clipVocab)clipVocab.reset(new WordPiece(root+"/image/vocab.txt"));
             if(!words)words.reset(new Encoder(env,root+"/image/text.onnx",false,false));
-            return single(words->sentence(*clipVocab,s.left(512)));
+            // The index strips the result type. Describe the visual subject
+            // to CLIP only, keeping literal search and OCR queries unchanged.
+            s=s.left(512).trimmed();
+            if(!s.startsWith(QStringLiteral("一张")))s.prepend(QStringLiteral("一张"));
+            if(!s.endsWith(QStringLiteral("照片")))s.append(QStringLiteral("的照片"));
+            return single(words->sentence(*clipVocab,s));
         }
         if(op=="image"){
             if(!vision)vision.reset(new Encoder(env,root+"/image/vision.onnx",false,true));

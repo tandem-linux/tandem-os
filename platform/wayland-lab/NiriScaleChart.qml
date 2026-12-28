@@ -1,4 +1,4 @@
-import QtQuick 2.15
+import QtQuick
 
 // Independent tiled client. Eight logical pixel stripes cross the floating
 // title. Uniform margins let the test measure the shadow against known grey.

@@ -1,6 +1,9 @@
-import QtQuick 2.15
-import QtQuick.Controls 2.15
+import QtQuick
+import QtQuick.Controls
 import "WidgetData.js" as Data
+import "ReminderSchedule.js" as Reminders
+import "ReminderStore.js" as Store
+import "TaskReceipts.js" as Receipts
 
 Item {
     id: widgets
@@ -18,6 +21,14 @@ Item {
     property var positions: ({})
     property var stacks: []
     property var tasks: []
+    property string savedWidgets: ""
+    property bool storageValid: false
+    property string checkedMinute: ""
+    onTasksChanged: checkedMinute=""
+    readonly property bool remindersHidden: systemServices.locked || desk.inWelcome || !!desk.requestedPower
+    onRemindersHiddenChanged: {
+        if (remindersHidden && (section==="calendar" || section==="tasks")) dismiss()
+    }
     property string note: ""
     property int zone: 0
     property var world: [1,4,6]
@@ -30,12 +41,16 @@ Item {
     readonly property var photoList:albumQuery?albumPhotos:widgetBackend.photos
     readonly property string indexScope:fileIndex.grantId+":"+fileIndex.root
     readonly property bool indexOnline:fileIndex.online
+    readonly property string indexIssue:!indexOnline?fileIndex.status:
+        fileIndex.root&&!fileIndex.grantId?"请重新授权索引目录":""
+    property string albumNotice:""
+    readonly property string albumStatus:albumQuery?(indexIssue||albumNotice||"暂无匹配的图片"):""
     function albumAuthorized(){
         return !!albumGrantId&&albumGrantId===fileIndex.grantId&&!!albumScope&&albumScope===fileIndex.root
     }
     function clearIndexResults(){
-        ++recentSerial;diskRecent=[]
-        ++albumSerial;albumPhotos=[]
+        ++recentSerial;diskRecent=[];recentNotice=""
+        ++albumSerial;albumPhotos=[];albumNotice=""
         if(albumQuery)photo=0
     }
     // A disconnected service may still have the same grant. Keep the query
@@ -55,8 +70,10 @@ Item {
         return true
     }
     function loadAlbum(){
-        if(albumQuery&&fileIndex.online&&albumAuthorized())
+        if(albumQuery&&fileIndex.online&&albumAuthorized()){
+            albumNotice="正在查找图片…"
             fileIndex.search("album-"+(++albumSerial),albumQuery,"","")
+        }
     }
     property bool slides: true
     property string feed: ""
@@ -71,11 +88,15 @@ Item {
         text:countdown,progress:Math.max(0,1-remaining/(focusMinutes*60))}) : null
     property var diskRecent:[]
     property int recentSerial:0
+    property string recentNotice:""
+    readonly property string recentStatus:(fileIndex.root&&(indexIssue||recentNotice))||"暂无最近文件"
     readonly property var recent: {desk.library.revision;return fileIndex.root?diskRecent:desk.library.children("recent","").slice(0,10)}
     readonly property bool wantRecent: isPinned("recent")||!!desk.lookup("card:recent")
     function latest(){
-        if(wantRecent&&fileIndex.online&&fileIndex.root&&fileIndex.grantId)
+        if(wantRecent&&fileIndex.online&&fileIndex.root&&fileIndex.grantId){
+            recentNotice="正在读取最近文件…"
             fileIndex.search("widget-recent-"+(++recentSerial),"","","")
+        }
     }
     onWantRecentChanged:if(ready)latest()
     Connections {
@@ -84,22 +105,35 @@ Item {
         function onResults(tag,entries,err){
             if(!fileIndex.online||!fileIndex.root||!fileIndex.grantId)return
             if(tag==="album-"+widgets.albumSerial&&widgets.albumQuery&&widgets.albumAuthorized()){
-                widgets.albumPhotos=entries.filter(function(r){
+                widgets.albumNotice=err||""
+                widgets.albumPhotos=err?[]:entries.filter(function(r){
                     return r.kind==="photo"&&!r.link&&/\.(jpe?g|png|bmp|gif|webp)$/i.test(r.name)
                 }).map(function(r){return fileSupport.image(r.path,r.modified)})
                 if(widgets.photo>=widgets.albumPhotos.length)widgets.photo=0
             }
-            if(tag==="widget-recent-"+widgets.recentSerial)
-                widgets.diskRecent=entries.filter(function(e){return e.kind!=="folder"}).slice(0,10)
+            if(tag==="widget-recent-"+widgets.recentSerial){
+                widgets.recentNotice=err||""
+                widgets.diskRecent=err?[]:entries.filter(function(e){return e.kind!=="folder"}).slice(0,10)
+            }
         }
     }
     property date now: new Date()
     property date today: new Date()
-    readonly property var outstanding: tasks.filter(function(t){return t.date===Data.key(today) && !t.done})
+    readonly property var outstanding: remindersHidden?[]:tasks.filter(function(t){
+        return t.date===Data.key(today) && !t.done
+    }).map(function(t){
+        return Reminders.validTime(t.time)?Object.assign({},t,{title:t.time+"  "+t.text}):t
+    })
     readonly property string nextReminder: {
+        if(remindersHidden)return ""
         var d=Data.key(today),next=null
-        tasks.forEach(function(t){if(!t.done&&t.date>=d&&(!next||t.date<next.date))next=t})
-        return next ? (next.date===d?"今天":next.date.slice(5))+" · "+next.text : ""
+        tasks.forEach(function(t){
+            if(t.done||t.date<d||t.notified)return
+            if(!next||t.date<next.date||(t.date===next.date && Reminders.validTime(t.time) &&
+                    (!Reminders.validTime(next.time)||t.time<next.time)))next=t
+        })
+        return next ? (next.date===d?"今天":next.date.slice(5))+
+                (Reminders.validTime(next.time)?" "+next.time:"")+" · "+next.text : ""
     }
     readonly property alias weather: weatherData
     readonly property bool hasWeather: !!weatherData.report.time
@@ -138,11 +172,142 @@ Item {
         sheet.open()
         scroller.contentY=0
     }
+    function currentSettings() {
+        if(!ready || !storageValid || bridge.read("widgets","")!==savedWidgets)return null
+        return savedWidgets ? JSON.parse(savedWidgets) : {}
+    }
     function persist() {
-        if(!ready)return
-        bridge.write("widgets",JSON.stringify({showDesktopCards:showDesktopCards,shown:shown,positions:positions,tasks:tasks,note:note,zone:zone,city:weatherData.city,
+        // Ordinary edits (e.g. typing in a note) do not need synchronous I/O.
+        // Keep the stored calendar intact, including its deletion receipts.
+        var state=currentSettings()
+        if(!state)return false
+        var next=JSON.stringify(Object.assign(state,{showDesktopCards:showDesktopCards,shown:shown,positions:positions,tasks:state.tasks||[],note:note,zone:zone,city:weatherData.city,
             stacks:stacks,world:world,folder:widgetBackend.folder,albumQuery:albumQuery,albumScope:albumScope,albumGrantId:albumGrantId,slides:slides,feed:feed,actions:actions,
             focusMinutes:focusMinutes,focusEnd:focusEnd,pausedTime:pausedTime}))
+        if(!bridge.write("widgets",next))return false
+        savedWidgets=next
+        return true
+    }
+    function calendarSettings() {
+        if(!desk.ready || remindersHidden)return null
+        var state=currentSettings()
+        return state && JSON.stringify(state.tasks||[])===JSON.stringify(tasks) ? state : null
+    }
+    function saveTasks(next,removed) {
+        var state=calendarSettings()
+        if(!state)return false
+        state.tasks=next
+        if(removed && removed.assistantId) {
+            state.reminderReceipts=(state.reminderReceipts||[]).concat([{
+                id:removed.assistantId,revision:removed.assistantRevision
+            }]).slice(-64)
+        }
+        if(!Store.valid(state))return false
+        var payload=JSON.stringify(state)
+        if(!bridge.commitWidgets(savedWidgets,payload))return false
+        savedWidgets=payload
+        tasks=next
+        return true
+    }
+    function reminderStatus(id,rev) {
+        if(!Store.uuid(id)||!Store.uuid(rev))return "stale"
+        var state=calendarSettings()
+        if(!state)return "stale"
+        var task=tasks.find(function(t){return t.assistantId===id})
+        if(task)return task.assistantRevision===rev ? Store.status(task) : "stale"
+        var removed=(state.reminderReceipts||[]).find(function(r){return r.id===id})
+        return !removed?"missing":removed.revision===rev?"undone":"stale"
+    }
+    function reminderSource(link) {
+        var lib=desk.library, wishes=desk.wishes
+        if(!Receipts.validLink(link) || remindersHidden || !lib || !wishes ||
+           !lib.savedPayload || bridge.read(lib.storageKey,"")!==lib.savedPayload ||
+           !wishes.savedPayload || bridge.read(wishes.storageKey,"{}")!==wishes.savedPayload)return null
+        return Receipts.resolve(lib,wishes,widgets,link)
+    }
+    function createReminder(id,rev,record) {
+        if(!Store.validRecord(record))return "stale"
+        var status=reminderStatus(id,rev)
+        if(status==="created"||status==="changed") {
+            var old=tasks.find(function(t){return t.assistantId===id})
+            return old.date===record.date && old.time===record.time && old.text===record.text &&
+                   Store.sameSource(old.link,record.link) ? status : "stale"
+        }
+        if(status!=="missing")return status
+        if(!Store.future(record))return "stale"
+        var task={date:record.date,time:record.time,text:record.text,done:false,assistantId:id,assistantRevision:rev}
+        if(record.link){
+            var source=reminderSource(record.link)
+            if(!source || Store.label(source)!==record.text)return "stale"
+            task.link=Object.assign({},record.link)
+        }
+        task.assistantDigest=Store.digest(task)
+        return saveTasks(tasks.concat([task]))?"created":"stale"
+    }
+    function undoReminder(id,rev) {
+        var status=reminderStatus(id,rev)
+        if(status!=="created")return status
+        var index=tasks.findIndex(function(t){return t.assistantId===id && t.assistantRevision===rev})
+        var next=tasks.slice()
+        if(index<0)return "stale"
+        var removed=next.splice(index,1)[0]
+        return saveTasks(next,removed)?"undone":"stale"
+    }
+    function latestReminder() {
+        if(!calendarSettings())return null
+        for(var i=tasks.length-1;i>=0;--i) {
+            var t=tasks[i]
+            if(t.assistantId)return {id:t.assistantId,revision:t.assistantRevision,date:t.date,
+                                    time:t.time,text:t.text,status:Store.status(t)}
+        }
+        return null
+    }
+    // Resolve both a notification and a calendar click through the current
+    // row. History carries no task IDs, saved permissions or executable action.
+    function reminderDestination(id,rev,delivered) {
+        var status=reminderStatus(id,rev)
+        if(status!=="created" && status!=="changed")return null
+        var task=tasks.find(function(t){return t.assistantId===id})
+        if(!task || (delivered && !task.notified) || task.assistantDigest!==Store.digest(task))return null
+        if(!task.link)return {calendar:true}
+        if(!reminderSource(task.link))return null
+        return {link:task.link}
+    }
+    function resumeTask(id,rev) {
+        if(remindersHidden || !sheet.visible || (section!=="calendar" && section!=="tasks"))return
+        var space=desk.spaceIndex
+        dismiss()
+        Qt.callLater(function(){
+            if(!sheet.visible && !desk.panel && space===desk.spaceIndex)desk.followReminder(id,rev,false)
+        })
+    }
+    function openReminder(id,rev) {
+        var status=reminderStatus(id,rev)
+        if(status!=="created" && status!=="changed")return false
+        var task=tasks.find(function(t){return t.assistantId===id})
+        calendar()
+        var planner=sheetLoader.item && sheetLoader.item.item
+        if(!planner || !planner.revealReminder(task))return false
+        Qt.callLater(function(){
+            if(section==="calendar" && sheet.visible)scroller.contentY=Math.max(0,scroller.contentHeight-scroller.height)
+        })
+        return true
+    }
+    function checkReminders(at) {
+        if(!ready || !desk.ready || remindersHidden || !tasks.length)return
+        var stamp=Reminders.minute(at)
+        if(checkedMinute===stamp)return
+        var pending=Reminders.collect(tasks,stamp)
+        // Save before posting so a normal logout/restart cannot replay a
+        // notification, even if the user has cleared the notification center.
+        if(pending.due.length && saveTasks(pending.tasks)){
+            pending.due.forEach(function(t){
+                var date=t.date===stamp.slice(0,10)?"":t.date.slice(5)+" "
+                var ref=t.assistantId ? {id:t.assistantId,revision:t.assistantRevision} : null
+                desk.alert("card:calendar","日历提醒 · "+date+t.time,t.text,ref)
+            })
+        }
+        checkedMinute=stamp
     }
     function setFocus(minutes){
         focusMinutes=minutes; focusEnd=pausedTime=0; persist()
@@ -318,7 +483,11 @@ Item {
     onRowsChanged: Qt.callLater(arrange)
     Component.onCompleted: {
         var state
-        try {state=JSON.parse(bridge.read("widgets","{}"))} catch(e){}
+        savedWidgets=bridge.read("widgets","")
+        try {
+            state=savedWidgets ? JSON.parse(savedWidgets) : {}
+            storageValid=Store.valid(state)
+        } catch(e){}
         if(state) {
             if(Array.isArray(state.shown)) shown=state.shown.filter(function(k,i){return typeof k==="string"&&(types.indexOf(k)>=0||generated(k))&&state.shown.indexOf(k)===i})
             // Older profiles stored a pin list and always displayed it.
@@ -358,6 +527,7 @@ Item {
         onTriggered:{
             widgets.now=new Date()
             if(Data.key(widgets.now)!==Data.key(widgets.today)){widgets.today=widgets.now;widgets.loadAlbum()}
+            widgets.checkReminders(widgets.now)
             if(widgets.focusEnd&&Date.now()>=widgets.focusEnd){
                 widgets.setFocus(widgets.focusMinutes)
                 desk.alert("card:focus","专注完成",widgets.focusMinutes+" 分钟已结束，休息一下吧。")
@@ -551,6 +721,7 @@ Item {
                     }
                 }
                 Loader {
+                    id:sheetLoader
                     width:parent.width
                     active:widgets.section!==""
                     sourceComponent:["edit","context","stackEdit","stackPicker"].indexOf(widgets.section)>=0?editor:panel
