@@ -40,8 +40,8 @@ Firefox 在单独的 Wayland 工作区运行。**Ctrl+W** 关闭当前标签页�
 安装示例中的包名按实际下载的文件名替换。
 
 ~~~bash
-apt -s install ./tandem-os_4.0.0-1_amd64.deb
-sudo apt install ./tandem-os_4.0.0-1_amd64.deb
+apt -s install ./tandem-os_4.1.0~preview22-1_amd64.deb
+sudo apt install ./tandem-os_4.1.0~preview22-1_amd64.deb
 ~~~
 
 若只想在现有 Linux 桌面里试用程序，可运行下面的命令。它以窗口模式启动，使用临时数据，不注册系统通知服务。
@@ -113,12 +113,13 @@ sudo apt remove tandem-os
 
 ## 从已解压的发布包构建
 
-从仓库根目录执行 platform/session/stage.sh。第一个参数是已解压的完整 4.0 便携包根目录，含桌面、索引、网关、启动脚本、assets、qml、runtime 和 tools。第二个参数指定已有目录下全新的 .deb 文件，第三个可选参数是 Debian 版本号。构建使用普通用户权限。
+从同版本仓库根目录执行 platform/session/stage.sh。第一个参数是已解压且来源可信的完整 [系统 Qt 6 桌面包](THIRD_PARTY.md)，须保留原始许可、QT6-DEPENDS 和 SHA256SUMS。不要传入独立 Agent 包或旧版随包运行时。第二个参数指定已有目录下全新的 .deb 文件，第三个可选参数是 Debian 版本号。构建使用普通用户权限。
 
 ~~~bash
-./platform/session/stage.sh /path/to/bundle ./tandem-os_4.0.0-1_amd64.deb 4.0.0-1
-dpkg-deb --info ./tandem-os_4.0.0-1_amd64.deb
-dpkg-deb --contents ./tandem-os_4.0.0-1_amd64.deb
+deb=./tandem-os_4.1.0~preview22-1_amd64.deb
+./platform/session/stage.sh /path/to/tandem-os-4.1-preview22-linux-x86_64 "$deb"
+dpkg-deb --info "$deb"
+dpkg-deb --contents "$deb"
 ~~~
 
 脚本从源码树读取会话文件和完整的 platform/session/sddm 主题，在输出目录下建立全新的临时目录。dpkg-deb --root-owner-group 只为包内的文件设置 root 所有者，不需要对构建机执行安装或更改权限。若目标文件已存在，请选择新的文件名。

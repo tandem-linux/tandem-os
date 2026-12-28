@@ -123,15 +123,17 @@ docs/  .github/workflows/  维护手册与 CI
 
 ## 打包
 
-当前 Linux 包附动态 Qt 运行时。可从经过校验的同版便携包取得 runtime，或按 [第三方说明](apps/desktop/THIRD_PARTY.md) 准备指定版本的 Qt 并用 apps/desktop/tools/qt-runtime.sh 组装。运行时必须有 lib、qml、plugins、licenses 和 SHA256SUMS。不要使用不明来源的运行时。模型权重独立配置，详情见 [语义检索](apps/desktop/SEMANTIC.md)。
+预览二十二使用发行版的 Qt 6 和 Wayland 插件。请在目标发行版上编译桌面和索引服务，再用同一套 Qt 生成着色器。为 Debian 13 制作安装包时，使用 Debian 13 的 Qt 6.8 构建环境。较新 Ubuntu 的 Qt 6.10 和 glibc 可能超出目标机的版本范围。打包时校验二进制依赖和着色器，把系统包清单写入 `QT6-DEPENDS`。详见[第三方说明](apps/desktop/THIRD_PARTY.md)。模型权重单独配置，见[语义检索](apps/desktop/SEMANTIC.md)。
 
 ~~~bash
 # 可选，需要先安装 libonnxruntime-dev
 ./workers/semantic/semantic-build.sh apps/desktop/tools/semantic-worker
 # 已运行 ./build.sh，使用全新的输出文件名
-./scripts/package.sh dist /path/to/runtime
+./scripts/package.sh dist --system-qt
 # 已执行 ./build.sh --agent 并准备好锁定依赖的许可证后，可制作包含 Agent 入口的预览包
-./scripts/package.sh dist-agent /path/to/runtime /path/to/third-party
+./scripts/package.sh dist-agent --system-qt /path/to/third-party
+# 仅需要桌面 Agent 时，另用独立输出目录
+./scripts/package-agent.sh dist-agent-only --system-qt /path/to/third-party
 ~~~
 
 生成的 .deb 和 .tar.gz 放在 dist/，打包过程使用普通用户权限，不安装单元、不更改默认登录会话。源码、运行时和模型分别管理。公开分发前请复核素材权利及第三方许可。

@@ -17,7 +17,7 @@ Dock「文件」打开当前用户的真实目录。首次使用可选一个只�
 **文件操作会修改磁盘。** `--fresh` 使用临时桌面配置和内存索引，`--offline` 关闭部分在线服务。两者都不会把复制、移动、改权限或回收操作限制在沙盒。旧数据仍在「手记资料库」中。
 
 - [文件操作和键盘交互](FILEOPS.md) · [索引范围与提取限制](INDEX.md) · [可选的小模型](SEMANTIC.md)
-- 若使用便携包，可用 `sudo apt install libsqlite3-0 libglib2.0-bin util-linux libicu76 poppler-utils tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng gvfs-backends gvfs-fuse udisks2` 补齐主机上的文件、OCR 和挂载工具。WebP 读取取决于 Qt 图像插件。内置运行时未打包 WebP 插件。
+- 若使用便携包，可用 `sudo apt install libsqlite3-0 libglib2.0-bin util-linux libicu76 poppler-utils tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng gvfs-backends gvfs-fuse udisks2` 补齐主机上的文件、OCR 和挂载工具。WebP 读取取决于系统 Qt 图像插件。
 
 ## 最近使用、星标和标签
 
@@ -25,10 +25,11 @@ Dock「文件」打开当前用户的真实目录。首次使用可选一个只�
 
 ## 便携包
 
-解压 Linux x86_64 应用包后，从 Debian 13 图形会话中执行以下命令。保留同目录的运行时、QML 和图片资源。
+解压 Linux x86_64 应用包后，按 `QT6-DEPENDS` 安装系统 Qt 6 依赖，保留同目录的 QML、着色器和图片资源。确认包的来源后，从 Debian 13 图形会话中执行以下命令。
 
 ```sh
-cd tandem-os-4.0-linux-x86_64
+cd tandem-os-4.1-preview22-linux-x86_64
+sha256sum --strict -c SHA256SUMS
 ./run.sh
 ```
 
@@ -70,16 +71,17 @@ cd tandem-os-4.0-linux-x86_64
 4. 独立会话启用 `--notifications`，只在标准通知服务名空闲时接收系统消息。可选工具 `tools/activity` 将用户明确执行的命令进度发给当前桌面，按百分数或 [完成数/总数] 读取进度，任务结束后显示实际退出结果。需要 python3-gi 和会话总线。
 
 ```sh
-./tools/activity "检查 Qt 运行时" -- sh -c 'cd runtime && sha256sum -c SHA256SUMS'
+./tools/activity "检查便携包" -- sha256sum --strict -c SHA256SUMS
 ```
 
 ## 从源码构建
 
-在 Debian 13 解开源码，进入 tandem-os/apps/desktop。以下命令只编译桌面与索引。编译 Go 网关请在仓库根目录执行 ./build.sh --gateway。系统 Qt 和随包 Qt 可以独立使用。图标素材已经编译成 PNG，原始 SVG 也在 assets 中。
+在 Debian 13 解开源码，进入 tandem-os/apps/desktop。以下命令只编译桌面与索引。编译 Go 网关请在仓库根目录执行 ./build.sh --gateway。图标素材已经编译成 PNG，原始 SVG 也在 assets 中。
 
 ```sh
 sudo apt install build-essential pkg-config qt6-base-dev qt6-declarative-dev \
   qt6-shader-baker qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtquick-layouts \
+  qml6-module-qtqml qml6-module-qtqml-models qml6-module-qtqml-workerscript qt6-qpa-plugins \
   qml6-module-qtquick-controls qml6-module-qtquick-templates qt6-wayland \
   qt6-svg-plugins libsqlite3-dev libicu76 libglib2.0-bin util-linux fonts-noto-cjk curl ca-certificates
 ./build.sh
@@ -89,7 +91,7 @@ sudo apt install build-essential pkg-config qt6-base-dev qt6-declarative-dev \
 - main.cpp 管理进程、配置、输入、剪贴板、文件选择器和测试接口。WeatherNetwork.h 与 WishStream.h 负责请求。
 - qml/Main.qml、AppFrame.qml、MenuBar.qml、Dock.qml 处理窗口生命周期、调度和动画。WindowBar.qml 和 WindowSurface.qml 统一管理标题栏与窗框材质，见[自有窗口的接入方式](../../docs/GLASS.md#自有窗口)。SceneTexture.qml 在缩小后的背景上分两次执行高斯卷积，Glass.qml 在圆角边缘计算取样偏移、高光与投影。
 - qml/FileManager.qml、FileOps.h 与 ../../services/indexd/FileIndex.cpp 管理目录、磁盘操作与本地索引。qml/Library.qml 管理手记资料库。WishEngine.js、WishStore.qml、WishPane.qml 和 WishCell.qml 分离生成、数据、布局与具体控件。
-- tools/qt-runtime.sh 用于整理共享运行时。第三方版本、许可、可替换动态库和源码来源见 [THIRD_PARTY.md](THIRD_PARTY.md)。
+- tools/qt-runtime.sh 核对程序的 Qt 6 依赖、着色器和便携包摘要。打包方法、许可和源码来源见 [THIRD_PARTY.md](THIRD_PARTY.md)。
 
 ## 复验
 

@@ -55,7 +55,7 @@ TANDEM_MCP_SANDBOX=1 ./apps/desktop/tests/window-actions.sh sdk
 
 sdk 测试需要 Python mcp 1.29.0 和 Bubblewrap。可设置 SDK_MOVIE 指向新 mp4，仅录制组合操作流程。live 测试需要 swaymsg 和支持虚拟指针协议的 Sway。省略 `TANDEM_TEST_IDLE=1` 可跳过两项超时等待。指定 `CAPTURE_DIR` 保存测试截图时还需 grim。测试仅操作隔离的 Sway，开发用指针工具不随 MCP 包发布。
 
-要复验解压后的二进制，先将 TANDEM_DESKTOP_DIR 和 ACI_BIN_DIR 都设置为解压后的 tandem-agent-wayland 目录的绝对路径，取消 TANDEM_QT_RUNTIME 再跑最后三条命令。打包入口为 `./scripts/package-agent.sh 输出目录 Qt运行时目录 Rust许可目录`。运行时须带 SHA256SUMS。首次打包可参考现有发行包中的 runtime 和 third-party，更新依赖后应重新核对许可。
+要复验解压后的二进制，先在 tandem-agent-wayland 目录执行 `sha256sum --strict -c SHA256SUMS`，核对 QT6-DEPENDS 所列系统依赖。将 TANDEM_DESKTOP_DIR 和 ACI_BIN_DIR 都设置为该目录的绝对路径，取消 TANDEM_QT_RUNTIME 再跑最后三条命令。打包入口为 `./scripts/package-agent.sh 输出目录 --system-qt Rust许可目录`。更新依赖后应重新核对许可，详见[打包说明](../apps/desktop/THIRD_PARTY.md)。
 
 ## 环境与限制
 
