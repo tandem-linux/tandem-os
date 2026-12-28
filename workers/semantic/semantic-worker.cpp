@@ -36,7 +36,7 @@ void check(bool valid, const char *message) {
 class WordPiece {
     QHash<QString,int> ids;
     int cls,sep,unk,pad;
-    static bool han(uint c) {
+    static bool han(char32_t c) {
         return (c>=0x3400 && c<=0x4dbf) || (c>=0x4e00 && c<=0x9fff) ||
                (c>=0xf900 && c<=0xfaff) || (c>=0x20000 && c<=0x2ceaf) ||
                (c>=0x2f800 && c<=0x2fa1f);
@@ -46,7 +46,7 @@ class WordPiece {
         QString current;
         auto flush=[&](){if(!current.isEmpty()){parts.push_back(current);current.clear();}};
         const auto chars=sentence.toLower().normalized(QString::NormalizationForm_D).toUcs4();
-        for(uint c:chars) {
+        for(const char32_t c:chars) {
             auto ct=QChar::category(c);
             if(QChar::isSpace(c)) {flush();continue;}
             if(c==0 || c==0xfffd || ct==QChar::Mark_NonSpacing ||
