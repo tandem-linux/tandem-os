@@ -207,7 +207,31 @@ def check_handoff(run, tap, find, wait, capture, start, stop, inbox):
             assert not find("inbox-create") and not find("task-authorize")
             assert rows() == list(existing) and set(markdown.glob("*.md")) == {previous}
 
+        def retry():
+            hint = wait(lambda: find("task-retry-target"))
+            assert "Markdown 清单" in hint[1] and markdown_id in hint[1]
+            assert find("task-submit") and not find("task-authorize") and not find("task-save")
+            assert not find("inbox-create") and rows() == list(existing)
+            assert set(markdown.glob("*.md")) == {previous}
+
+        # A failed search can be retried in this panel, never after restart.
+        choose_markdown("把荒漠蜥蜴图鉴截图保存为 Markdown 清单", "goal-markdown-empty", existing)
+        tap("task-authorize")
+        retry()
+        stop()
+        start()
+        tap("task-center-launch")
+        wait(lambda: find("task-prompt"))
+        assert not find("task-retry-target") and not find("task-authorize")
+        assert "荒漠蜥蜴图鉴" not in find("task-prompt")[1]
+        tap("task-close")
+
         choose_markdown("把差旅报销截图保存为 Markdown 清单", "goal-markdown-search", existing)
+        tap("task-authorize")
+        wait(lambda: find("task-item-0"), 15)
+        tap("task-restart")
+        retry()
+        tap("task-submit")
         read(existing, target="Markdown 清单")
         assert find("确认保存清单") and set(markdown.glob("*.md")) == {previous}
         tap("task-save")

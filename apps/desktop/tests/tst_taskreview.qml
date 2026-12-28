@@ -133,8 +133,10 @@ Item {
             wait(1)
         }
         function cleanup(){
+            desk.panel="taskCenter"
             controller.planningAllowed=true
             controller.prepare("",[])
+            control("prompt").clear()
             noteStore.active=false;bridge.blobs=({});bridge.rejectList=false
             taskSession.requests=[];taskSession.reply="";desk.inboxEnabled=false
             fileIndex.revision="revision"
@@ -143,6 +145,120 @@ Item {
             taskSession.sameFile=true;taskSession.manualReads=0;desk.taskSelectionValid=true
             desk.width=900;desk.dark=false;desk.taskOrigin=desk
             wait(1)
+        }
+        readonly property string namedPrompt:"查找差旅报销截图，整理成核对清单"
+        readonly property var appChoice:({id:"net.example.Travel",name:"出行备忘",binding:"d".repeat(64)})
+        function namedSearch(failure){
+            desk.inboxEnabled=true
+            var app=Object.assign({},appChoice)
+            controller.prepare(namedPrompt,[],undefined,true,app)
+            controller.submit(namedPrompt,app)
+            app.binding="b".repeat(64)
+            compare(controller.phase,"grant")
+            compare(controller.checklistTarget,appChoice)
+            if(failure==="authorization")fileIndex.revision="new"
+            if(failure==="unavailable")desk.inboxEnabled=false
+            controller.authorize()
+            if(failure==="disconnect")taskSession.lost()
+            else if(failure==="empty"){
+                fileIndex.results(controller.searchTag,[],"")
+                taskSession.finished("search","empty",0)
+            }
+            compare(controller.phase,"error")
+            compare(controller.grant,"")
+            compare(controller.permit,"")
+            compare(controller.items.length,0)
+            compare(controller.checklistTarget,null)
+            tryCompare(control("prompt"),"text",namedPrompt)
+            var label=control("retry-target")
+            verify(label.visible && label.text.includes(appChoice.name) && label.text.includes(appChoice.id))
+            verify(!label.text.includes(appChoice.binding))
+            verify(!control("review-inbox").visible && !control("save").visible)
+        }
+        function retry(){
+            var button=control("submit")
+            verify(button.visible && button.enabled && waitForItemPolished(button.parent))
+            mouseClick(button)
+        }
+        function test_named_search_retry_data(){
+            return [{tag:"empty"},{tag:"authorization"},{tag:"disconnect"},{tag:"unavailable"}]
+        }
+        function test_named_search_retry(data){
+            noteStore.active=true
+            namedSearch(data.tag)
+            var calls=taskSession.requests.length
+            compare(calls,data.tag==="authorization" || data.tag==="unavailable"?0:1)
+            if(!desk.inboxEnabled){
+                retry()
+                compare(controller.phase,"error")
+                verify(control("retry-target").visible)
+                desk.inboxEnabled=true
+            }
+            retry()
+            compare(controller.phase,"grant")
+            compare(taskSession.requests.length,calls)
+            compare(controller.checklistTarget,appChoice)
+            verify(control("grant-detail").text.includes(appChoice.name))
+            controller.authorize()
+            compare(fileIndex.searches,calls+1)
+            if(calls){
+                verify(controller.revision!==taskSession.requests[0].revision)
+                verify(controller.task!==taskSession.requests[0].task)
+            }
+            fileIndex.results(controller.searchTag,[{path:"/Pictures/1.png",name:"1.png",modified:1000,
+                kind:"photo",sourceVersion:"v1",reason:"文件名"}],"")
+            taskSession.action("review.show","search")
+            taskSession.finished("search","ok",1)
+            clickPreview()
+            verify(control("save-detail").text.includes(appChoice.name))
+            compare(wishes.taskList(controller.task),null)
+            controller.save("行程")
+            taskSession.action("lists.create","create_list")
+            compare(taskSession.reply,"created")
+            taskSession.action("lists.get_status","create_list")
+            taskSession.finished("create_list","created",0)
+            compare(controller.phase,"saved")
+            compare(controller.retryTarget,null)
+            compare(controller.recent.checklistTarget,appChoice)
+            verify(control("review-inbox").visible)
+            compare(taskSession.requests.length,calls+2)
+            mouseClick(control("restart"))
+            compare(controller.phase,"idle")
+            verify(!control("retry-target").visible)
+        }
+        function test_named_search_dropped_data(){
+            return [{tag:"edit"},{tag:"example"},{tag:"close"},{tag:"history"}]
+        }
+        function test_named_search_dropped(data){
+            if(data.tag==="history"){
+                noteStore.active=true
+                for(var n=0;n<2;n++)verify(!!wishes.createTaskList(taskSession.newId(),"旧清单"+n,["旧内容"]))
+            }
+            namedSearch("empty")
+            if(data.tag==="edit"){
+                control("prompt").insert(0,"新")
+                control("prompt").remove(0,1)
+                compare(control("prompt").text,namedPrompt)
+            }else if(data.tag==="example"){
+                mouseClick(control("example-both"))
+            }else if(data.tag==="history"){
+                verify(!sheet.showReceipt && control("history").visible)
+                sheet.showHistory()
+                sheet.pickReceipt(0)
+                verify(sheet.showReceipt && !controller.retryTarget)
+            }else{
+                desk.panel=""
+                compare(controller.prompt,"")
+                desk.panel="taskCenter"
+                controller.prepare(namedPrompt,[])
+            }
+            if(data.tag==="edit" || data.tag==="example")verify(controller.error.includes("已取消核对"))
+            verify(!control("retry-target").visible)
+            retry()
+            compare(controller.phase,"grant")
+            verify(!controller.inboxStep && !controller.checklistTarget)
+            verify(!control("grant-detail").text.includes(appChoice.name))
+            compare(taskSession.requests.length,1)
         }
         function test_disabled_entry_and_repeated_requests(){
             controller.planningAllowed=false

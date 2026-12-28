@@ -34,7 +34,7 @@ Glass {
         hasList && desk.deliveries ? desk.deliveries.targets(recent) : []
     readonly property bool browsing: historyOpen || deliveryOpen
     readonly property bool showReceipt: !browsing && !!recent && (phase==="saved" ||
-        inputStage && !boundCount && (!shortError || partial))
+        inputStage && !boundCount && !task.retryTarget && (!shortError || partial))
     readonly property string output: task.output
     readonly property string outputName: output==="both"?"手记和清单":output==="list"?"清单":"手记"
     readonly property bool choosing: (drafting || picking && desk.height>=370) && !task.searchOnly && !task.resuming && !previewing
@@ -89,7 +89,7 @@ Glass {
         if(shortError && partial && showReceipt){resumeList.forceActiveFocus();return}
         if(inputStage){
             setup.contentY=0
-            if(!request.text && task.prompt)request.text=task.prompt
+            if((!request.text || task.retryTarget) && task.prompt)request.text=task.prompt
             if(boundCount)submit.forceActiveFocus()
             else if(task.available && configured){
                 request.forceActiveFocus()
@@ -143,7 +143,7 @@ Glass {
             return
         }
         var text=done?"":(task.prompt || request.text)
-        task.cancel()
+        task.restartSearch()
         request.text=text
         Qt.callLater(initialFocus)
     }
@@ -155,6 +155,7 @@ Glass {
         f.content.command("index")
     }
     function suggest(text){
+        task.editSearch()
         request.text=text
         setup.contentY=0
         request.forceActiveFocus()
@@ -451,8 +452,14 @@ Glass {
             Column {
                 id:form;width:parent.width;spacing:sheet.compact?9:14
                 Caption {
-                    width:parent.width;visible:setup.height>114;px:sheet.compact?19:23;strong:true
+                    width:parent.width;visible:setup.height>114 && !sheet.task.retryTarget;px:sheet.compact?19:23;strong:true
                     text:sheet.boundCount?"来自「文件」的 "+sheet.boundCount+" 张图片":"想找哪些图片？"
+                }
+                Caption {
+                    objectName:"task-retry-target";width:parent.width;visible:!!sheet.task.retryTarget
+                    px:14;color:sheet.blue;wrapMode:Text.Wrap;elide:Text.ElideNone
+                    text:sheet.task.retryTarget?"仍将单独核对「"+sheet.task.retryTarget.name+"」 · "+sheet.task.retryTarget.id+
+                        "\n编辑请求会取消这次应用选择。":""
                 }
                 TextField {
                     id:request;objectName:"task-prompt";width:parent.width;height:sheet.compact?42:50
@@ -462,6 +469,7 @@ Glass {
                     placeholderText:"描述要查找的图片，或整理成手记、清单"
                     placeholderTextColor:desk.muted;Accessible.name:"要完成的任务"
                     background:Rectangle {radius:13;color:sheet.field;border.color:request.activeFocus?desk.accent:desk.line}
+                    onTextChanged:if(sheet.inputStage && text!==sheet.task.prompt)sheet.task.editSearch()
                     onAccepted:sheet.run()
                 }
                 Flow {

@@ -21,6 +21,9 @@ Item {
     property bool selectedInbox:false
     property var selectedTarget:null
     property var checklistTarget:null
+    // The assistant passes a local list prompt and a separate destination.
+    // Keep only that choice for a retry, never the previous grant or results.
+    property var retryTarget:null
     property bool inboxPlanned:false
     readonly property bool inboxStep: inboxPlanned && !searchOnly && output!=="note"
     readonly property string selectionPrompt: "把选中的图片按日期整理成"+
@@ -69,11 +72,22 @@ Item {
         permit="";grant="";indexRevision="";directoryKey="";rootName=""
         searchTag="";references=[];items=[];reviewed=false;skipped=0
         task="";revision="";body="";query="";labels=[];noteBody="";resuming=false;inboxPlanned=false;checklistTarget=null
+        retryTarget=null
     }
     function cancel(){
         phase="idle";reset()
         noteId="";receiptId="";linkedReceipt=null;output="note";error="";prompt="";title=""
         if(desk.panel!=="taskCenter"){selection=[];selectedInbox=false;selectedTarget=null}
+    }
+    function restartSearch(){
+        var text=prompt, app=phase==="select" && !selection.length && inboxStep?checklistTarget:null
+        cancel()
+        if(app){prompt=text;retryTarget=app}
+    }
+    function editSearch(){
+        if(!retryTarget)return
+        error="已取消核对「"+retryTarget.name+"」。如需指定应用，请回本机助手重新选择。"
+        retryTarget=null
     }
     function prepare(text,sources,wanted,wantsInbox,target){
         if(!planningAllowed || !foreground)return
@@ -90,6 +104,9 @@ Item {
         prompt=selection.length?selectionPrompt:String(text || "")
     }
     function fail(message){
+        var retry=foreground && !selection.length && !resuming && !noteId &&
+            (phase==="idle" || phase==="error" || inboxStep && (phase!=="saving" || listStatus()==="missing"))?
+            checklistTarget || retryTarget:null
         // The first write can already be durable. Never send a selected
         // photo batch through a new task to retry the second half.
         var link=phase==="saving" && foreground && task && receiptId===task && noteId &&
@@ -107,6 +124,7 @@ Item {
             }
         }
         reset()
+        retryTarget=retry
         error=message
     }
     Timer {
@@ -137,22 +155,23 @@ Item {
     }
     function submit(text,target){
         if(!planningAllowed || !foreground || busy)return
-        var requested=selection.length?selectedTarget:target
+        var requested=selection.length?selectedTarget:target===undefined && text===prompt?retryTarget:target
         cancel()
         prompt=text
         var plan=selection.length ? {query:"仅所选 "+selection.length+" 张图片",output:selectedOutput,inbox:selectedInbox,
                                       title:selectedOutput==="list"?"所选图片 · 核对清单":"所选图片 · 整理手记",searchOnly:false}
                                   : Plan.plan(text)
         if(plan.error)return fail(plan.error)
-        if(!available)return fail("任务服务尚未安装")
         // Do not smuggle an application name through the search parser. A
         // live choice travels separately, only with the matching list plan.
         if(requested!=null){
             if(!Target.valid(requested) || plan.output!=="list" || plan.searchOnly!==false ||
-               (!selection.length && plan.inbox===true) || !desk.inboxEnabled)
+               (!selection.length && plan.inbox===true))
                 return fail("清单应用或整理方案已变化，请重新选择。")
             checklistTarget=Target.copy(requested)
+            if(!desk.inboxEnabled)return fail("清单应用暂不可用，请稍后重试。")
         }
+        if(!available)return fail("任务服务尚未安装")
         if(plan.inbox===true && !desk.inboxEnabled)
             return fail("本机待办暂不可用。可以去掉待办这一步，只整理图片。")
         if(!manualSelection && !fileIndex.online)return fail("索引尚未就绪，本次未查找。请稍后重试。")
@@ -180,6 +199,7 @@ Item {
     }
     function authorize(){
         if(!planningAllowed || phase!=="grant")return
+        if(checklistTarget && !desk.inboxEnabled)return fail("清单应用暂不可用，请稍后重试。")
         expiry.restart()
         if(!current())return fail(manualSelection?"选区或目录已更改，请重新选图":"索引目录或设置已更改，请重新查找")
         task=taskSession.newId()
@@ -227,7 +247,7 @@ Item {
     function selectReceipt(id){
         if(!foreground || busy || !allReceipts.some(function(row){return row.taskId===id}))return
         if(phase==="saved")phase="idle"
-        receiptId=id;linkedReceipt=null;error=""
+        receiptId=id;linkedReceipt=null;error="";retryTarget=null
     }
     function resumeLinkedReceipt(link){
         if(!foreground || busy)return false
@@ -528,7 +548,7 @@ Item {
             taskSession.answer(rows.length?"ok":"empty",rows.length)
         }
     }
-    onForegroundChanged: if(!foreground && (phase!=="idle" || selection.length))cancel()
+    onForegroundChanged: if(!foreground && (phase!=="idle" || selection.length || retryTarget))cancel()
     Connections {
         target:desk
         function onSpaceIndexChanged(){if(control.foreground)desk.dismiss()}
