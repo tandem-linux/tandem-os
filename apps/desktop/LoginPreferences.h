@@ -1,6 +1,7 @@
 #pragma once
 #include "SystemServices.h"
 #include "BrowserWorkspace.h"
+#include "DisplayModes.h"
 #include "WidgetsBackend.h"
 #include "PlanningPreference.h"
 #include <QFileInfo>
@@ -22,6 +23,7 @@ class LoginPreferences final : public QObject {
     Q_PROPERTY(bool working READ working NOTIFY changed)
     Q_PROPERTY(bool viewer READ viewer CONSTANT)
     Q_PROPERTY(bool localPlanning READ localPlanning NOTIFY changed)
+    Q_PROPERTY(QVariantMap displayInfo READ displayInfo NOTIFY displayChanged)
     QWindow *const window;
     SystemServices &system;
     WidgetsBackend &widgets;
@@ -41,7 +43,20 @@ class LoginPreferences final : public QObject {
     bool interactive() const {return window->isActive() && system.windowSessionActive();}
 public:
     LoginPreferences(QWindow *view,SystemServices &services,WidgetsBackend &cards):
-        QObject(view),window(view),system(services),widgets(cards){}
+        QObject(view),window(view),system(services),widgets(cards){
+        connect(&displayJob,&QThread::finished,this,&LoginPreferences::displayFinished);
+        connect(&displayTick,&QTimer::timeout,this,[this]{
+            if(!canDisplay())return closeDisplays();
+            const int left=displayJob.remaining();
+            if(left!=display.value("remaining").toInt()) {
+                display["remaining"]=left;
+                emit displayChanged();
+            }
+        });
+        auto invalidate=[this]{if(displayOwner && !interactive())closeDisplays();};
+        connect(window,&QWindow::activeChanged,this,invalidate);
+        connect(&system,&SystemServices::windowSessionChanged,this,invalidate);
+    }
     int activeMinutes() const {
         const auto value=qgetenv("TANDEM_LOCK_SECONDS");
         return value=="60"?1:value=="900"?15:5;
@@ -63,6 +78,52 @@ public:
     bool hasBrowser() const {
         return viewer() && !widgets.offline() && qgetenv("TANDEM_BROWSER")=="1" &&
                hasSessionSocket() && QFileInfo(firefox).isExecutable();
+    }
+    QVariantMap displayInfo() const {return display;}
+    Q_INVOKABLE void closeDisplays() {
+        ++displayEpoch;
+        displayOwner.clear();
+        displayTick.stop();
+        displayJob.cancel();
+        display={{"message","本次操作已取消，请重新读取显示器。"}};
+        emit displayChanged();
+    }
+    Q_INVOKABLE void scanDisplays(QQuickItem *source) {
+        if(displayOwner && display.value("busy").toBool())return;
+        displayOwner=source;
+        ++displayEpoch;
+        if(!canDisplay()) {
+            display={{"message","请在已解锁的本机登录桌面上操作。"}};
+        } else {
+            display={{"busy",true},{"message",displayRunning?"正在恢复显示…":"正在读取显示器…"}};
+            if(!displayRunning){displayRunning=true;displayJob.scan();}
+        }
+        emit displayChanged();
+    }
+    Q_INVOKABLE void previewDisplay(int generation,int index) {
+        if(generation!=displayEpoch || displayRunning || !canDisplay() ||
+           index<0 || index>=displayChoices.size() || display.value("busy").toBool())return;
+        const auto choice=displayChoices[index];
+        display={{"busy",true},{"message","正在核对并切换…"},
+                 {"label",choice.first.name+" · "+choice.second.label()}};
+        emit displayChanged();
+        authorizeDisplay([this,choice]{
+            displayRunning=true;
+            displayTick.start(150);
+            displayJob.preview(choice.first,choice.second);
+        });
+    }
+    Q_INVOKABLE void finishDisplay(bool keep) {
+        if(!displayRunning || !displayOwner || !displayJob.remaining())return;
+        if(!keep) {
+            ++displayEpoch;
+            displayJob.cancel();
+            display["message"]="正在恢复原模式…";
+        } else if(!display.value("confirming").toBool()) {
+            display["confirming"]=true;
+            authorizeDisplay([this]{displayJob.keep();});
+        }
+        emit displayChanged();
     }
     Q_INVOKABLE void cancelBrowser(){++browserTicket;}
     Q_INVOKABLE void openBrowser(QQuickItem *finder){requestBrowser(finder,Blank);}
@@ -152,6 +213,7 @@ public:
         });
     }
 signals:
+    void displayChanged();
     void changed();
     void unavailable();
     void terminalOpening();
@@ -159,6 +221,44 @@ signals:
     void browserOpening();
     void browserUnavailable();
 private:
+    DisplayModes::Job displayJob;
+    QTimer displayTick;
+    QPointer<QQuickItem> displayOwner;
+    QVariantMap display;
+    QList<QPair<DisplayModes::Screen,DisplayModes::Mode>> displayChoices;
+    int displayEpoch=0;
+    bool displayRunning=false;
+    bool canDisplay() const {
+        return displayOwner && displayOwner->window()==window && displayOwner->isVisible() &&
+               displayOwner->isEnabled() && displayOwner->hasActiveFocus() && !opening &&
+               window->isVisible() && interactive() && hasSessionSocket();
+    }
+    void authorizeDisplay(std::function<void()> approved) {
+        QPointer<LoginPreferences> owner=this;
+        system.checkWindowSession([owner,epoch=displayEpoch,approved](bool allowed){
+            if(!owner || epoch!=owner->displayEpoch)return;
+            if(!allowed || !owner->canDisplay())return owner->closeDisplays();
+            approved();
+        });
+    }
+    void displayFinished() {
+        displayTick.stop();
+        displayRunning=false;
+        if(!displayOwner)return;
+        ++displayEpoch;
+        displayChoices.clear();
+        QVariantList rows;
+        for(const auto &output:displayJob.screens) {
+            rows.append(QVariantMap{{"label",output.name+" · "+output.current.label()},
+                                    {"index",-1},{"readOnly",output.choices.isEmpty()}});
+            for(const auto &mode:output.choices) {
+                rows.append(QVariantMap{{"label",output.name+" · "+mode.label()},{"index",displayChoices.size()}});
+                displayChoices.append({output,mode});
+            }
+        }
+        display={{"rows",rows},{"generation",displayEpoch},{"message",displayJob.message}};
+        emit displayChanged();
+    }
     enum { Blank=-2, Weather=-1 };
     QVariantMap browserTarget(int index) const {
         if(index==Blank)return {{"link","about:blank"}};

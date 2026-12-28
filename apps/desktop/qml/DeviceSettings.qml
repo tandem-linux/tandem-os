@@ -45,6 +45,20 @@ Column {
                 onClicked:devices.scan(modelData[0])
             }
         }
+        WishButton {
+            objectName:"device-display-modes"
+            visible:!devices.compact && !!desk.loginDesktop
+            enabled:devices.canSearch && displayDialog.allowed
+            text:"显示模式"
+            onClicked:{devices.release();displayDialog.open()}
+        }
+    }
+    DisplayModesPopup {
+        id:displayDialog
+        allowed:!devices.compact && devices.visible && !!desk.loginDesktop && !systemServices.locked &&
+                !desk.panel && !desk.inWelcome && !desk.requestedPower && !!desk.active &&
+                desk.active.appId==="settings" && !windowActions.hosting && !windowActions.localBusy
+        api:allowed || visible ? loginPreferences : null
     }
     Caption{
         objectName:devices.compact?"control-device-status":"device-status"
