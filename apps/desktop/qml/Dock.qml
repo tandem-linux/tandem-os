@@ -110,8 +110,8 @@ Item {
                     property bool moved:false
                     acceptedButtons:Qt.LeftButton|Qt.RightButton
                     preventStealing:true
-                    onPressed:{moved=false;start=mapToItem(dock,mouse.x,mouse.y)}
-                    onPositionChanged:{
+                    onPressed:(mouse)=>{moved=false;start=mapToItem(dock,mouse.x,mouse.y)}
+                    onPositionChanged:(mouse)=>{
                         if(!pressed||!(mouse.buttons&Qt.LeftButton))return
                         var p=mapToItem(dock,mouse.x,mouse.y)
                         if(!moved&&Math.abs(p.x-start.x)<9)return
@@ -122,7 +122,7 @@ Item {
                     onCanceled:dock.cancelDrag()
                     onEntered:dock.over=index
                     onExited:if(dock.over===index)dock.over=-2
-                    onClicked:{
+                    onClicked:(mouse)=>{
                         if(moved)return
                         if(mouse.button===Qt.RightButton){
                             desk.openMenu("dock:"+modelData,entry.mapToItem(desk,0,0).x-50,dock.y)

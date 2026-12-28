@@ -121,7 +121,9 @@ public:
     Q_INVOKABLE void cancel() { release(); }
 
 signals:
-    void patchReceived(QString surface, QVariantMap operation);
+    // In Qt 6 QVariantList crosses a signal as an array-like sequence. Send
+    // canonical JSON so QML can keep strict Array.isArray checks at every depth.
+    void patchReceived(QString surface, QString operationJson);
     void completed(QString surface);
     void failed(QString surface, QString reason);
 
@@ -294,7 +296,8 @@ private:
             }
             payload.insert("surfaceId",target_);
             sawPatch_=true;
-            emit patchReceived(target_,QJsonObject{{op,payload}}.toVariantMap());
+            const auto patch = QJsonDocument(QJsonObject{{op,payload}}).toJson(QJsonDocument::Compact);
+            emit patchReceived(target_,QString::fromUtf8(patch));
             if (reply_.data()!=source && worker_.data()!=source) return false; // QML rejected the catalog or the user cancelled.
         }
         if(buffer_.size()>131072){reject(QStringLiteral("单条组件消息过长。"));return false;}

@@ -585,9 +585,9 @@ Item {
     Connections {
         target:store.gateway
         ignoreUnknownSignals:true
-        function onPatchReceived(surface,operation){
+        function onPatchReceived(surface,operationJson){
             if(surface!==store.streamId||!store.networkJob)return
-            try{store.acceptRemote(operation)}catch(e){store.gateway.cancel();store.failNetwork(e.message)}
+            try{store.acceptRemote(JSON.parse(operationJson))}catch(e){store.gateway.cancel();store.failNetwork(e.message)}
         }
         function onCompleted(surface){
             if(surface!==store.streamId||!store.networkJob)return
