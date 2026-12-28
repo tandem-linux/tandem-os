@@ -3,7 +3,6 @@ from contextlib import contextmanager
 import io
 import json
 from pathlib import Path
-import queue
 import runpy
 import struct
 import subprocess
@@ -77,7 +76,7 @@ class PauseTests(unittest.TestCase):
         display = self.display = viewer["LoginFrames" if gpu else "CpuDisplay"]()
         if not gpu:
             display.show(True)
-        events = queue.SimpleQueue() if gpu else display
+        events = viewer["GpuInputQueue"]() if gpu else display
         self.pending = events if gpu else display.events
         self.pause = viewer["PauseView"](display, events)
         self.gpu = gpu
@@ -216,9 +215,11 @@ class PauseTests(unittest.TestCase):
                     sent.append(json.loads(data))
                     raise BrokenPipeError  # End the synthetic stream after the first batch.
 
-                child = SimpleNamespace(stdin=SimpleNamespace(write=capture))
+                child = SimpleNamespace(stdin=SimpleNamespace(write=capture, close=Mock()))
                 if gpu:
                     viewer["inputs"](child)
+                    child.stdin.close.assert_called_once()
+                    self.assertTrue(self.pending.closed)
                 else:
                     with self.assertRaises(BrokenPipeError):
                         self.display.run(child)

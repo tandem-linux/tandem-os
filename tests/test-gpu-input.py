@@ -6,11 +6,15 @@ from pathlib import Path
 import runpy
 import statistics
 import sys
+import threading
 import time
+from contextlib import nullcontext
 from unittest.mock import patch
 
 with patch.object(sys, "argv", ["vm.py", "-", "test"]):
-    batches = runpy.run_path(str(Path(__file__).resolve().parents[1]/"vm.py"))["gpu_batches"]
+    vm = runpy.run_path(str(Path(__file__).resolve().parents[1]/"vm.py"))
+batches = vm["gpu_batches"]
+send = vm["send_gpu_inputs"]
 
 
 def position(n):
@@ -77,6 +81,59 @@ def check():
     print("PASS GPU input boundaries, incomplete reads, drag, key, wheel, wake and malformed input")
 
 
+def check_connections():
+    class Power:
+        gate = threading.Lock()
+        paused = False
+
+        def consume(self, events):
+            assert self.gate.locked()
+            return self.paused or {"type":"tandem-wake"} in events
+
+    def run(*chunks, pause=False):
+        calls = []
+        power = Power()
+
+        class Monitor:
+            def __init__(self, name, timeout):
+                assert name == "qmp" and timeout == 3 and power.gate.locked()
+                self.s = self.f = nullcontext()
+                calls.append([])
+
+            def call(self, name, *, events):
+                assert name == "input-send-event" and power.gate.locked()
+                calls[-1].append(events)
+                power.paused = pause
+
+        with patch.dict(send.__globals__, Channel=Monitor), patch.object(os, "read", side_effect=[*chunks, b""]):
+            send(-1, power)
+        return calls
+
+    key = [{"type":"key","data":{"down":d,"key":{"type":"qcode","data":"a"}}} for d in (True,False)]
+    a,b,c = (position(i) for i in range(3))
+    left, right = click(True), click(True, "right")
+    release = click(False, "right") + click(False)
+    assert run(encode(a,b,key)) == [[b,key]]
+    assert run(encode(a,b),encode(key)) == [[b],[key]]
+    assert run(encode(a,b,key),pause=True) == [[b]]
+    assert run(encode(a,b,[],key)) == [[b],[key]]
+    assert run(encode(a,b,[{"type":"tandem-wake"}],key)) == [[b],[key]]
+    assert run(encode(a,b,None,key)) == [[b]]
+    assert run(encode(a,b,key*129)) == [[b]]
+    assert run(encode(key,key)) == [[key],[key]]
+    assert run(encode(a+left,a,b,right,key,b,c,release)) == [[a+left],[b,right],[key],[c,release]]
+    # Mirror guest-refresh.py: 0 is the ordinary key-only control.
+    for count in (0,32,64):
+        rows = [position(i) for i in range(count)] + [key]
+        wire = encode(*rows)
+        old = list(replay(wire))
+        actual = run(wire)
+        assert actual == [old] and len(old) == (2 if count else 1)
+        print("positions", count, "QMP connections old/new", len(old), len(actual),
+              "ordered input-send-event calls", len(old))
+    print("PASS short QMP connections, preserved sync points, pause, wake and command boundaries")
+
+
 def previous(fd):
     pending = b""
     while data := os.read(fd, 65536):
@@ -89,14 +146,15 @@ def previous(fd):
 
 
 def benchmark():
-    # Compare parse overhead and monitor submissions, not guest latency.
+    # Separate legacy parser comparison. The connection counts for the
+    # guest-refresh keypress workload are checked in check_connections().
     def measure(parser, raw, repeat):
         start = time.perf_counter_ns()
         for _ in range(repeat):
             result = list(parser(io.BytesIO(raw)))
         return (time.perf_counter_ns()-start)/repeat/1000, len(result)
     with patch.object(os, "read", io.BytesIO.read):
-        for size in (0, 1, 16, 64):
+        for size in (0, 1, 16, 32, 64):
             rows = [position(i) for i in range(size)]
             if size != 1:
                 rows.append(position(321)+click(False))
@@ -110,12 +168,13 @@ def benchmark():
                     if i>=4:
                         timings[parser].append(elapsed)
             assert counts[previous] == len(rows) and counts[batches] == (1 if size<=1 else 2)
-            print("motion", size, "bytes", len(raw), "batches old/new", counts[previous],
-                  counts[batches], "median parser us old/new",
+            print("parser only, motion", size, "bytes", len(raw), "batches unmerged/current", counts[previous],
+                  counts[batches], "median parser us unmerged/current",
                   *(round(statistics.median(v), 2) for v in timings.values()))
 
 
 if __name__ == "__main__":
     check()
+    check_connections()
     if sys.argv[1:] == ["--benchmark"]:
         benchmark()

@@ -65,13 +65,32 @@ class Transport(unittest.TestCase):
             self.assertEqual(next_batch(events, False), [7, 8])
             sleep.assert_not_called()
 
-    def test_motion_waits_once_and_keeps_the_latest_coordinates(self):
+    def test_leading_motion_is_immediate_and_tail_keeps_latest_coordinates(self):
         events = queue.SimpleQueue()
         for p in [(1, 2), (3, 4)]:
             events.put(p)
-        with patch("transport.time.sleep", side_effect=lambda delay: events.put((5, 6))) as sleep:
-            self.assertEqual(next_batch(events, True), [5, 6])
-            sleep.assert_called_once_with(.003)
+        now = 0.
+        def advance(delay):
+            nonlocal now
+            self.assertGreater(delay, 0)
+            self.assertLessEqual(delay, .001)
+            now += delay
+            events.put((7, 8))
+        with patch("transport.time.perf_counter", lambda: now), patch("transport.time.sleep", advance):
+            self.assertEqual(next_batch(events, True), [3, 4])
+            self.assertEqual(now, 0.)
+            events.put((5, 6))
+            self.assertEqual(next_batch(events, True, .003), [7, 8])
+            self.assertAlmostEqual(now, .003)
+
+    def test_key_or_click_interrupts_the_motion_limit(self):
+        for boundary, expected in [("key", [1, 2, "key"]), ((3, 4, "down"), [3, 4, "down"])]:
+            events = queue.SimpleQueue()
+            events.put((1, 2))
+            with patch("transport.time.perf_counter", return_value=1.), \
+                 patch("transport.time.sleep", side_effect=lambda delay: events.put(boundary)) as sleep:
+                self.assertEqual(next_batch(events, True, 1.003), expected)
+                sleep.assert_called_once()
 
     def test_burst_matches_sequential_decode(self):
         size = (1440, 900)

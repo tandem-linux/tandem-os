@@ -1,4 +1,5 @@
 """Windows VM viewer helpers. Decode every patch before dropping stale redraws."""
+from collections import deque
 import io
 import queue
 import struct
@@ -112,7 +113,50 @@ class LatestFrame:
             return self.scene.size, boxes, [self.scene.crop(box) for box in boxes]
 
 
-def next_batch(events, blocking):
+class GpuInputQueue:
+    """Keep one position per uninterrupted move, even if the pipe stalls."""
+
+    def __init__(self):
+        self.pending = deque()
+        self.ready = threading.Condition()
+        self.closed = False
+
+    def put(self, event):
+        with self.ready:
+            if self.closed:
+                return
+            # A tuple holds x, y and optionally a button at those coordinates.
+            # Only a plain x,y pair is replaceable.
+            if isinstance(event, tuple) and self.pending:
+                tail = self.pending[-1]
+                if isinstance(tail, tuple) and len(tail) == 2:
+                    self.pending[-1] = event
+                    return
+            self.pending.append(event)
+            self.ready.notify()
+
+    def get(self, block=True):
+        with self.ready:
+            while not self.pending:
+                if not block:
+                    raise queue.Empty
+                if self.closed:
+                    return None
+                self.ready.wait()
+            return self.pending.popleft()
+
+    def get_nowait(self):
+        return self.get(False)
+
+    def close(self, discard=False):
+        with self.ready:
+            self.closed = True
+            if discard:
+                self.pending.clear()
+            self.ready.notify_all()
+
+
+def next_batch(events, blocking, motion_after=0):
     # Keep both axes together. Collapse motion only between input boundaries,
     # so a queued click still lands at the position at which it happened.
     batch = []
@@ -122,19 +166,24 @@ def next_batch(events, blocking):
         try:
             event = events.get(block=blocking and not batch)
         except queue.Empty:
-            # Drain already queued keys and clicks first. Only pure motion
-            # gets one coalescing window. A timed queue wait can take an
-            # entire Windows timer tick even when the timeout is just 3 ms.
+            # Send the leading point immediately. Rate-limit only trailing
+            # motion, checking for keys and buttons between short sleeps.
+            # A timed queue wait can take an entire Windows timer tick.
             if coalesce and moving:
-                coalesce = False
-                time.sleep(.003)
-                continue
+                left = motion_after - time.perf_counter()
+                if left > 0:
+                    time.sleep(min(.00075, left))
+                    continue
+            break
+        if event is None:
             break
         if isinstance(event, tuple):
             if moving:
                 del batch[-2:]
             batch.extend(event)
-            moving = True
+            moving = len(event) == 2
+            if not moving:
+                coalesce = False
         else:
             coalesce = False
             batch.append(event)

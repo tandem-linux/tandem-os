@@ -11,7 +11,7 @@ import threading
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zlib
 
 root = Path(__file__).resolve().parents[1]
@@ -118,6 +118,71 @@ class ViewerTests(unittest.TestCase):
         # release should move the cursor, scroll again or duplicate a button.
         self.assertCountEqual(after, [dict(type="btn", data=dict(button=name, down=False))
                                       for name in ("left", "middle", "right")])
+
+    def test_gpu_stall_preserves_clicks_keys_and_final_releases(self):
+        events = viewer["GpuInputQueue"]()
+        child = SimpleNamespace(stdin=Mock())
+        point = lambda n: SimpleNamespace(x=n, y=n+1)
+        with patch.dict(viewer["inputs"].__globals__, events=events, edition="--gpu", accelerated=True,
+                        viewport=(0, 0, 32768, 32768), held=set(), gpu_buttons=set()):
+            for _ in range(10):
+                viewer["key"]("ctrl", True)
+            for i in range(5000):
+                viewer["pointer"](point(i))
+            self.assertEqual(len(events.pending), 2)
+            viewer["button"](point(5000), "left", True)
+            for i in range(5001, 6000):
+                viewer["pointer"](point(i))
+            viewer["key"]("a", True)
+            viewer["key"]("a", False)
+            viewer["button"](point(6001), "right", True)
+            viewer["pointer"](point(6002))
+            viewer["release"]()
+            events.close()
+            viewer["pointer"](point(6003))
+            viewer["inputs"](child)
+        child.stdin.close.assert_called_once()
+        child.stdin.write.assert_called_once()
+        batch = json.loads(child.stdin.write.call_args.args[0])
+        self.assertEqual([e["data"]["value"] for e in batch if e["type"] == "abs"],
+                         [5000, 5001, 5999, 6000, 6001, 6002, 6002, 6003])
+        self.assertEqual([(e["data"]["key"]["data"], e["data"]["down"])
+                          for e in batch if e["type"] == "key"],
+                         [("ctrl", True), ("a", True), ("a", False), ("ctrl", False)])
+        buttons = [(e["data"]["button"], e["data"]["down"]) for e in batch if e["type"] == "btn"]
+        self.assertEqual(buttons[:2], [("left", True), ("right", True)])
+        self.assertCountEqual(buttons[2:], [("left", False), ("right", False)])
+
+    def test_gpu_pause_close_and_disconnect(self):
+        events = viewer["GpuInputQueue"]()
+        display = viewer["LoginFrames"]()
+        pause = viewer["PauseView"](display, events)
+        events.put((1, 2))
+        events.put("pending")
+        pause.watch(io.BytesIO(b"TANDEM_VM_PAUSED\n"))
+        self.assertEqual(next_batch(events, False), [])
+        self.assertEqual(pause.filter([dict(type="key")]), [])
+        pause.wake()
+        self.assertEqual(next_batch(events, False), [{"type":"tandem-wake"}])
+        stream = Mock()
+        screen = Mock()
+        context = viewer["inputs"].__globals__
+        with patch.dict(context, events=events, latest=display, edition="--gpu", accelerated=True,
+                        pause=None, current=object(), rendered=object(), screen=screen, image_id=7,
+                        message=8, viewport=(0, 0, 100, 100)):
+            worker = threading.Thread(target=viewer["inputs"], args=(SimpleNamespace(stdin=stream),), daemon=True)
+            worker.start()
+            events.close(discard=True)
+            worker.join(1)
+            self.assertFalse(worker.is_alive())
+            stream.write.assert_not_called()
+            stream.close.assert_called_once()
+            display.finish()
+            viewer["draw"]()
+            screen.itemconfig.assert_any_call(7, image="", state="hidden")
+            self.assertIsNone(context["current"])
+            self.assertIsNone(context["rendered"])
+            self.assertEqual(context["viewport"], (0, 0, 0, 0))
 
     def test_viewport_and_pointer_edges(self):
         fit = viewer["viewport_rect"]

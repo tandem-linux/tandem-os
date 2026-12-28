@@ -12,7 +12,7 @@ import zlib
 from pathlib import Path
 
 from PIL import Image, ImageTk
-from graphics.transport import LatestFrame, _accumulate, compose, next_batch, read_patch
+from graphics.transport import GpuInputQueue, LatestFrame, _accumulate, compose, next_batch, read_patch
 from graphics.paint import next_draw_ms, present
 from graphics.vm_help import split_edition
 
@@ -408,29 +408,40 @@ def button(e, name, down):
         if not down and name not in gpu_buttons:
             return  # Tk may deliver a release after FocusOut.
         (gpu_buttons.add if down else gpu_buttons.discard)(name)
-    if e is not None:
-        pointer(e)
-    events.put(dict(type="btn",data=dict(button=name,down=down)))
+    point = position(e) if e is not None else None
+    event = dict(type="btn", data=dict(button=name, down=down))
+    events.put((*point, event) if point else event)
 
 
 def inputs(child):
+    motion_after = 0
     try:
-        while True:
-            batch = next_batch(events, True)
+        while batch := next_batch(events, True, motion_after):
             if pause:
                 batch = pause.filter(batch)
                 if not batch:
                     continue
             child.stdin.write(json.dumps(batch).encode()+b"\n")
             child.stdin.flush()
+            motion_after = time.perf_counter() + .003
     except (ValueError, OSError):
         return
+    finally:
+        events.close(discard=True)
+        try:
+            child.stdin.close()
+        except (ValueError, OSError):
+            pass
 
 
 def receive(child):
     threading.Thread(target=inputs,args=(child,),daemon=True).start()
-    while True:
-        latest.receive(child.stdout)
+    try:
+        while True:
+            latest.receive(child.stdout)
+    finally:
+        latest.finish()
+        events.close(discard=True)
 
 
 def stream():
@@ -485,8 +496,11 @@ def draw():
                 root.after(24, draw)
                 return
     else:
-        frame = latest.take()
+        frame = False if latest.closed else latest.take()
     if frame is False:
+        current = rendered = None
+        viewport = (0, 0, 0, 0)
+        screen.itemconfig(image_id, image="", state="hidden")
         if build:
             root.title("已断开  ·  " + title)
         screen.itemconfig(message, text="登录版连接已结束或查看器已打开。可以关闭此窗口。" if edition in ("--login", "--login-gpu")
@@ -564,7 +578,7 @@ if __name__ == "__main__":
     image_id = screen.create_image(0, 0, anchor="nw")
     message = screen.create_text(32, 30, text="正在连接 Tandem OS…", fill="white", anchor="nw")
     if accelerated:
-        events = queue.SimpleQueue()
+        events = GpuInputQueue()
         latest = LoginFrames() if edition == "--login-gpu" else LatestFrame()
     else:
         events = latest = CpuDisplay()
@@ -587,7 +601,9 @@ if __name__ == "__main__":
     worker.start()
     root.after(50,draw)
     root.mainloop()
-    if not accelerated:
-        release()
+    release()
+    if accelerated:
+        events.close()  # Flush held-key and button releases before EOF.
+    else:
         latest.finish()
-        worker.join(.5)
+    worker.join(.5)

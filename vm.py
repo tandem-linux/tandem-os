@@ -584,7 +584,7 @@ def _gpu_motion(events):
     return True
 
 
-def gpu_batches(fd):
+def _gpu_groups(fd):
     # Use unbuffered stdin so a disconnect cannot strand a buffered read lock.
     # A busy monitor may leave several lines queued since the last QMP call.
     # Collapse only adjacent pure motion in this read. Never wait for more.
@@ -600,19 +600,49 @@ def gpu_batches(fd):
                 events = json.loads(line)
             except ValueError:
                 if motion is not None:
-                    yield motion
+                    yield (motion,)
                 raise
             if len(lines) > 1 and _gpu_motion(events):
                 motion = events
                 continue
             if motion is not None:
-                yield motion
+                # Share one short monitor connection when the next input is
+                # already here. Retain both QEMU synchronization points.
+                if (isinstance(events, list) and 0 < len(events) <= 256 and
+                        all(isinstance(e, dict) and e.get("type") in ("key", "btn", "abs", "rel")
+                            for e in events)):
+                    yield motion, events
+                    motion = None
+                    continue
+                yield (motion,)
                 motion = None
-            yield events
+            yield (events,)
         if motion is not None:
-            yield motion
+            yield (motion,)
         if len(pending) > 65536:
             raise ValueError("Input batch too large")
+
+
+def gpu_batches(fd):
+    for group in _gpu_groups(fd):
+        yield from group
+
+
+def send_gpu_inputs(fd, power):
+    for group in _gpu_groups(fd):
+        first = group[0]
+        if not isinstance(first, list) or len(first) > 256:
+            break
+        if not first:
+            continue
+        with power.gate:
+            if power.consume(first):
+                continue
+            qmp = Channel("qmp", 3)
+            with qmp.s, qmp.f:
+                qmp.call("input-send-event", events=first)
+                if len(group) == 2 and not power.consume(group[1]):
+                    qmp.call("input-send-event", events=group[1])
 
 
 def stream_gpu():
@@ -638,17 +668,7 @@ def stream_gpu():
 
     def input_worker():
         try:
-            for events in gpu_batches(sys.stdin.fileno()):
-                if not isinstance(events, list) or len(events) > 256:
-                    break
-                if not events:
-                    continue
-                with power.gate:
-                    if power.consume(events):
-                        continue
-                    qmp = Channel("qmp", 3)
-                    with qmp.s, qmp.f:
-                        qmp.call("input-send-event", events=events)
+            send_gpu_inputs(sys.stdin.fileno(), power)
         finally:
             closed.set()
 
