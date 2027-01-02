@@ -38,8 +38,20 @@ if [[ -d "$HOME/.local/dev-sysroot/usr/lib/x86_64-linux-gnu/pkgconfig" ]]; then
 fi
 
 if [[ -z $COMP_BIN ]]; then
-    COMP_DIR=${TANDEM_COMPOSITOR_SRC:-$HOME/workspace/cosmic-comp}
-    [[ -f $COMP_DIR/Cargo.toml ]] || fail "Missing cosmic-comp source at $COMP_DIR"
+    if [[ -n ${TANDEM_COMPOSITOR_SRC:-} ]]; then
+        COMP_DIR=$TANDEM_COMPOSITOR_SRC
+    elif [[ -f "$HOME/workspace/tandem-compositor/Cargo.toml" ]]; then
+        COMP_DIR="$HOME/workspace/tandem-compositor"
+    elif [[ -f "$HOME/workspace/cosmic-comp/Cargo.toml" ]]; then
+        COMP_DIR="$HOME/workspace/cosmic-comp"
+    else
+        COMP_DIR="$SHELL_ROOT/target/tandem-compositor-src"
+        if [[ ! -f "$COMP_DIR/Cargo.toml" ]]; then
+            echo "==> Cloning tandem-linux/tandem-compositor..."
+            git clone --depth=1 https://github.com/tandem-linux/tandem-compositor.git "$COMP_DIR"
+        fi
+    fi
+    [[ -f $COMP_DIR/Cargo.toml ]] || fail "Missing tandem-compositor source at $COMP_DIR"
     echo "==> Building tandem-compositor (release)..."
     (cd "$COMP_DIR" && cargo build --release)
     COMP_BIN="$COMP_DIR/target/release/cosmic-comp"

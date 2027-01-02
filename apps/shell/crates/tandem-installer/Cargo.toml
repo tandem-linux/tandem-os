@@ -12,6 +12,6 @@ skia = ["gpui/skia", "gpui_platform/skia"]
 
 [dependencies]
 anyhow = "1"
-gpui = { path = "../../../../../../gpui/crates/gpui", default-features = false, features = ["font-kit", "wayland"] }
-gpui_platform = { path = "../../../../../../gpui/crates/gpui_platform", default-features = false, features = ["wayland"] }
+gpui = { git = "https://github.com/coderleexl/gpui.git", rev = "bc7d78681ab25ee9cf2b7ed780670936ed7cd746", default-features = false, features = ["font-kit", "wayland"] }
+gpui_platform = { git = "https://github.com/coderleexl/gpui.git", rev = "bc7d78681ab25ee9cf2b7ed780670936ed7cd746", default-features = false, features = ["wayland"] }
 tandem-core = { path = "../tandem-core" }
