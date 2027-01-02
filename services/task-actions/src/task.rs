@@ -199,7 +199,7 @@ impl Task {
         Ok(row)
     }
 
-    /// Qt owns the preview and the actual approval. Only calendar permits
+    /// The desktop host owns the preview and the actual approval. Only calendar permits
     /// recovery by reading a durable receipt. Audio is one plan per pipe.
     async fn setting(&mut self, bus: &mut Bridge, cmd: &Command, mode: Mode) -> Result<Outcome> {
         let audio = mode == Mode::Audio;

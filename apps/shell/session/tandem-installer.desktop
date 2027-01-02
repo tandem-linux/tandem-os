@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=安装 TandemOS
+Name[en_US]=Install TandemOS
+Comment=将 TandemOS 安装到硬盘
+Exec=/usr/local/bin/tandem-installer
+Icon=system-software-install
+Terminal=false
+Type=Application
+Categories=System;
+StartupWMClass=tandem-installer

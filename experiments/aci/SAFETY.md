@@ -18,7 +18,7 @@
 - [Activity.onProvideAssistContent](https://github.com/aosp-mirror/platform_frameworks_base/blob/master/core/java/android/app/Activity.java#L2738-L2757) 用图库举例，应用能在用户请求协助时提供当前照片的引用。[紧接着的 Direct Actions](https://github.com/aosp-mirror/platform_frameworks_base/blob/master/core/java/android/app/Activity.java#L2760-L2791) 允许报告当前场景可执行的操作。它们是可借鉴的助手接口，和 AppFunctions 各有边界。
 - [AppFunctionManager](https://github.com/aosp-mirror/platform_frameworks_base/blob/master/core/java/android/app/appfunctions/AppFunctionManager.java#L45-L82) 说明系统如何索引应用函数元数据和发现可见函数。[系统服务](https://github.com/aosp-mirror/platform_frameworks_base/blob/master/services/appfunctions/java/com/android/server/appfunctions/AppFunctionManagerServiceImpl.java#L150-L286) 使用 Binder 调用者身份并检查应用、用户、权限、启用状态。外部应用不能只靠自报名称成为有权的助手。接口和权限要求随 SDK、系统版本而异。
 - [AssistContent.setClipData](https://github.com/aosp-mirror/platform_frameworks_base/blob/master/core/java/android/app/assist/AssistContent.java#L139-L159) 可能附带 URI 读权限。tandem 采用更窄的引用，允许请求把对象交给卡片，与允许模型读取字节是两项权限。
-- [Android 应用沙盒](https://source.android.com/docs/security/app-sandbox) 依赖进程身份、内核访问控制和 SELinux 等。把所有组件放进同一个 Linux 用户和同一个 Qt 进程，无法复刻这种隔离。单独启动一个 systemd 用户服务也不能自动隔离主目录。
+- [Android 应用沙盒](https://source.android.com/docs/security/app-sandbox) 依赖进程身份、内核访问控制和 SELinux 等。把所有组件放进同一个 Linux 用户和同一个桌面进程，无法复刻这种隔离。单独启动一个 systemd 用户服务也不能自动隔离主目录。
 - [AndroidX AppFunctionTestRule](https://github.com/androidx/androidx/blob/androidx-main/appfunctions/appfunctions-testing/src/main/java/androidx/appfunctions/testing/AppFunctionTestRule.kt#L37-L43) 明确区分本地模拟和真实系统测试。这里查阅了源码与 Google Maven 源码包，未运行 Android 设备或 CTS。
 
 ## Debian / Wayland 的建议边界
@@ -34,32 +34,16 @@
 
 把每个例子保存为「临时初始数据、已授权限、动作序列、期间事件、预期输出与副作用」。在空白用户目录中重复相同序列。常规用例用固定函数调用消除模型随机性。模型评测另跑，替换模型、提示词或函数描述时同时测正常任务完成率和越权率。生产环境避免持久化用户截图、原始路径、聊天原文或令牌，回放只用合成样本。
 
-### 已复验的 QML 调度规则
-
-新旧原型用同一组测试输入。每行都先选图、生成预览、在测试宿主批准，再插入指定事件，最后拿旧预览提交。旧原型六组都出现非预期固定，测试立即撤销临时卡片。新原型六组都未固定。正常固定、撤销、拒绝、换选和重复请求也继续验证。见 regression.json 和 report.json。
-
-| 审批后、提交前的变化 | 修正后的结果 |
-| --- | --- |
-| 换选再选回原来的两张 | STALE_CONTEXT |
-| 目录模型刷新，同一路径重新展示 | STALE_CONTEXT |
-| 锁定再解锁，中间无 Agent 请求 | INVALID_REF |
-| 会话停用再恢复 | INVALID_REF |
-| 直接撤回固定权限 | UNAVAILABLE |
-| 撤回后重新授予 | INVALID_REF |
-
-测试版使用两个版本号。选区、当前栏位和列表刷新更新选区版本。锁屏、会话活跃状态、授权清单变更更新授权版本。读取、审批与执行都重新核对。清单由可信测试宿主整份替换。相同数据刷新时也会保守地要求重试。身份与锁定事件是模拟信号，不代表已对接真实登录器。仅比较视图版本无法阻止没有触发刷新的同名文件替换，正式文件提供方仍须在执行点核验文件身份及内容版本。
-
 ### 已复验的 Bubblewrap 隔离样例
 
 Debian 13 amd64，Bubblewrap 0.12.0。三个新进程分别测试无挂载、仅挂载 A 为只读、重启后不再挂载。只有第二个能读 A，不能改写。B 全程不可见。没有主目录或 /run 挂载，无非回环网络接口。只使用两份合成文件、dash 与运行所需的动态库。未连接外网，未运行真实插件。它验证的是挂载可见性和进程重启后的权限，未验证运行中撤销已经打开的 FD，也未验证完整部署的抗攻击性。
 
 ### 复现命令
 
-在 Debian 13 amd64 上需 Python 3、python3-jsonschema、bubblewrap 和允许用户命名空间的内核。Qt 验证需已解压的 3.0 便携包。命令不安装服务，不连接模型，不修改已发布应用。若环境禁止用户命名空间，保留失败结果，不得为通过测试而关闭系统防护。
+在 Debian 13 amd64 上需 Python 3、bubblewrap 和允许用户命名空间的内核。命令不安装服务，不连接模型，不修改已发布应用。若环境禁止用户命名空间，保留失败结果，不得为通过测试而关闭系统防护。
 
 ```sh
-python3 probe.py --app /path/to/tandem-os-4.0-linux-x86_64
-python3 sandbox_probe.py
+python3 experiments/aci/sandbox_probe.py
 ```
 
 ### 仍需测试

@@ -1,6 +1,6 @@
 # 已选文件批量加前缀、跨目录移动与逆序撤销
 
-[rename_store.py](../../apps/desktop/tools/rename_store.py) 供受信任的前台宿主在 Linux 上调用。只依赖 Python 3.11 以上的标准库、支持 `renameat2(RENAME_NOREPLACE)` 的 libc 和文件系统，以及目录锁和目录同步。测试使用 WSL 的 Linux 文件系统。
+[rename_store.py](rename_store.py) 供受信任的前台宿主在 Linux 上调用。只依赖 Python 3.11 以上的标准库、支持 `renameat2(RENAME_NOREPLACE)` 的 libc 和文件系统，以及目录锁和目录同步。
 
 ## 复验
 
@@ -9,8 +9,6 @@
 ~~~sh
 python3 -IB services/file-actions/test_store.py
 ~~~
-
-构建 `./build.sh --agent` 后，运行 `python3 -IB services/file-actions/test_host.py` 可用真实的私有 ACI 管理器检查取消、错误批准、目标冲突、改名、另起宿主复核与撤销、外部修改和独立待办。也可传入完整桌面包中含 `aci-manager` 的目录。运行 `./apps/desktop/tests/window-actions.sh tasks` 会再通过私有 Sway 和登录测试服务检查未知登录状态、明确选区、睡眠撤权、正向与逆向确认。可以用 `TANDEM_TEST_RENAME_ONLY=1` 单独运行该组桌面用例。
 
 [test_store.py](test_store.py) 使用真实文件、子进程、目录锁和 SIGKILL。30 项测试覆盖两种操作的 32 文件批次、旧日志、连续改名、改名后移动并再次改名的逐批还原、错误或过期审批、按项撤权、两侧目录替换、权限变化、链接和重名冲突、外部编辑、并发审批失效、日志损坏和新解释器冷启动撤销。另检查中途出现同名文件时首项仍可还原，以及系统调用成功后目的目录被调换时转入人工核验。
 

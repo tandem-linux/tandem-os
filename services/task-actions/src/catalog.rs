@@ -1,6 +1,6 @@
 //! Independent resident provider registrations share the desktop pipe.
 //! Only opaque task references pass through ACI. The actual selection, title,
-//! text, search query and any authority to change a note stay inside Qt.
+//! text, search query and any authority to change a note stay inside the desktop host.
 use aci_sdk::{ActionDetail, Client, Effect, Manifest, Scope};
 use anyhow::{Context, Result, ensure};
 use serde_json::json;

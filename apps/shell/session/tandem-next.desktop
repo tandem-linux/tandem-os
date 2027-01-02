@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=TandemOS
+Comment=TandemOS Native Rust Wayland Liquid Glass Desktop
+Exec=/usr/local/libexec/tandem-next-session
+Type=Application
+DesktopNames=tandem

@@ -1,4 +1,4 @@
-//! The desktop owns both pipes. A Qt call can be emitted only when the SDK
+//! The desktop owns both pipes. A desktop host call can be emitted only when the SDK
 //! delivers the pending action back from the private manager.
 use crate::{
     catalog::{self, Step},

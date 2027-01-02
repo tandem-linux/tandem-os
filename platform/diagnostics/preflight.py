@@ -84,8 +84,19 @@ def session():
     return {
         **login,
         "sddm_active": sddm == "active" if sddm else None,
-        "tandem_entry_installed": Path("/usr/share/wayland-sessions/tandem.desktop").is_file(),
-        "theme_installed": Path("/usr/share/sddm/themes/tandem/Main.qml").is_file(),
+        "tandem_entry_installed": any(
+            Path(p).is_file() for p in (
+                "/usr/local/share/wayland-sessions/tandem.desktop",
+                "/usr/local/share/wayland-sessions/tandem-next.desktop",
+                "/usr/share/wayland-sessions/tandem.desktop",
+            )
+        ),
+        "theme_installed": any(
+            Path(p).is_file() for p in (
+                "/usr/share/sddm/themes/tandem-glass/Main.qml",
+                "/usr/share/sddm/themes/tandem/Main.qml",
+            )
+        ),
         "locker_installed": os.access("/usr/bin/swaylock", os.X_OK),
         "idle_helper_installed": os.access("/usr/bin/swayidle", os.X_OK),
         "can_suspend": {f's "{v}"': v for v in ("yes", "no", "challenge", "na")}.get(can),

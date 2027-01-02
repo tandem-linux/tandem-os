@@ -1,0 +1,14 @@
+[package]
+name = "tandem-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "UI-agnostic Wayland desktop core for TandemOS: XDG catalog, compositor IPC (niri/Sway), hardware status, battery, IME, telemetry, and V4 optical tokens"
+
+[dependencies]
+freedesktop-icons = "0.4"
+gio = "=0.21.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"

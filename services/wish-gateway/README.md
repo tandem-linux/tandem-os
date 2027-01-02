@@ -10,7 +10,7 @@ Go 1.22 及以上版本，零第三方 Go 依赖。默认仅消费 systemd 用�
 
 - `GET /api/engine` 返回 local 或 model，以及 stream 标志。
 - `POST /api/wishes` 接受 JSON。请求最多 256 KiB，提示词最多 800 个 Unicode 码点，组件最多 160 个。
-- 响应按 application/x-ndjson 逐行发送。仅允许目标窗口匹配的 surfaceUpdate、beginRendering、dataModelUpdate。先验证操作和组件类别，Qt 客户端还会检查组件字段、绑定和树结构。成功以 done 结束。流中断时返回 error，客户端撤回未提交的更新。
+- 响应按 application/x-ndjson 逐行发送。仅允许目标窗口匹配的 surfaceUpdate、beginRendering、dataModelUpdate。先验证操作和组件类别，桌面客户端还会检查组件字段、绑定和树结构。成功以 done 结束。流中断时返回 error，客户端撤回未提交的更新。
 - 最大 16 个客户端连接，最多 4 个生成任务。模型超时 45 秒，本地生成超时 6 秒。单行 128 KiB，界面输出总计最多 1 MiB。无逐请求日志。套接字模式在所有连接关闭后空闲约 90 秒自行退出。
 - 开发时可显式传 `--listen 127.0.0.1:3000` 使用 TCP。此模式无 UID 检查，只用于受信任的本机开发环境，勿传入生产密钥。
 
@@ -20,7 +20,7 @@ Go 1.22 及以上版本，零第三方 Go 依赖。默认仅消费 systemd 用�
 go test -buildvcs=false ./...
 go vet -buildvcs=false ./...
 ../../build.sh --gateway
-python3 check-activation.py ../../apps/desktop/tandem-wish-gateway --wait-idle
+python3 check-activation.py ./tandem-wish-gateway --wait-idle
 ```
 
 最后一项需要 Linux、systemd-socket-activate、Python 3 与 Node.js。它在临时目录用本地样本测试激活、关闭、FD 和空闲写入。省略 `--wait-idle` 可跳过约 90 秒的空闲退出等待。单元测试用伪造的上游流测试错误处理，不需要联网。

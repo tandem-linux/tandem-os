@@ -1,0 +1,78 @@
+#!/bin/bash
+# TandemOS Native Wayland Liquid Glass Screen Locker (ext-session-lock-v1).
+# Synchronizes wallpaper and glass palette with ~/.config/tandem/shell.json.
+set -eu
+
+[[ -n ${WAYLAND_DISPLAY:-} ]] || {
+    echo 'tandem-next-lock: WAYLAND_DISPLAY is not set' >&2
+    exit 1
+}
+
+# Avoid stacking multiple locker instances on idle / repeated clicks.
+if pgrep -u "$(id -u)" -x tandem-next-lock >/dev/null 2>&1; then
+    exit 0
+fi
+
+CFG="${XDG_CONFIG_HOME:-$HOME/.config}/tandem/shell.json"
+WALL_DIR="/usr/share/sddm/themes/tandem-glass/wallpapers"
+
+THEME="daylight_porcelain"
+CUSTOM_WALL=""
+
+if [[ -r $CFG ]] && command -v python3 >/dev/null 2>&1; then
+    readarray -t parsed < <(python3 - "$CFG" << 'PY'
+import json, sys, datetime
+theme = "daylight_porcelain"
+custom = ""
+try:
+    with open(sys.argv[1], "r", encoding="utf-8") as f:
+        d = json.load(f)
+    t = str(d.get("theme") or "daylight_porcelain").strip().lower()
+    app = str(d.get("appearance") or "light").strip().lower()
+    auto_nd = bool(d.get("auto_night_dark", False))
+    if auto_nd or app == "auto":
+        h = datetime.datetime.now().hour
+        if 7 <= h < 19:
+            theme = "daylight_porcelain" if t == "obsidian_prism" else t
+        else:
+            theme = "obsidian_prism"
+    else:
+        theme = t
+    wp = d.get("wallpaper_path")
+    if isinstance(wp, str) and wp.strip():
+        custom = wp.strip()
+except Exception:
+    pass
+print(theme)
+print(custom)
+PY
+)
+    [[ -n ${parsed[0]:-} ]] && THEME="${parsed[0]}"
+    [[ -n ${parsed[1]:-} ]] && CUSTOM_WALL="${parsed[1]}"
+fi
+
+case "$THEME" in
+    daylight_porcelain) BG_HEX="eaf1fa" ;;
+    frost_silver)       BG_HEX="eef1f6" ;;
+    warm_alabaster)     BG_HEX="f8f2e7" ;;
+    blossom_mist)       BG_HEX="faf0f5" ;;
+    celadon_jade)       BG_HEX="ecf7f2" ;;
+    obsidian_prism)     BG_HEX="0b1224" ;;
+    *)                  THEME="daylight_porcelain"; BG_HEX="eaf1fa" ;;
+esac
+
+WALL="$WALL_DIR/${THEME}.jpg"
+if [[ -n $CUSTOM_WALL && -r $CUSTOM_WALL ]]; then
+    WALL="$CUSTOM_WALL"
+fi
+
+LOCK_BIN="/usr/local/bin/tandem-next-lock"
+[[ -x $LOCK_BIN ]] || LOCK_BIN="$(command -v swaylock)"
+
+export TANDEM_LOCK_THEME="$THEME"
+args=(--config /dev/null --daemonize --color "$BG_HEX")
+if [[ -r $WALL ]]; then
+    args+=(--image ":$WALL" --scaling fill)
+fi
+
+exec "$LOCK_BIN" "${args[@]}"

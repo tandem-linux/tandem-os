@@ -1,0 +1,13 @@
+[Unit]
+Description=TandemOS Privileged System Installer Daemon (Live ISO only)
+ConditionPathExists=/run/live/medium
+
+[Service]
+Type=simple
+RuntimeDirectory=tandem-installd
+RuntimeDirectoryMode=0755
+ExecStart=/usr/local/libexec/tandem-installd --live --socket /run/tandem-installd/install.sock
+UMask=0007
+Group=sudo
+Restart=on-failure
+RestartSec=2s

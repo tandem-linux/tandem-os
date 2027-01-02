@@ -1,0 +1,20 @@
+[package]
+name = "tandem-shell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "TandemOS next-generation single-process multi-layer-shell GPUI Wayland desktop shell"
+
+[features]
+default = ["skia"]
+skia = ["gpui/skia", "gpui_platform/skia"]
+
+[dependencies]
+anyhow = "1"
+gio = "=0.21.5"
+gpui = { path = "../../../../../../gpui/crates/gpui", default-features = false, features = ["font-kit", "wayland"] }
+gpui_platform = { path = "../../../../../../gpui/crates/gpui_platform", default-features = false, features = ["wayland"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "ico"] }
+resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
+tandem-core = { path = "../tandem-core" }

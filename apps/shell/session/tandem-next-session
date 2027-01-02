@@ -1,0 +1,50 @@
+#!/bin/bash
+# TandemOS Native Rust Wayland Session Entrypoint (Zero Sway).
+# Launched by SDDM via tandem-next.desktop (or tandem.desktop in pure G5 builds).
+set -eu
+
+die() { printf 'tandem-next-session: %s\n' "$*" >&2; exit 1; }
+(( EUID != 0 )) || die 'do not run the desktop session as root'
+[[ -n ${XDG_RUNTIME_DIR:-} && -d $XDG_RUNTIME_DIR && -O $XDG_RUNTIME_DIR && -w $XDG_RUNTIME_DIR ]] ||
+    die 'log in through a local display manager (SDDM) or PAM-enabled TTY first'
+
+COMPOSITOR=${TANDEM_COMPOSITOR_BIN:-/usr/local/bin/tandem-compositor}
+BOOTSTRAP=${TANDEM_BOOTSTRAP_BIN:-/usr/local/libexec/tandem-next-bootstrap}
+
+[[ -x $COMPOSITOR ]] || die "missing compositor binary: $COMPOSITOR"
+[[ -x $BOOTSTRAP ]] || die "missing bootstrap script: $BOOTSTRAP"
+
+# Prefer Intel iGPU Vulkan ICD on hybrid Intel+NVIDIA laptops when user has not
+# explicitly pinned an ICD, preventing wgpu from stalling on a sleeping dGPU.
+if [[ -z ${VK_ICD_FILENAMES:-} && -z ${VK_DRIVER_FILES:-} ]] &&
+   [[ -r /usr/share/vulkan/icd.d/intel_icd.json && -r /usr/share/vulkan/icd.d/nouveau_icd.json ]]; then
+    export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/intel_icd.json
+fi
+
+export XDG_CURRENT_DESKTOP=tandem
+export XDG_SESSION_DESKTOP=tandem
+export XDG_SESSION_TYPE=wayland
+export QT_QPA_PLATFORM=wayland
+export MOZ_ENABLE_WAYLAND=1
+# Avoid Intel i915 hardware overlay plane promotion/demotion flashes when
+# window maximize/minimize animations start or end behind Liquid Glass layers.
+export COSMIC_DISABLE_OVERLAY_SCANOUT=${COSMIC_DISABLE_OVERLAY_SCANOUT:-1}
+
+# Chinese IME (fcitx5) and Wayland-first hints for Chrome & Electron apps
+# (Antigravity runs seamlessly via tandem-compositor's built-in XWayland).
+export QT_IM_MODULE=fcitx
+export GTK_IM_MODULE=fcitx
+export XMODIFIERS=@im=fcitx
+export SDL_IM_MODULE=fcitx
+export ELECTRON_OZONE_PLATFORM_HINT=auto
+export CHROME_OZONE_PLATFORM_HINT=auto
+
+if [[ -z ${DBUS_SESSION_BUS_ADDRESS:-} ]]; then
+    if [[ -S $XDG_RUNTIME_DIR/bus ]]; then
+        export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+    else
+        exec dbus-run-session -- "$COMPOSITOR" "$BOOTSTRAP"
+    fi
+fi
+
+exec "$COMPOSITOR" "$BOOTSTRAP"

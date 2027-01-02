@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the real ACI client, manager and resident providers with a scripted Qt peer."""
+"""Exercise the real ACI client, manager and resident providers with a scripted desktop peer."""
 import json
 import select
 import subprocess
@@ -128,7 +128,7 @@ def happy_path():
         assert d.run("review", "ok", (SHOW, "ok")) == 5
         d.run("create", "stale", task="other")
         d.run("create", "stale", revision="other")
-        # Qt approves two out of five rows, without exposing their contents.
+        # Desktop approves two out of five rows, without exposing their contents.
         assert d.run("create", "created", (CREATE, "created", 2), (CHECK, "created", 2)) == 2
         d.run("create", "created", (CHECK, "created"))
         d.run("undo", "undone", (UNDO, "undone"), (CHECK, "undone"))
@@ -236,7 +236,7 @@ def partial_failure():
         d.run("resume_list", "stale")
         d.run("list_status", "missing", (LIST_CHECK, "missing"))
         assert UNDO not in d.calls and d.calls.count(CREATE) == 1
-    # Restart both controller and manager. The Qt peer supplies durable status.
+    # Restart both controller and manager. The desktop peer supplies durable status.
     with session() as d:
         d.run("resume_list", "stale")
         d.run("status", "created", (CHECK, "created", 2))

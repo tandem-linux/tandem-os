@@ -1,0 +1,92 @@
+#!/bin/bash
+# Runs inside the live tandem-compositor session with WAYLAND_DISPLAY, DISPLAY
+# (built-in XWayland), and TANDEM_COMP_SOCKET exported by tandem-compositor.
+set -eu
+
+SHELL_BIN=${TANDEM_SHELL_BIN:-/usr/local/bin/tandem-shell}
+
+# Ensure compositor SSD window controls (minimize / maximize / restore / close)
+# resolve icons on systems without the COSMIC icon pack (e.g. Debian 13 Adwaita).
+COSMIC_CFG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/cosmic"
+if [[ ! -d /usr/share/icons/Cosmic && -d /usr/share/icons/Adwaita ]]; then
+    for ver in v1 v2; do
+        for variant in Light Dark; do
+            dir="$COSMIC_CFG_DIR/com.system76.CosmicTheme.$variant/$ver"
+            mkdir -p "$dir"
+            [[ -f "$dir/icon_theme" ]] || printf '"Adwaita"\n' > "$dir/icon_theme"
+        done
+    done
+fi
+mkdir -p "$COSMIC_CFG_DIR/com.system76.CosmicTk/v1" "$COSMIC_CFG_DIR/com.system76.CosmicComp/v1"
+[[ -f "$COSMIC_CFG_DIR/com.system76.CosmicTk/v1/show_minimize" ]] || printf 'true\n' > "$COSMIC_CFG_DIR/com.system76.CosmicTk/v1/show_minimize"
+[[ -f "$COSMIC_CFG_DIR/com.system76.CosmicTk/v1/show_maximize" ]] || printf 'true\n' > "$COSMIC_CFG_DIR/com.system76.CosmicTk/v1/show_maximize"
+# Enable refined TandemOS Liquid Prism focus aura on active windows (toggleable in Settings).
+[[ -f "$COSMIC_CFG_DIR/com.system76.CosmicComp/v1/active_hint" ]] || printf 'true\n' > "$COSMIC_CFG_DIR/com.system76.CosmicComp/v1/active_hint"
+# Let CSD-capable apps (Chrome, Antigravity/Electron, Firefox, GTK4) render their own
+# integrated titlebar instead of stacking an extra SSD bar; SSD-only apps use TandemOS SSD.
+[[ -f "$COSMIC_CFG_DIR/com.system76.CosmicComp/v1/decoration_preference" ]] || printf 'ClientSide\n' > "$COSMIC_CFG_DIR/com.system76.CosmicComp/v1/decoration_preference"
+
+# Propagate native Wayland + Tandem IPC environment to systemd & D-Bus user services.
+dbus-update-activation-environment --systemd \
+    WAYLAND_DISPLAY DISPLAY TANDEM_COMP_SOCKET \
+    XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE \
+    QT_QPA_PLATFORM QT_IM_MODULE GTK_IM_MODULE XMODIFIERS SDL_IM_MODULE \
+    ELECTRON_OZONE_PLATFORM_HINT CHROME_OZONE_PLATFORM_HINT \
+    VK_ICD_FILENAMES >/dev/null 2>&1 || true
+
+# Refresh xdg-desktop-portal backends against the live WAYLAND_DISPLAY without blocking shell startup.
+if command -v systemctl >/dev/null 2>&1; then
+    systemctl --user reset-failed org.freedesktop.impl.portal.desktop.cosmic.service xdg-desktop-portal.service >/dev/null 2>&1 || true
+    systemctl --user restart --no-block org.freedesktop.impl.portal.desktop.cosmic.service xdg-desktop-portal.service >/dev/null 2>&1 || true
+fi
+
+# Start core desktop services in order (zero Sway dependency).
+if command -v gnome-keyring-daemon >/dev/null 2>&1; then
+    /usr/bin/gnome-keyring-daemon --start --components=pkcs11,secrets >/dev/null 2>&1 || true
+fi
+
+if command -v fcitx5 >/dev/null 2>&1; then
+    fcitx5 -d --replace >/dev/null 2>&1 || true
+fi
+
+for polkit_agent in \
+    /usr/lib/x86_64-linux-gnu/polkit-mate/polkit-mate-authentication-agent-1 \
+    /usr/libexec/polkit-gnome-authentication-agent-1 \
+    /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1; do
+    if [[ -x $polkit_agent ]]; then
+        "$polkit_agent" >/dev/null 2>&1 &
+        break
+    fi
+done
+
+# Idle & suspend screen locking (ext-session-lock-v1 supported natively by tandem-compositor).
+LOCK_CMD=""
+if [[ -x /usr/local/libexec/tandem-next-lock ]]; then
+    LOCK_CMD="/usr/local/libexec/tandem-next-lock"
+elif command -v tandem-next-lock >/dev/null 2>&1; then
+    LOCK_CMD="tandem-next-lock -f"
+elif command -v swaylock >/dev/null 2>&1; then
+    LOCK_CMD="swaylock -f"
+fi
+if [[ -n $LOCK_CMD ]] && command -v swayidle >/dev/null 2>&1; then
+    swayidle -w \
+        timeout 600 "$LOCK_CMD" \
+        before-sleep "$LOCK_CMD" >/dev/null 2>&1 &
+fi
+
+# Refresh Deskflow cross-screen service against the new Wayland display without
+# blocking shell startup, always resetting any prior start-limit failure first.
+if command -v systemctl >/dev/null 2>&1 &&
+   systemctl --user cat app-org.deskflow.deskflow.service >/dev/null 2>&1; then
+    (
+        for _ in 1 2 3 4 5 6 7 8 9 10; do
+            systemctl --user is-active --quiet xdg-desktop-portal.service &&
+            systemctl --user is-active --quiet org.freedesktop.impl.portal.desktop.cosmic.service && break
+            sleep 0.3
+        done
+        systemctl --user reset-failed app-org.deskflow.deskflow.service >/dev/null 2>&1 || true
+        systemctl --user restart --no-block app-org.deskflow.deskflow.service >/dev/null 2>&1 || true
+    ) &
+fi
+
+exec "$SHELL_BIN"

@@ -55,12 +55,12 @@ def standalone(aci):
     return aci
 
 
-def runtime(aci, target, desktop):
+def runtime(aci, target):
     directory = target / "release"
     for name in ("aci-manager", "aci-cli", "aci-mcp", "cli-statistics", "examples/check_dispatch"):
         require(os.access(directory / name, os.X_OK), f"Missing {directory / name}")
     os.environ.update(CARGO_TARGET_DIR=str(target), ACI_BIN_DIR=str(directory))
-    run(aci, "bash", "scripts/check.sh", *([desktop] if desktop else []))
+    run(aci, "bash", "scripts/check.sh")
     print("PASS selected binaries, private D-Bus activation, MCP and UDS dispatch", flush=True)
 
 
@@ -69,12 +69,9 @@ def main():
     parser.add_argument("--embedded-only", action="store_true", help="Check only the in-tree Rust workspace")
     parser.add_argument("--aci", type=Path, help="Standalone ACI checkout to compare against services/aci")
     parser.add_argument("--runtime-target", type=Path, help="Trusted ACI Cargo target with release binaries")
-    parser.add_argument("--desktop", type=Path, help="Also exercise a built Qt desktop offscreen")
     args = parser.parse_args()
     if args.embedded_only and (args.aci or args.runtime_target):
         parser.error("external checks cannot be combined with --embedded-only")
-    if args.desktop and not args.runtime_target:
-        parser.error("--desktop requires --runtime-target")
     require(__debug__ and not os.environ.get("PYTHONOPTIMIZE"), "Run without Python optimization")
     os.environ.update(CARGO_NET_OFFLINE="true", GIT_OPTIONAL_LOCKS="0", PYTHONDONTWRITEBYTECODE="1")
     for name in ["ACI_TOKEN", "ACI_TRANSPORT", "DBUS_SESSION_BUS_ADDRESS", "DBUS_STARTER_ADDRESS",
@@ -85,8 +82,7 @@ def main():
         return
     aci = standalone((args.aci or ROOT.parent / "aci").resolve(strict=True))
     if args.runtime_target:
-        runtime(aci, args.runtime_target.resolve(strict=True),
-                args.desktop.resolve(strict=True) if args.desktop else None)
+        runtime(aci, args.runtime_target.resolve(strict=True))
     else:
         print("PENDING runtime checks (supply --runtime-target)")
 

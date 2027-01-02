@@ -1,0 +1,14 @@
+[package]
+name = "tandem-installd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "TandemOS privileged installation backend daemon over Unix Domain Socket"
+
+[dependencies]
+serde_json = "1"
+tandem-core = { path = "../tandem-core" }
+
+[dev-dependencies]
+tempfile = "3"

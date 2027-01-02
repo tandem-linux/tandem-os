@@ -1,0 +1,11 @@
+[SddmGreeterTheme]
+Name=TandemOS Liquid Glass
+Description=TandemOS Liquid Glass theme synchronized with active desktop themes
+Author=TandemOS Contributors
+Type=sddm-theme
+Version=5.0
+MainScript=Main.qml
+ConfigFile=theme.conf
+Theme-Id=tandem-glass
+Theme-API=2.0
+QtVersion=6

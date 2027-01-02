@@ -16,7 +16,7 @@ import unittest
 from unittest.mock import patch
 import uuid
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "apps/desktop/tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rename_store
 from rename_store import RenameStore
 

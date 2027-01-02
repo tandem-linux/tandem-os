@@ -105,7 +105,7 @@ export async function generate(planner, request, signal, send) {
     send({beginRendering:{surfaceId,root:'root'}})
   }
   // Publish only a complete first JSON string, never partial tokens. A later
-  // error deliberately leaves the SSE stream incomplete so Qt rolls back.
+  // error deliberately leaves the SSE stream incomplete so the client rolls back.
   const plan = await planner.predict(prompt,false,signal,chunk=>{
     if (first || invalidPrefix || signal.aborted) return
     text+=chunk

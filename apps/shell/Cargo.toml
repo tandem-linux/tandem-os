@@ -1,0 +1,21 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/tandem-core",
+    "crates/tandem-installd",
+    "crates/tandem-installer",
+    "crates/tandem-shell",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[profile.dev]
+debug = 1
+
+[profile.release]
+lto = "thin"
+strip = true

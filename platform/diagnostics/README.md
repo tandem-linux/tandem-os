@@ -16,7 +16,7 @@ cd platform/diagnostics
 - **显示器。** 只请求协议注册表和 wl_output。报告屏幕数、当前模式像素、标称刷新率和整数缩放，并指示是否提供 xdg-shell、窗口装饰、会话锁定、分数缩放和背景效果协议。未解析显示器厂商或型号。标称刷新率不能用于判断实际帧率，分数缩放协议存在也不能证明当前缩放比例。
 - **登录和电源。** 查询当前会话的类型、类别、活动、远程与 LockedHint，SDDM 活跃状态、会话入口、主题和锁屏工具是否安装。预检里的 `interactive_user` 只报告当前会话是否属于已完成登录的交互式用户类别，取值为 true、false 或 null，不输出原始类别。即使 `active` 和 `wayland_login` 都为 true，也可能仍在登录欢迎界面。通过 logind 的 CanSuspend 查询权限，challenge 表示可能需要交互授权。内核的 mem、disk 和当前睡眠模式来自只读 sysfs。安装状态、锁定提示和硬件能力不能证明密码解锁、睡眠恢复或安全策略已通过。
 - **电源切换。** 每次登录采样通过 `busctl get-property` 只读查询 `org.freedesktop.login1.Manager` 的 `PreparingForSleep` 和 `PreparingForShutdown`。报告中的 `preparing_for_sleep`、`preparing_for_shutdown` 保留布尔值，无法识别的值记为 null。仅当两项都是布尔 false 时，`power_stable` 才为 true。任一明确为 true 时该字段为 false，其他情形为 null。命令错误、超时、缺行、额外行或输出超长时舍弃整对值。字符串和数字不会转换为布尔值。报告只反映采样时读到的状态，两次读取间的变化可能漏采。
-- **资源。** 只读取整机 CPU 计数、可用内存、DRM 设备数量、当前用户可访问的渲染节点数，以及驱动公开的 GPU 忙碌百分比最大值。无计数时为 null。未打开渲染节点，未枚举进程。看到 GPU 接口不能证明 Qt 正由显卡加速。
+- **资源。** 只读取整机 CPU 计数、可用内存、DRM 设备数量、当前用户可访问的渲染节点数，以及驱动公开的 GPU 忙碌百分比最大值。无计数时为 null。未打开渲染节点，未枚举进程。看到 GPU 接口不能证明桌面合成器正由显卡加速。
 - **隐私。** 不读取目录中的用户文档、应用窗口列表、剪贴板、SSID、显示器 EDID、账户名或服务日志。不输出路径、应用标题、设备标识和原始命令响应。配置了同用户私有 Wayland 路径才读取输出状态。保持在可信机器上使用，此工具不能替代会话身份验证。
 
 ## 连续记录锁屏、唤醒和多屏变化
@@ -58,30 +58,8 @@ cd platform/diagnostics
 
 以下为后续在目标设备上由设备所有者安排的验收项目。脚本不会代为执行这些动作。
 
-1. **准备回退。** 留出可用的备用登录入口，核验 [会话说明](../../apps/desktop/SESSION.md)。保留安装前的只读基线，单独记录安装、选择会话、冷启动及卸载回退是否成功。
+1. **准备回退。** 留出可用的备用登录入口，保留安装前的只读基线，单独记录安装、选择会话、冷启动及卸载回退是否成功。
 2. **登录与安全。** 登录后核对 Wayland、Active、Remote 和 LockedHint。分别验证手动锁、空闲锁、密码解锁。保持一次待确认的 Agent 操作，核对锁屏后连接中断、操作未生效、解锁后旧授权仍失效。锁状态未确认时保留为待验。
 3. **睡眠和唤醒。** 确认电源、备用登录与本地解锁可用后，再由现场人员安排休眠测试。分别核对挂起到内存和休眠到磁盘，记录恢复后首次画面是否仍被锁定、桌面和焦点是否恢复、是否有旧授权残留。
-4. **显示、材质和动效。** 每套主题各测单屏、双屏、整数和分数缩放。对比空闲和连续操作各 30 秒的整机采样。在两块屏间拖动、缩放、分屏、召出台前调度、缩入 Dock 并恢复，观察 B 标题栏、阴影和玻璃。另用 Qt 帧时分析工具记录中位和高分位帧时间、实际渲染后端和掉帧。不要把采样频率当作 FPS。
+4. **显示、材质和动效。** 每套主题各测单屏、双屏、整数和分数缩放。对比空闲和连续操作各 30 秒的整机采样。在两块屏间拖动、缩放、分屏、停放和恢复窗口，观察玻璃材质与帧率稳定性。不要把采样频率当作 FPS。
 5. **记录结论。** 将安装、登录、锁屏、唤醒、多屏、GPU 和卸载分别记为通过、失败或未测。遇到未支持的硬件先记录限制，不能用虚拟会话或缺失的计数抵消实机失败。
-
-## B 版玻璃窗口拖动计时
-
-[render-budget.py](../../apps/desktop/tests/render-budget.py) 通过测试程序自己的标准输入，先打开文件与设置，再抓住设置标题往返拖动，最后回到起点。使用临时主目录、内存配置和离线模式。计时不采集屏幕、不看其他应用，也不向 Wayland 会话注入键鼠事件。需 Qt 5.15 支持 qt.scenegraph.time.renderloop 分类日志。
-
-从主仓运行下面的命令。可用 TANDEM_DESKTOP_DIR 指向已解包的 opt/tandem，默认使用已编译的 apps/desktop。两次测试串行执行。私有 Sway 使用 1440 × 810 单输出和软件 OpenGL，测试期间避免录屏、推理及构建。
-
-~~~sh
-TANDEM_TEST_DURATION=30 TANDEM_TEST_THEME=light bash apps/desktop/tests/window-actions.sh render-budget
-TANDEM_TEST_DURATION=30 TANDEM_TEST_THEME=dark bash apps/desktop/tests/window-actions.sh render-budget
-~~~
-
-另可在本机普通用户的 Wayland 图形会话单独执行。以下命令打开一个临时的可见窗口，需保持窗口可见且不操作，完成后自动关闭。显示器可用区域会影响窗口尺寸。
-
-~~~sh
-python3 -IB apps/desktop/tests/render-budget.py light --target --seconds 30
-python3 -IB apps/desktop/tests/render-budget.py dark --target --seconds 30
-~~~
-
-Qt 的循环总耗时包括缓冲交换等待。threaded 模式仅报告渲染线程的计时。各阶段分别按最接近上取整的样本序号求分位数，不能把各阶段的分位数相加。只统计连续拖动期间报告的工作，至少 12 个样本且渲染循环类型一致。计时精度为整毫秒。输入请求以每秒最多 60 次发送，Qt 可以合并刷新。外部测试开销、显示同步、驱动和合成器都会影响结果。
-
-输出包含样本数、实际持续时间、移动次数、横向范围、是否回到起点及四组耗时。日志没有逐帧呈现时刻，不能换算为屏幕实际帧率、掉帧比例或指针到像素延迟。software_forced 记录 LIBGL_ALWAYS_SOFTWARE 设置，false 也无法证明 GPU 已启用。目标机参数仅表示选择了现场模式，hardware_verified 始终为 false。

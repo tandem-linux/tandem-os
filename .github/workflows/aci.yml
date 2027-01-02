@@ -1,37 +1,12 @@
 name: Rust ACI integration
 on:
   push:
-    paths: ['services/aci/**', 'services/window-actions/**', 'services/task-actions/**', 'services/indexd/**', 'services/file-actions/**', 'workers/semantic/screen-fixture.cpp', 'workers/wish-model/**', 'experiments/aci/app-functions.json', 'apps/desktop/**', 'build.sh', '.github/workflows/aci.yml']
+    paths: ['services/aci/**', 'services/window-actions/**', 'services/task-actions/**', 'services/file-actions/**', 'workers/wish-model/**', 'experiments/aci/app-functions.json', 'build.sh', '.github/workflows/aci.yml']
   pull_request:
-    paths: ['services/aci/**', 'services/window-actions/**', 'services/task-actions/**', 'services/indexd/**', 'services/file-actions/**', 'workers/semantic/screen-fixture.cpp', 'workers/wish-model/**', 'experiments/aci/app-functions.json', 'apps/desktop/**', 'build.sh', '.github/workflows/aci.yml']
+    paths: ['services/aci/**', 'services/window-actions/**', 'services/task-actions/**', 'services/file-actions/**', 'workers/wish-model/**', 'experiments/aci/app-functions.json', 'build.sh', '.github/workflows/aci.yml']
 permissions:
   contents: read
 jobs:
-  # The external provider needs a working system CPython and bubblewrap
-  # together. Exercise the full provider contract independently of Qt.
-  checklist:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Verify the system runtime for isolated checklist applications
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y bubblewrap python3 util-linux libssl-dev pkg-config
-          /usr/bin/bwrap --version
-          /usr/bin/python3 -IB -c 'import sys; sys.path.insert(0, "apps/desktop/tools"); from checklist_runtime import python_runtime; python_runtime()'
-      - name: Build the private ACI manager
-        run: |
-          rustup toolchain install stable --profile minimal
-          cargo +stable build --manifest-path services/aci/Cargo.toml --locked --release -p aci-manager
-          install -m755 services/aci/target/release/aci-manager apps/desktop/aci-manager
-      - name: Verify live registration, approvals, isolation and recovery
-        run: |
-          /usr/bin/python3 -IB apps/desktop/tests/test_checklist_apps.py
-          test -z "$(git status --porcelain)"
-
   aci:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -39,22 +14,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install Qt and D-Bus test dependencies
+      - name: Install Rust and D-Bus test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config qt6-base-dev qt6-declarative-dev \
-            qt6-shader-baker libsqlite3-dev libssl-dev python3 libqt6svg6 qml6-module-qtquick qml6-module-qtquick-window \
-            qml6-module-qtqml qml6-module-qtqml-models qml6-module-qtqml-workerscript \
-            qml6-module-qtquick-layouts qml6-module-qtquick-controls qml6-module-qtquick-templates \
-            libglib2.0-bin fonts-noto-cjk dbus-daemon dbus-bin qt6-wayland sway nodejs \
-            grim bubblewrap tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng qml6-module-qttest qt6-declarative-dev-tools
+          sudo apt-get install -y build-essential pkg-config libssl-dev python3 dbus-daemon dbus-bin nodejs
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
           rustup default stable
-      - name: Build native desktop and independent ACI binaries
-        run: |
-          ./build.sh --agent
-          ./build.sh --aci
-      - name: Check Rust and exercise the offscreen desktop with private sessions
+      - name: Build Rust ACI workspace and action providers
+        run: ./build.sh --agent
+      - name: Check Rust ACI workspace, UDS, D-Bus and MCP
         working-directory: services/aci
         run: |
           python3 scripts/verify_source.py --tandem ../..
@@ -62,8 +30,8 @@ jobs:
           cargo check --workspace --all-targets --release --locked
           cargo clippy --workspace --all-targets --release --locked -- -D warnings
           cargo test --workspace --release --locked
-          ./scripts/check.sh ../../apps/desktop
-      - name: Check the private task manager, notes and local A2UI lists
+          ./scripts/check.sh
+      - name: Check task-actions, window-actions and file-actions
         run: |
           (
             cd services/task-actions
@@ -71,17 +39,11 @@ jobs:
             cargo clippy --release --all-targets --locked -- -D warnings
             cargo test --release --locked
           )
-          python3 -B services/task-actions/test.py apps/desktop
-          node apps/desktop/tests/task-plan.mjs
-          node apps/desktop/tests/task-intent.mjs
-          node apps/desktop/tests/task-goal.mjs
-          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/lib/qt6/bin/qmltestrunner -input apps/desktop/tests/tst_wishlists.qml
-          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/lib/qt6/bin/qmltestrunner -input apps/desktop/tests/tst_taskstores.qml
-          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/lib/qt6/bin/qmltestrunner -input apps/desktop/tests/tst_checklisttarget.qml
-          ./apps/desktop/tests/window-actions.sh tasks
-          TANDEM_TEST_HANDOFF_ONLY=1 ./apps/desktop/tests/window-actions.sh tasks
-      - name: Check the window provider and private Wayland session
-        run: |
+          bin_dir=$(mktemp -d)
+          install -m755 services/aci/target/release/aci-manager "$bin_dir/aci-manager"
+          install -m755 services/task-actions/target/release/tandem-tasks "$bin_dir/tandem-tasks"
+          python3 -B services/task-actions/test.py "$bin_dir"
+          rm -rf "$bin_dir"
           (
             cd services/window-actions
             cargo fmt --all --check
@@ -90,10 +52,6 @@ jobs:
           )
           ./services/file-actions/test.sh
           python3 -IB services/file-actions/test_store.py
-          python3 -IB services/file-actions/test_host.py
-          node workers/wish-model/frames.test.mjs
-          for mode in launcher light dark live album; do
-            ./apps/desktop/tests/window-actions.sh "$mode"
-          done
+          node --test workers/wish-model/frames.test.mjs workers/wish-model/compute.test.mjs
       - name: Check repository cleanliness
         run: test -z "$(git status --porcelain)"

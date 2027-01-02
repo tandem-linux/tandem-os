@@ -1,0 +1,154 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="tandem_glass_v1">
+  <copyright>
+    Copyright (c) 2026 TandemOS Contributors
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice (including the next
+    paragraph) shall be included in all copies or substantial portions of the
+    Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+  </copyright>
+
+  <description summary="Compositor-driven optical liquid glass for Wayland surfaces">
+    This protocol lets Wayland clients (layer-shell surfaces and toplevel
+    windows) declare one or more double-buffered optical glass pieces behind
+    transparent regions of a wl_surface.
+
+    Unlike ext-background-effect-v1, which only defines a single blur region,
+    tandem_glass_v1 transfers per-piece geometric and optical parameters
+    (Snell convex-bezel refraction, chromatic dispersion, saturation vibrancy,
+    continuous-curvature squircle clipping, dynamic tint, and specular rim)
+    atomically with wl_surface.commit so the compositor can render true
+    cross-process liquid glass directly from its live back-to-front scene FBO
+    at native output refresh rate with zero frame lag or self-feedback.
+  </description>
+
+  <interface name="tandem_glass_manager_v1" version="1">
+    <description summary="Global factory for per-surface liquid glass objects">
+      Binds optical glass state to individual wl_surface objects and advertises
+      the compositor's supported glass capabilities.
+    </description>
+
+    <enum name="error">
+      <entry name="glass_exists" value="0"
+             summary="the wl_surface already has an active tandem_glass_surface_v1"/>
+    </enum>
+
+    <enum name="capability" bitfield="true">
+      <entry name="blur" value="1"
+             summary="compositor supports real-time Gaussian backdrop blur"/>
+      <entry name="refraction" value="2"
+             summary="compositor supports Snell convex-lens edge refraction"/>
+      <entry name="dispersion" value="4"
+             summary="compositor supports RGB chromatic dispersion"/>
+      <entry name="squircle" value="8"
+             summary="compositor supports 43-point continuous-curvature squircles"/>
+      <entry name="native_frost" value="16"
+             summary="compositor supports native sidebar/header frost mode"/>
+    </enum>
+
+    <event name="capabilities">
+      <description summary="Advertise supported optical glass features">
+        Sent immediately after binding the global and whenever compositor
+        rendering capabilities change (for example, fallback to software).
+      </description>
+      <arg name="flags" type="uint" enum="capability"/>
+    </event>
+
+    <request name="destroy" type="destructor">
+      <description summary="Destroy the manager object">
+        Existing tandem_glass_surface_v1 objects remain valid until destroyed.
+      </description>
+    </request>
+
+    <request name="get_glass_surface">
+      <description summary="Create an optical glass controller for a wl_surface">
+        Associates a tandem_glass_surface_v1 with the given wl_surface.
+        Creating more than one active glass surface for the same wl_surface
+        raises the glass_exists protocol error.
+      </description>
+      <arg name="id" type="new_id" interface="tandem_glass_surface_v1"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+  </interface>
+
+  <interface name="tandem_glass_surface_v1" version="1">
+    <description summary="Double-buffered optical glass pieces for one wl_surface">
+      Pending glass pieces are accumulated via clear_pieces and add_piece and
+      become active atomically on the next wl_surface.commit. All geometry is
+      expressed in surface-local logical coordinates (wl_fixed).
+    </description>
+
+    <enum name="mode">
+      <entry name="liquid_refraction" value="0"
+             summary="Shell floating liquid glass: blur, 1.8x vibrancy, Snell bezel refraction, optional RGB dispersion, specular rim"/>
+      <entry name="native_frost" value="1"
+             summary="Window sidebar/header frost: 16px blur, 1.65x saturation, continuous-curvature squircle rim"/>
+      <entry name="menu_card" value="2"
+             summary="Popup/context menu card with frosted backdrop and rounded Gaussian drop shadow"/>
+    </enum>
+
+    <enum name="corner_style">
+      <entry name="circular" value="0" summary="Standard circular rounded rectangle"/>
+      <entry name="squircle" value="1" summary="Continuous-curvature 60% smoothed squircle"/>
+    </enum>
+
+    <enum name="flags" bitfield="true">
+      <entry name="dark" value="1" summary="Dark appearance tuning"/>
+      <entry name="chromatic" value="2" summary="Enable RGB +/-10% chromatic dispersion"/>
+      <entry name="clear_border" value="4" summary="Omit dark outer hairline stroke"/>
+      <entry name="tinted" value="8" summary="Suppress double inner edge specular on heavily tinted cards"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="Remove glass state from the surface">
+        Takes effect on the next wl_surface.commit.
+      </description>
+    </request>
+
+    <request name="clear_pieces">
+      <description summary="Clear all pending glass pieces for the next commit">
+        Replaces the pending piece list with an empty list. Must be followed
+        by zero or more add_piece requests and wl_surface.commit.
+      </description>
+    </request>
+
+    <request name="add_piece">
+      <description summary="Append one glass piece to the pending state">
+        Fixed-point scalars (refraction, saturation, border_strength, specular,
+        opacity) use wl_fixed in natural units (e.g. saturation = 1.8,
+        refraction in [0.0, 1.0], opacity in [0.0, 1.0]).
+        tint_argb packs straight-alpha sRGB bytes as (A shl 24 | R shl 16 | G shl 8 | B).
+        pointer_x / pointer_y are normalized [0.0, 1.0] within the piece, or
+        negative (-1.0) to use the default top-left key light direction.
+      </description>
+      <arg name="x" type="fixed"/>
+      <arg name="y" type="fixed"/>
+      <arg name="width" type="fixed"/>
+      <arg name="height" type="fixed"/>
+      <arg name="radius" type="fixed"/>
+      <arg name="corner_style" type="uint" enum="corner_style"/>
+      <arg name="mode" type="uint" enum="mode"/>
+      <arg name="flags" type="uint" enum="flags"/>
+      <arg name="blur_sigma" type="fixed"/>
+      <arg name="refraction" type="fixed"/>
+      <arg name="saturation" type="fixed"/>
+      <arg name="tint_argb" type="uint"/>
+      <arg name="border_strength" type="fixed"/>
+      <arg name="specular" type="fixed"/>
+      <arg name="pointer_x" type="fixed"/>
+      <arg name="pointer_y" type="fixed"/>
+      <arg name="opacity" type="fixed"/>
+    </request>
+  </interface>
+</protocol>
