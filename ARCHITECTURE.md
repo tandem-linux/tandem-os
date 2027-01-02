@@ -57,12 +57,12 @@ flowchart TD
 
 | 架构层 | 所属仓库 / 来源 | 目录路径 | 职责边界 |
 | --- | --- | --- | --- |
-| **L1 系统服务层** | `tandem-linux/tandem-os` | `platform/{boot,systemd,diagnostics}/`、`apps/shell/{session,packaging}/` | Debian 13 会话与 `.deb` 打包、systemd 按需套接字、SDDM 主题与锁屏封装、Plymouth 开机主题、目标机只读诊断 |
+| **L1 系统服务层** | `tandem-linux/tandem-os` | `platform/{boot,systemd,diagnostics}/`、`apps/shell/{session,packaging,crates/tandem-installd}/` | Debian 13 会话与 `.deb` 打包、Dual-SquashFS Live 安装守护进程、systemd 按需套接字、SDDM 主题与锁屏封装、Plymouth 开机主题、目标机只读诊断 |
 | **L2 Wayland 合成器层** | `tandem-compositor`（`cosmic-comp` 软分叉） | 外部构建源 + `apps/shell/protocols/tandem-glass-v1.xml`、`apps/shell/shaders/` | Smithay 合成器、niri 风格 `TANDEM_COMP_SOCKET` JSON IPC / `EventStream`、`tandem_glass_v1` Snell 折射液态玻璃管线 |
 | **L3-A ACI 行动总线** | `tandem-linux/aci`（主仓 `services/aci/` 同步） | `services/aci/`、`services/window-actions/`、`services/task-actions/`、`services/file-actions/` | 零 UI 依赖的 Rust 协议/UDS/SDK/管理器/MCP、系统与桌面原子动作、文件事务安全与逆序撤销 |
 | **L3-B A2UI 界面通道** | `tandem-linux/tandem-os` | `services/wish-gateway/` | Go 流式网关、受限声明式组件帧校验与失败回滚 |
-| **L4 核心服务与 Agent 运行时** | `tandem-linux/tandem-os` | `apps/shell/crates/tandem-core/`、`workers/wish-model/`、`experiments/aci/` | UI 无关的 Rust 桌面核心服务（`#![forbid(unsafe_code)]`）、可选本机 Qwen3 适配器、Bubblewrap 隔离与权限边界验证 |
-| **L5 桌面体验层** | `tandem-linux/tandem-os` | `apps/shell/crates/tandem-shell/`、`apps/shell/assets/` | 单进程多 `zwlr-layer-shell-v1` GPUI 桌面外壳（壁纸、顶栏、Deck、控制中心、全局启动器、通知、内置文件/设置等原生应用） |
+| **L4 核心服务与 Agent 运行时** | `tandem-linux/tandem-os` | `apps/shell/crates/tandem-core/`、`workers/wish-model/`、`experiments/aci/` | UI 无关的 Rust 桌面与内置应用核心服务（`#![forbid(unsafe_code)]`）、安装器分区/加密编排、可选本机 Qwen3 适配器、Bubblewrap 隔离与权限边界验证 |
+| **L5 桌面体验层** | `tandem-linux/tandem-os` | `apps/shell/crates/{tandem-shell,tandem-installer}/`、`apps/shell/assets/` | 单进程多 `zwlr-layer-shell-v1` GPUI 桌面外壳、16 个内置原生应用与 Live 可视化系统安装器（统一遵循 [docs/DESIGN-GUIDELINES.md](docs/DESIGN-GUIDELINES.md)） |
 
 ## 关键架构原则
 
@@ -76,5 +76,5 @@ flowchart TD
 ## 后续演进边界
 
 - **独立合成器仓库**：将 `tandem-compositor`（`cosmic-comp` 软分叉）固定为独立的 `tandem-linux/tandem-compositor` 仓库并锁定版本。
-- **完整可引导系统镜像与可视化安装器**：在 `tandem-linux/tandem-distro`（当前 `vm/tandem-distro` 分支）中推进 Debian 13 Live ISO、图形化安装器与 APT 源配方。
+- **完整可引导系统镜像与首次开机引导**：在 `tandem-linux/tandem-distro`（当前 `vm/tandem-distro` 分支）中将 `tandem-installer` / `tandem-installd` 集成进 Debian 13 Dual-SquashFS Live ISO 管线，并补齐首次开机引导（OOBE）与 APT 源配方。
 - **对外预览包分发**：通过独立发布仓库挂载 Releases 产物、校验值与验收说明。

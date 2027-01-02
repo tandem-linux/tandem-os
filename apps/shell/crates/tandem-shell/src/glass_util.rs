@@ -158,39 +158,29 @@ pub fn submit_window_liquid_glass(
     window.set_glass_pieces(&[piece]);
 }
 
-/// Submit seamless compositor `NATIVE_FROST` glass behind both the independent
-/// full-width top titlebar (`0..vw, 0..header_height`) and the left sidebar
-/// (`0..sidebar_width, header_height..vh`), matching outer `window_radius` on
-/// all frosted outer corners while the right content canvas covers the inner seam.
+/// Submit a single seamless full-window `NATIVE_FROST` glass piece behind both
+/// the independent full-width top titlebar and the left sidebar, eliminating
+/// overlapping piece double-tint and inner corner bevels while the opaque
+/// right-hand content canvas covers `(sidebar_width..vw, header_height..vh)`.
 pub fn submit_split_window_frost(
     window: &Window,
-    header_height: f32,
-    sidebar_width: f32,
+    _header_height: f32,
+    _sidebar_width: f32,
     tokens: &tandem_core::theme::ThemeTokens,
 ) {
     let vp = window.viewport_size();
     let vw = f32::from(vp.width).max(320.0);
     let vh = f32::from(vp.height).max(240.0);
-    let r = tokens.window_radius;
-    let header = frost_piece(
+    let full = frost_piece(
         0.0,
         0.0,
         vw,
-        (header_height + r).min(vh),
-        r,
-        tokens.dark,
-        &tokens.sidebar_frost,
-    );
-    let sidebar = frost_piece(
-        0.0,
-        0.0,
-        (sidebar_width + r).min(vw),
         vh,
-        r,
+        tokens.window_radius,
         tokens.dark,
         &tokens.sidebar_frost,
     );
-    window.set_glass_pieces(&[header, sidebar]);
+    window.set_glass_pieces(&[full]);
 }
 
 /// Dim a packed `0xRRGGBBAA` tint when the compositor is already providing the

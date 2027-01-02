@@ -502,17 +502,32 @@ pub fn partition_path(disk_dev: &str, part_num: u8) -> String {
 }
 
 /// Generate `sfdisk` GPT script for full-disk TandemOS provisioning.
-pub fn sfdisk_script(firmware: FirmwareMode) -> &'static str {
-    match firmware {
-        FirmwareMode::Uefi => {
+/// When `encrypt_luks2` is true, creates a dedicated 1024 MiB unencrypted `/boot`
+/// partition (`p2`) before the LUKS2 root container (`p3`) so GRUB2 boots natively
+/// on both UEFI and BIOS while preserving full `argon2id` LUKS2 root encryption.
+pub fn sfdisk_script(firmware: FirmwareMode, encrypt_luks2: bool) -> &'static str {
+    match (firmware, encrypt_luks2) {
+        (FirmwareMode::Uefi, false) => {
             "label: gpt\n\
              size=512M, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name=\"EFI System\"\n\
              type=0FC63DAF-8483-4772-8E79-3D69D8477DE4, name=\"TandemOS\"\n"
         }
-        FirmwareMode::Bios => {
+        (FirmwareMode::Uefi, true) => {
+            "label: gpt\n\
+             size=512M, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name=\"EFI System\"\n\
+             size=1024M, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4, name=\"TandemBoot\"\n\
+             type=CA7D7CCB-63ED-4C53-861C-1742536059CC, name=\"TandemCrypt\"\n"
+        }
+        (FirmwareMode::Bios, false) => {
             "label: gpt\n\
              size=1M, type=21686148-6449-6E6F-744E-656564454649, name=\"BIOS Boot\"\n\
              type=0FC63DAF-8483-4772-8E79-3D69D8477DE4, name=\"TandemOS\"\n"
+        }
+        (FirmwareMode::Bios, true) => {
+            "label: gpt\n\
+             size=1M, type=21686148-6449-6E6F-744E-656564454649, name=\"BIOS Boot\"\n\
+             size=1024M, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4, name=\"TandemBoot\"\n\
+             type=CA7D7CCB-63ED-4C53-861C-1742536059CC, name=\"TandemCrypt\"\n"
         }
     }
 }
@@ -520,6 +535,7 @@ pub fn sfdisk_script(firmware: FirmwareMode) -> &'static str {
 pub fn generate_fstab(
     firmware: FirmwareMode,
     root_fs_uuid: &str,
+    boot_fs_uuid: Option<&str>,
     efi_fs_uuid: Option<&str>,
     encrypted_mapper: Option<&str>,
 ) -> String {
@@ -532,6 +548,11 @@ pub fn generate_fstab(
         out.push_str(&format!(
             "UUID={root_fs_uuid}  /  ext4  errors=remount-ro  0  1\n"
         ));
+    }
+    if let Some(b_uuid) = boot_fs_uuid
+        && !b_uuid.is_empty()
+    {
+        out.push_str(&format!("UUID={b_uuid}  /boot  ext4  defaults  0  2\n"));
     }
     if firmware == FirmwareMode::Uefi
         && let Some(esp_uuid) = efi_fs_uuid
@@ -705,7 +726,11 @@ pub fn parse_disks_with_safety(lsblk_json: &str, mode: SafetyMode) -> Result<Vec
         if !include || node.kname.is_empty() || node.size == 0 {
             continue;
         }
-        if node.kname.starts_with("zram") || node.kname.starts_with("ram") {
+        if node.kname.starts_with("zram")
+            || node.kname.starts_with("ram")
+            || node.kname.starts_with("fd")
+            || node.kname.starts_with("sr")
+        {
             continue;
         }
 
@@ -929,7 +954,8 @@ pub fn simulate_mock_install(
 
 fn admin_cmd(prog: &str) -> Command {
     let mut cmd = Command::new(prog);
-    cmd.env("PATH", ADMIN_PATH);
+    cmd.env("PATH", ADMIN_PATH)
+        .env("DEBIAN_FRONTEND", "noninteractive");
     cmd
 }
 
@@ -994,52 +1020,91 @@ pub fn blkid_uuid(dev: &str) -> Result<String, String> {
     Ok(uuid)
 }
 
-/// Write a clean GPT partition table (`p1` = 512 MiB ESP or 1 MiB BIOS Boot,
-/// `p2` = remaining TandemOS root) onto `target_disk` (or a regular test image file).
+/// Write a clean GPT partition table onto `target_disk`:
+/// - Unencrypted: `p1` = ESP/BIOS Boot (`p1_mib`), `p2` = remaining TandemOS `/`
+/// - LUKS2 (`sep_boot_mib = Some(m)`): `p1` = ESP/BIOS Boot, `p2` = `m` MiB `/boot`, `p3` = remaining LUKS2 `/`
+///
 /// Supports `sgdisk` (Debian 13 default via `gdisk`), `sfdisk`, and `parted`.
 pub fn partition_gpt_disk(
     target_disk: &str,
     firmware: FirmwareMode,
-    boot_size_mib: u32,
+    p1_mib: u32,
+    sep_boot_mib: Option<u32>,
     emit: &mut dyn FnMut(InstallEvent),
 ) -> Result<(), String> {
     if find_admin_tool("sgdisk").is_some() {
-        let boot_spec = format!("1:1MiB:+{boot_size_mib}MiB");
-        let (boot_type, boot_name) = match firmware {
+        let p1_spec = format!("1:1MiB:+{p1_mib}MiB");
+        let (p1_type, p1_name) = match firmware {
             FirmwareMode::Uefi => ("1:EF00", "1:EFI System"),
             FirmwareMode::Bios => ("1:EF02", "1:BIOS Boot"),
         };
-        run_cmd(
-            "sgdisk",
-            &[
-                "--zap-all",
-                "-n",
-                &boot_spec,
-                "-t",
-                boot_type,
-                "-c",
-                boot_name,
-                "-n",
-                "2:0:0",
-                "-t",
-                "2:8300",
-                "-c",
-                "2:TandemOS",
-                target_disk,
-            ],
-            None,
-            emit,
-        )?;
+        if let Some(boot_mib) = sep_boot_mib {
+            let p2_spec = format!("2:0:+{boot_mib}MiB");
+            run_cmd(
+                "sgdisk",
+                &[
+                    "--zap-all",
+                    "-n",
+                    &p1_spec,
+                    "-t",
+                    p1_type,
+                    "-c",
+                    p1_name,
+                    "-n",
+                    &p2_spec,
+                    "-t",
+                    "2:8300",
+                    "-c",
+                    "2:TandemBoot",
+                    "-n",
+                    "3:0:0",
+                    "-t",
+                    "3:8309",
+                    "-c",
+                    "3:TandemCrypt",
+                    target_disk,
+                ],
+                None,
+                emit,
+            )?;
+        } else {
+            run_cmd(
+                "sgdisk",
+                &[
+                    "--zap-all",
+                    "-n",
+                    &p1_spec,
+                    "-t",
+                    p1_type,
+                    "-c",
+                    p1_name,
+                    "-n",
+                    "2:0:0",
+                    "-t",
+                    "2:8300",
+                    "-c",
+                    "2:TandemOS",
+                    target_disk,
+                ],
+                None,
+                emit,
+            )?;
+        }
         return Ok(());
     }
     if find_admin_tool("sfdisk").is_some() {
-        let script = match firmware {
-            FirmwareMode::Uefi => format!(
-                "label: gpt\nsize={boot_size_mib}M, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name=\"EFI System\"\ntype=0FC63DAF-8483-4772-8E79-3D69D8477DE4, name=\"TandemOS\"\n"
-            ),
-            FirmwareMode::Bios => format!(
-                "label: gpt\nsize={boot_size_mib}M, type=21686148-6449-6E6F-744E-656564454649, name=\"BIOS Boot\"\ntype=0FC63DAF-8483-4772-8E79-3D69D8477DE4, name=\"TandemOS\"\n"
-            ),
+        let p1_type = match firmware {
+            FirmwareMode::Uefi => "C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name=\"EFI System\"",
+            FirmwareMode::Bios => "21686148-6449-6E6F-744E-656564454649, name=\"BIOS Boot\"",
+        };
+        let script = if let Some(boot_mib) = sep_boot_mib {
+            format!(
+                "label: gpt\nsize={p1_mib}M, type={p1_type}\nsize={boot_mib}M, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4, name=\"TandemBoot\"\ntype=CA7D7CCB-63ED-4C53-861C-1742536059CC, name=\"TandemCrypt\"\n"
+            )
+        } else {
+            format!(
+                "label: gpt\nsize={p1_mib}M, type={p1_type}\ntype=0FC63DAF-8483-4772-8E79-3D69D8477DE4, name=\"TandemOS\"\n"
+            )
         };
         run_cmd(
             "sfdisk",
@@ -1050,7 +1115,8 @@ pub fn partition_gpt_disk(
         return Ok(());
     }
     if find_admin_tool("parted").is_some() {
-        let end_boot = format!("{}MiB", 1 + boot_size_mib);
+        let p1_end = 1 + p1_mib;
+        let p1_end_str = format!("{p1_end}MiB");
         run_cmd("parted", &["-s", target_disk, "mklabel", "gpt"], None, emit)?;
         match firmware {
             FirmwareMode::Uefi => {
@@ -1063,7 +1129,7 @@ pub fn partition_gpt_disk(
                         "EFI",
                         "fat32",
                         "1MiB",
-                        &end_boot,
+                        &p1_end_str,
                         "set",
                         "1",
                         "esp",
@@ -1082,7 +1148,7 @@ pub fn partition_gpt_disk(
                         "mkpart",
                         "BIOS",
                         "1MiB",
-                        &end_boot,
+                        &p1_end_str,
                         "set",
                         "1",
                         "bios_grub",
@@ -1093,12 +1159,52 @@ pub fn partition_gpt_disk(
                 )?;
             }
         }
-        run_cmd(
-            "parted",
-            &["-s", target_disk, "mkpart", "TandemOS", "ext4", &end_boot, "100%"],
-            None,
-            emit,
-        )?;
+        if let Some(boot_mib) = sep_boot_mib {
+            let p2_end_str = format!("{}MiB", p1_end + boot_mib);
+            run_cmd(
+                "parted",
+                &[
+                    "-s",
+                    target_disk,
+                    "mkpart",
+                    "TandemBoot",
+                    "ext4",
+                    &p1_end_str,
+                    &p2_end_str,
+                ],
+                None,
+                emit,
+            )?;
+            run_cmd(
+                "parted",
+                &[
+                    "-s",
+                    target_disk,
+                    "mkpart",
+                    "TandemCrypt",
+                    "ext4",
+                    &p2_end_str,
+                    "100%",
+                ],
+                None,
+                emit,
+            )?;
+        } else {
+            run_cmd(
+                "parted",
+                &[
+                    "-s",
+                    target_disk,
+                    "mkpart",
+                    "TandemOS",
+                    "ext4",
+                    &p1_end_str,
+                    "100%",
+                ],
+                None,
+                emit,
+            )?;
+        }
         return Ok(());
     }
     Err("未找到 GPT 分区工具（需要 sgdisk、sfdisk 或 parted）".into())
@@ -1198,6 +1304,7 @@ pub fn write_target_system_configs(
     target_mount_dir: &Path,
     config: &InstallConfig,
     root_uuid: &str,
+    boot_uuid: Option<&str>,
     efi_uuid: Option<&str>,
     luks_uuid: Option<&str>,
     is_clean_base: bool,
@@ -1213,6 +1320,7 @@ pub fn write_target_system_configs(
     let fstab = generate_fstab(
         config.firmware,
         root_uuid,
+        boot_uuid,
         efi_uuid,
         config.encrypt_luks2.then_some(LUKS_MAPPER_NAME),
     );
@@ -1225,6 +1333,11 @@ pub fn write_target_system_configs(
             generate_crypttab(lu, LUKS_MAPPER_NAME),
         )
         .map_err(|e| format!("写入 crypttab 失败: {e}"))?;
+        let crypt_hook_dir = etc_dir.join("cryptsetup-initramfs");
+        fs::create_dir_all(&crypt_hook_dir)
+            .map_err(|e| format!("创建 cryptsetup-initramfs 目录失败: {e}"))?;
+        fs::write(crypt_hook_dir.join("conf-hook"), "CRYPTSETUP=y\n")
+            .map_err(|e| format!("写入 cryptsetup conf-hook 失败: {e}"))?;
     }
 
     fs::write(etc_dir.join("hostname"), format!("{}\n", config.hostname))
@@ -1292,23 +1405,31 @@ pub fn execute_install(
         // Stage 1: Partition
         run_step(cur_stage, 5, "正在写入 GPT 分区表", emit);
         let _ = admin_cmd("wipefs").args(["-a", &config.target_disk]).status();
-        let boot_mib = match config.firmware {
+        let p1_mib = match config.firmware {
             FirmwareMode::Uefi => 512,
             FirmwareMode::Bios => 1,
         };
-        partition_gpt_disk(&config.target_disk, config.firmware, boot_mib, emit)?;
+        let sep_boot_mib = config.encrypt_luks2.then_some(1024);
+        partition_gpt_disk(&config.target_disk, config.firmware, p1_mib, sep_boot_mib, emit)?;
         let _ = admin_cmd("partprobe").arg(&config.target_disk).status();
         let _ = admin_cmd("udevadm").args(["settle", "--timeout=10"]).status();
 
         let p1 = partition_path(&config.target_disk, 1);
         let p2 = partition_path(&config.target_disk, 2);
+        let p3 = partition_path(&config.target_disk, 3);
 
         if config.firmware == FirmwareMode::Uefi {
             run_cmd("mkfs.vfat", &["-F", "32", "-n", "EFI", &p1], None, emit)?;
         }
 
-        // Stage 2: Optional LUKS2 + root filesystem formatting
-        let root_block_dev = if config.encrypt_luks2 {
+        // Stage 2: Optional separate /boot + LUKS2 root container formatting
+        let (boot_part, luks_raw_part, root_block_dev) = if config.encrypt_luks2 {
+            run_cmd(
+                "mkfs.ext4",
+                &["-F", "-L", "TandemBoot", &p2],
+                None,
+                emit,
+            )?;
             cur_stage = InstallStage::LuksSetup;
             run_step(cur_stage, 18, "正在格式化 LUKS2 全盘加密分区", emit);
             run_cmd(
@@ -1320,21 +1441,21 @@ pub fn execute_install(
                     "luks2",
                     "--key-file",
                     "-",
-                    &p2,
+                    &p3,
                 ],
                 Some(config.luks_passphrase.as_bytes()),
                 emit,
             )?;
             run_cmd(
                 "cryptsetup",
-                &["open", "--key-file", "-", &p2, LUKS_MAPPER_NAME],
+                &["open", "--key-file", "-", &p3, LUKS_MAPPER_NAME],
                 Some(config.luks_passphrase.as_bytes()),
                 emit,
             )?;
             guard.luks_mapper = Some(LUKS_MAPPER_NAME.to_string());
-            format!("/dev/mapper/{LUKS_MAPPER_NAME}")
+            (Some(p2.clone()), Some(p3.clone()), format!("/dev/mapper/{LUKS_MAPPER_NAME}"))
         } else {
-            p2.clone()
+            (None, None, p2.clone())
         };
 
         run_cmd(
@@ -1354,6 +1475,14 @@ pub fn execute_install(
         run_cmd("mount", &[&root_block_dev, &target_str], None, emit)?;
         guard.record_mount(target_mount_dir.to_path_buf());
 
+        if let Some(bp) = &boot_part {
+            let boot_dir = target_mount_dir.join("boot");
+            fs::create_dir_all(&boot_dir).map_err(|e| format!("创建 /boot 挂载点失败: {e}"))?;
+            let boot_str = boot_dir.to_string_lossy().to_string();
+            run_cmd("mount", &[bp, &boot_str], None, emit)?;
+            guard.record_mount(boot_dir);
+        }
+
         if config.firmware == FirmwareMode::Uefi {
             let efi_dir = target_mount_dir.join("boot/efi");
             fs::create_dir_all(&efi_dir).map_err(|e| format!("创建 EFI 挂载点失败: {e}"))?;
@@ -1370,20 +1499,24 @@ pub fn execute_install(
         cur_stage = InstallStage::ConfigureSystem;
         run_step(cur_stage, 74, "正在写入系统配置与管理员账户", emit);
         let root_uuid = blkid_uuid(&root_block_dev)?;
+        let boot_uuid = match &boot_part {
+            Some(bp) => Some(blkid_uuid(bp)?),
+            None => None,
+        };
         let efi_uuid = if config.firmware == FirmwareMode::Uefi {
             Some(blkid_uuid(&p1)?)
         } else {
             None
         };
-        let luks_uuid = if config.encrypt_luks2 {
-            Some(blkid_uuid(&p2)?)
-        } else {
-            None
+        let luks_uuid = match &luks_raw_part {
+            Some(lp) => Some(blkid_uuid(lp)?),
+            None => None,
         };
         write_target_system_configs(
             target_mount_dir,
             config,
             &root_uuid,
+            boot_uuid.as_deref(),
             efi_uuid.as_deref(),
             luks_uuid.as_deref(),
             is_clean_base,
@@ -1416,29 +1549,54 @@ pub fn execute_install(
         }
 
         let _ = run_cmd("chroot", &[&target_str, "systemd-machine-id-setup"], None, emit);
-        if !is_clean_base {
+        if !is_clean_base && config.username != "tandem" {
             let _ = admin_cmd("chroot")
                 .args([&target_str, "userdel", "-r", "tandem"])
                 .status();
         }
         let gecos = config.full_name.trim();
-        run_cmd(
-            "chroot",
-            &[
-                &target_str,
-                "useradd",
-                "-m",
-                "-s",
-                "/bin/bash",
-                "-G",
-                "sudo,video,render,audio,input,netdev,plugdev",
-                "-c",
-                gecos,
-                &config.username,
-            ],
-            None,
-            emit,
-        )?;
+        let user_exists = admin_cmd("chroot")
+            .args([&target_str, "id", "-u", &config.username])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if user_exists {
+            run_cmd(
+                "chroot",
+                &[
+                    &target_str,
+                    "usermod",
+                    "-s",
+                    "/bin/bash",
+                    "-aG",
+                    "sudo,video,render,audio,input,netdev,plugdev",
+                    "-c",
+                    gecos,
+                    &config.username,
+                ],
+                None,
+                emit,
+            )?;
+        } else {
+            run_cmd(
+                "chroot",
+                &[
+                    &target_str,
+                    "useradd",
+                    "-m",
+                    "-s",
+                    "/bin/bash",
+                    "-G",
+                    "sudo,video,render,audio,input,netdev,plugdev",
+                    "-c",
+                    gecos,
+                    &config.username,
+                ],
+                None,
+                emit,
+            )?;
+        }
         let chpasswd_line = format!("{}:{}\n", config.username, config.user_password);
         run_cmd(
             "chroot",
@@ -1469,20 +1627,39 @@ pub fn execute_install(
         run_step(cur_stage, 93, "正在安装 GRUB 引导程序", emit);
         match config.firmware {
             FirmwareMode::Uefi => {
-                // In LoopOnly test mode we avoid touching host NVRAM (--no-nvram --removable)
-                let mut grub_args = vec![
-                    target_str.as_str(),
-                    "grub-install",
-                    "--target=x86_64-efi",
-                    "--efi-directory=/boot/efi",
-                    "--bootloader-id=tandem",
-                    "--recheck",
-                ];
-                if safety_mode == SafetyMode::LoopOnly {
-                    grub_args.push("--no-nvram");
-                    grub_args.push("--removable");
+                // Always populate \EFI\BOOT\BOOTX64.EFI fallback so fresh/reset UEFI NVRAM boots,
+                // and register NVRAM entry `tandem` in real LiveInstall mode when efivars is writable.
+                if safety_mode != SafetyMode::LoopOnly
+                    && Path::new("/sys/firmware/efi/efivars").exists()
+                {
+                    let _ = run_cmd(
+                        "chroot",
+                        &[
+                            &target_str,
+                            "grub-install",
+                            "--target=x86_64-efi",
+                            "--efi-directory=/boot/efi",
+                            "--bootloader-id=tandem",
+                            "--recheck",
+                        ],
+                        None,
+                        emit,
+                    );
                 }
-                run_cmd("chroot", &grub_args, None, emit)?;
+                run_cmd(
+                    "chroot",
+                    &[
+                        &target_str,
+                        "grub-install",
+                        "--target=x86_64-efi",
+                        "--efi-directory=/boot/efi",
+                        "--removable",
+                        "--no-nvram",
+                        "--recheck",
+                    ],
+                    None,
+                    emit,
+                )?;
             }
             FirmwareMode::Bios => {
                 run_cmd(
@@ -1772,23 +1949,29 @@ mod tests {
 
     #[test]
     fn fstab_crypttab_and_sfdisk_generators_match_firmware_and_encryption() {
-        let fstab_plain = generate_fstab(FirmwareMode::Uefi, "root-123", Some("esp-456"), None);
+        let fstab_plain =
+            generate_fstab(FirmwareMode::Uefi, "root-123", None, Some("esp-456"), None);
         assert!(fstab_plain.contains("UUID=root-123  /  ext4"));
         assert!(fstab_plain.contains("UUID=esp-456  /boot/efi  vfat"));
+        assert!(!fstab_plain.contains(" /boot "));
 
         let fstab_luks = generate_fstab(
             FirmwareMode::Bios,
             "root-123",
+            Some("boot-789"),
             None,
             Some(LUKS_MAPPER_NAME),
         );
         assert!(fstab_luks.contains("/dev/mapper/tandem_crypt_root  /  ext4"));
+        assert!(fstab_luks.contains("UUID=boot-789  /boot  ext4"));
         assert!(!fstab_luks.contains("/boot/efi"));
 
         let crypt = generate_crypttab("luks-999", LUKS_MAPPER_NAME);
         assert_eq!(crypt, "tandem_crypt_root UUID=luks-999 none luks,discard\n");
-        assert!(sfdisk_script(FirmwareMode::Uefi).contains("C12A7328"));
-        assert!(sfdisk_script(FirmwareMode::Bios).contains("21686148"));
+        assert!(sfdisk_script(FirmwareMode::Uefi, false).contains("C12A7328"));
+        assert!(sfdisk_script(FirmwareMode::Uefi, true).contains("TandemBoot"));
+        assert!(sfdisk_script(FirmwareMode::Bios, false).contains("21686148"));
+        assert!(sfdisk_script(FirmwareMode::Bios, true).contains("TandemCrypt"));
     }
 
     #[test]
@@ -2011,6 +2194,12 @@ mod tests {
                     "mountpoints": ["[SWAP]"]
                 },
                 {
+                    "kname": "fd0",
+                    "type": "disk",
+                    "size": "4096",
+                    "ro": "0"
+                },
+                {
                     "kname": "sdb",
                     "type": "disk",
                     "size": "68719476736",
@@ -2096,6 +2285,7 @@ mod tests {
             root,
             &cfg,
             "root-uuid-111",
+            Some("boot-uuid-000"),
             Some("efi-uuid-222"),
             Some("luks-uuid-333"),
             false,
@@ -2107,12 +2297,17 @@ mod tests {
             fs::read_to_string(root.join("etc/default/locale")).unwrap(),
             "LANG=en_US.UTF-8\n"
         );
+        assert_eq!(
+            fs::read_to_string(root.join("etc/cryptsetup-initramfs/conf-hook")).unwrap(),
+            "CRYPTSETUP=y\n"
+        );
         let kb = fs::read_to_string(root.join("etc/default/keyboard")).unwrap();
         assert!(kb.contains("XKBLAYOUT=\"de\""));
         assert!(kb.contains("XKBVARIANT=\"nodeadkeys\""));
 
         let fstab = fs::read_to_string(root.join("etc/fstab")).unwrap();
         assert!(fstab.contains("/dev/mapper/tandem_crypt_root  /  ext4"));
+        assert!(fstab.contains("UUID=boot-uuid-000  /boot  ext4"));
         assert!(fstab.contains("UUID=efi-uuid-222  /boot/efi  vfat"));
 
         let crypttab = fs::read_to_string(root.join("etc/crypttab")).unwrap();
@@ -2235,6 +2430,7 @@ mod tests {
             &uefi_img.to_string_lossy(),
             FirmwareMode::Uefi,
             16,
+            None,
             &mut |e| logs.push(e),
         )
         .unwrap();
@@ -2250,7 +2446,7 @@ mod tests {
             assert!(table.contains("TandemOS"), "missing TandemOS label in:\n{table}");
         }
 
-        // 2. Test BIOS GPT layout on a 64 MiB sparse image
+        // 2. Test BIOS + LUKS2 3-partition GPT layout on a 64 MiB sparse image
         let bios_img = tmp.path().join("bios.img");
         fs::File::create(&bios_img)
             .unwrap()
@@ -2260,6 +2456,7 @@ mod tests {
             &bios_img.to_string_lossy(),
             FirmwareMode::Bios,
             1,
+            Some(16),
             &mut |_| {},
         )
         .unwrap();
@@ -2271,7 +2468,8 @@ mod tests {
                 .unwrap();
             let table = String::from_utf8_lossy(&out.stdout);
             assert!(table.contains("EF02"), "missing EF02 in:\n{table}");
-            assert!(table.contains("8300"), "missing 8300 in:\n{table}");
+            assert!(table.contains("TandemBoot"), "missing TandemBoot in:\n{table}");
+            assert!(table.contains("8309"), "missing 8309 LUKS in:\n{table}");
         }
 
         // 3. Test real mkfs.vfat + mkfs.ext4 + blkid_uuid on sparse partition files

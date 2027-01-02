@@ -1419,6 +1419,15 @@ impl InstallerApp {
                                 .justify_center()
                                 .child(boot_label),
                         )
+                        .children(self.config.encrypt_luks2.then(|| {
+                            div()
+                                .px(px(10.0))
+                                .bg(rgba(0x475569FF))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child("ext4 (/boot) · 1 GB")
+                        }))
                         .child(
                             div()
                                 .flex_1()
@@ -2484,33 +2493,23 @@ fn frost_piece(
 
 fn submit_split_window_frost(
     window: &Window,
-    header_height: f32,
-    sidebar_width: f32,
+    _header_height: f32,
+    _sidebar_width: f32,
     tokens: &ThemeTokens,
 ) {
     let vp = window.viewport_size();
     let vw = f32::from(vp.width).max(320.0);
     let vh = f32::from(vp.height).max(240.0);
-    let r = tokens.window_radius;
-    let header = frost_piece(
+    let full = frost_piece(
         0.0,
         0.0,
         vw,
-        (header_height + r).min(vh),
-        r,
-        tokens.dark,
-        &tokens.sidebar_frost,
-    );
-    let sidebar = frost_piece(
-        0.0,
-        0.0,
-        (sidebar_width + r).min(vw),
         vh,
-        r,
+        tokens.window_radius,
         tokens.dark,
         &tokens.sidebar_frost,
     );
-    window.set_glass_pieces(&[header, sidebar]);
+    window.set_glass_pieces(&[full]);
 }
 
 fn render_window_header<F>(

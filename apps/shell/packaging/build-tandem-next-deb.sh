@@ -112,7 +112,7 @@ Priority: optional
 Architecture: amd64
 Installed-Size: ${INSTALLED_KB}
 Depends: libc6, libwayland-server0, libwayland-client0, libgbm1, libinput10, libseat1, libdisplay-info2, libpixman-1-0, libxkbcommon0, libudev1, libglib2.0-0t64 | libglib2.0-0, libfontconfig1, libvulkan1, xwayland, dbus-user-session, wl-clipboard
-Recommends: fcitx5, gnome-keyring, xdg-desktop-portal, xdg-desktop-portal-gtk, swayidle, swaylock, network-manager, bluez, pipewire-pulse
+Recommends: fcitx5, gnome-keyring, xdg-desktop-portal, xdg-desktop-portal-gtk, swayidle, swaylock, network-manager, bluez, pipewire-pulse, qml6-module-qtquick-effects
 Maintainer: TandemOS Contributors <dev@tandem-linux.local>
 Description: TandemOS Native Rust Wayland Liquid Glass Desktop Environment
  Standalone next-generation TandemOS desktop environment built on

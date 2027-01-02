@@ -4,8 +4,8 @@
 
 | 编号 | 模块与维护职责 | 实现入口 | 变更后重点检查 |
 | --- | --- | --- | --- |
-| 01 | 桌面外壳与液态玻璃 UI（GPUI） | `apps/shell/crates/tandem-shell/src/`、`apps/shell/assets/` | `cd apps/shell && cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings` |
-| 02 | 桌面领域核心服务（`#![forbid(unsafe_code)]`） | `apps/shell/crates/tandem-core/src/`（`compositor.rs`、`notifications.rs`、`tray.rs`、`files.rs`、`clipboard.rs`、`installer.rs`、`settings.rs`、`theme.rs`、`catalog.rs`、`brightness.rs`、`media.rs`、`system_status.rs`、`connectivity.rs`） | `cd apps/shell && cargo test -p tandem-core` |
+| 01 | 桌面外壳、液态玻璃与 16 个内置应用 UI（GPUI） | `apps/shell/crates/tandem-shell/src/`（含 `files_app.rs`、`settings_app.rs`、`apps/*.rs`、`glass_util.rs`）、`apps/shell/assets/` | 遵循 [DESIGN-GUIDELINES.md](DESIGN-GUIDELINES.md)；执行 `cd apps/shell && cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings` 及 Wayland 截图复核 |
+| 02 | 桌面与应用领域核心服务（`#![forbid(unsafe_code)]`） | `apps/shell/crates/tandem-core/src/`（`apps/*.rs`、`compositor.rs`、`notifications.rs`、`tray.rs`、`files.rs`、`clipboard.rs`、`installer.rs`、`settings.rs`、`theme.rs`、`catalog.rs`、`brightness.rs`、`media.rs`、`system_status.rs`、`connectivity.rs`） | `cd apps/shell && cargo test -p tandem-core` |
 | 02b | Live 可视化系统安装器（GPUI 前端 + UDS 守护进程） | `apps/shell/crates/tandem-installer/`、`apps/shell/crates/tandem-installd/`、`apps/shell/session/tandem-install*` | `./build.sh --installer && cd apps/shell && cargo clippy -p tandem-installer -p tandem-installd --all-targets -- -D warnings` |
 | 03 | 合成器协议与着色器 | `apps/shell/protocols/tandem-glass-v1.xml`、`apps/shell/shaders/`（配套 `tandem-compositor`） | 与 `cosmic-comp` 软分叉联合构建验证 |
 | 04 | 会话入口、锁屏、SDDM 主题与 Debian 打包 | `apps/shell/session/`、`apps/shell/packaging/build-tandem-next-deb.sh` | `bash apps/shell/packaging/build-tandem-next-deb.sh apps/shell/dist` |

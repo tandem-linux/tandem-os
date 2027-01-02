@@ -6,7 +6,8 @@
 
 ~~~text
 tandem-os/
-├── apps/shell/           原生 Rust Wayland 桌面（tandem-shell、tandem-core、会话与 Debian 打包）
+├── AGENTS.md             工程边界与 UI/HIG 设计规范强制护栏
+├── apps/shell/           原生 Rust Wayland 桌面（tandem-shell、tandem-core、tandem-installer/installd、会话与 Debian 打包）
 ├── services/
 │   ├── aci/              Rust ACI 协议、调度器、MCP 与 Python SDK
 │   ├── window-actions/   Rust 窗口动作提供方
@@ -21,13 +22,13 @@ tandem-os/
 ├── experiments/aci/      App Functions 声明清单与 Bubblewrap 探针
 ├── tests/                systemd 单元验证脚本
 ├── scripts/              统一离线检查与 ACI 兼容校验
-├── docs/                 架构文档、模块地图与路线图
+├── docs/                 架构文档、UI/HIG 设计规范（DESIGN-GUIDELINES.md）、模块地图与路线图
 ├── .github/workflows/    GitHub Actions 工作流
 ├── build.sh              根构建入口
 └── run.sh                根启动入口
 ~~~
 
-模块职责见 [MODULES.md](MODULES.md)，分层架构见 [../ARCHITECTURE.md](../ARCHITECTURE.md)。
+模块职责见 [MODULES.md](MODULES.md)，桌面与原生应用 UI 规范见 [DESIGN-GUIDELINES.md](DESIGN-GUIDELINES.md)，分层架构见 [../ARCHITECTURE.md](../ARCHITECTURE.md)。
 
 ## 本地检查
 

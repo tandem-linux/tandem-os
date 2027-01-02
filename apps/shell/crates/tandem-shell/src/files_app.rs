@@ -1,30 +1,46 @@
-//! Built-in TandemOS `Files` application (de-Appled native file manager).
+//! Built-in TandemOS `Files` application — reference implementation of
+//! `docs/DESIGN-GUIDELINES.md` (TandemOS V4 Refined Liquid Optics × macOS Finder HIG).
 //!
-//! Features:
-//! - V4 concentric geometry with `tandem_glass_v1` `NATIVE_FROST` sidebar
-//! - Configurable RightMinimal (default) / LeftClassic window controls
-//! - Places navigation, live filter, folder creation, inline rename,
-//!   GIO Trash integration, Trash viewer/restore, and `Ctrl+Z` 30-step Undo.
+//! Spatial & Interaction Design:
+//! - Independent full-width frosted top header showing pure active folder name
+//! - Frosted left sidebar grouped into `个人收藏` and `位置` with geometric place glyphs
+//! - Uncluttered Finder toolbar: connected `[ ‹ | › ]` history capsule, `列表 | 图标`
+//!   segmented view switcher, contextual minimal actions, and calm `"搜索"` input
+//! - Clickable sortable 4-column List View (`名称 | 修改日期 | 大小 | 种类`) with
+//!   graphical sky-blue folder & porcelain document icons (zero `[DIR]`/`[FILE]` tags)
+//! - Switchable 5-column Icon Grid View with dimensional folder & document sheets
+//! - Interactive bottom Finder Path Bar (`主目录 › workspace › …`) + quiet item count.
 
 use crate::{
-    chrome::{WINDOW_HEADER_HEIGHT, window_header, window_resize_handles},
-    glass_util,
+    apps::common::{
+        KeyEditResult, action_button, app_shell_layout, apply_text_key, seg_tab, segmented_bar,
+    },
     state::ShellStore,
 };
 use gpui::{
-    App, Bounds, Context, Entity, FocusHandle, Focusable, KeyDownEvent, SharedString,
-    TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowDecorations,
-    WindowOptions, div, prelude::*, px, rgba, size,
+    AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Focusable,
+    FontWeight, KeyDownEvent, SharedString, TitlebarOptions, Window, WindowBackgroundAppearance,
+    WindowBounds, WindowDecorations, WindowOptions, div, prelude::*, px, rgb, rgba, size,
 };
 use std::path::PathBuf;
-use tandem_core::files::{
-    self, FileEntry, FileUndoHistory, FileUndoStep, PlaceItem, TrashItem,
+use tandem_core::{
+    files::{
+        self, FileCategory, FileEntry, FileSortField, FileUndoHistory, FileUndoStep, PlaceItem,
+        PlaceSection, TrashItem,
+    },
+    theme::ThemeTokens,
 };
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ViewMode {
+    List,
+    Icons,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum ActiveInput {
     None,
-    Filter,
+    Search,
     NewFolder,
     Rename(PathBuf),
 }
@@ -35,14 +51,20 @@ pub struct FilesApp {
     places: Vec<PlaceItem>,
     current_dir: PathBuf,
     viewing_trash: bool,
-    history: Vec<PathBuf>,
+    back_stack: Vec<(PathBuf, bool)>,
+    forward_stack: Vec<(PathBuf, bool)>,
     entries: Vec<FileEntry>,
     trash_items: Vec<TrashItem>,
+    trash_count: usize,
     selected_path: Option<PathBuf>,
+    view_mode: ViewMode,
+    sort_field: FileSortField,
+    sort_ascending: bool,
     undo: FileUndoHistory,
     input_mode: ActiveInput,
-    input_text: String,
-    status_line: String,
+    search_query: String,
+    modal_input: String,
+    transient_notice: Option<String>,
 }
 
 impl FilesApp {
@@ -64,59 +86,104 @@ impl FilesApp {
             places: files::default_places(),
             current_dir: initial_dir,
             viewing_trash: false,
-            history: Vec::new(),
+            back_stack: Vec::new(),
+            forward_stack: Vec::new(),
             entries: Vec::new(),
             trash_items: Vec::new(),
+            trash_count: 0,
             selected_path: None,
+            view_mode: ViewMode::List,
+            sort_field: FileSortField::Name,
+            sort_ascending: true,
             undo: FileUndoHistory::default(),
             input_mode: ActiveInput::None,
-            input_text: String::new(),
-            status_line: String::new(),
+            search_query: String::new(),
+            modal_input: String::new(),
+            transient_notice: None,
         };
         app.reload(cx);
         app
     }
 
     fn reload(&mut self, cx: &Context<Self>) {
+        let trash = files::list_trash_in(&files::xdg_trash_dir());
+        self.trash_count = trash.len();
         if self.viewing_trash {
-            self.trash_items = files::list_trash_in(&files::xdg_trash_dir());
+            self.trash_items = trash;
             self.entries.clear();
             return;
         }
+        self.trash_items.clear();
         let show_hidden = self.store.read(cx).settings.show_hidden_files;
         match files::list_directory(&self.current_dir, show_hidden) {
-            Ok(list) => {
+            Ok(mut list) => {
+                files::sort_entries(&mut list, self.sort_field, self.sort_ascending);
                 self.entries = list;
             }
             Err(err) => {
-                self.status_line = err;
+                self.transient_notice = Some(err);
             }
         }
     }
 
-    fn navigate_to(&mut self, dir: PathBuf, is_trash: bool, cx: &mut Context<Self>) {
-        if !self.viewing_trash && self.current_dir != dir {
-            self.history.push(self.current_dir.clone());
-            if self.history.len() > 32 {
-                self.history.remove(0);
-            }
+    fn visible_entries(&self) -> Vec<FileEntry> {
+        let q = self.search_query.trim().to_ascii_lowercase();
+        if q.is_empty() {
+            return self.entries.clone();
         }
+        self.entries
+            .iter()
+            .filter(|e| e.name.to_ascii_lowercase().contains(&q))
+            .cloned()
+            .collect()
+    }
+
+    fn navigate_to(&mut self, dir: PathBuf, is_trash: bool, cx: &mut Context<Self>) {
+        if self.viewing_trash == is_trash && (is_trash || self.current_dir == dir) {
+            return;
+        }
+        self.back_stack
+            .push((self.current_dir.clone(), self.viewing_trash));
+        if self.back_stack.len() > 48 {
+            self.back_stack.remove(0);
+        }
+        self.forward_stack.clear();
         self.viewing_trash = is_trash;
         if !is_trash {
             self.current_dir = dir;
         }
         self.selected_path = None;
         self.input_mode = ActiveInput::None;
-        self.input_text.clear();
+        self.search_query.clear();
+        self.modal_input.clear();
+        self.transient_notice = None;
         self.reload(cx);
         cx.notify();
     }
 
     fn go_back(&mut self, cx: &mut Context<Self>) {
-        if let Some(prev) = self.history.pop() {
-            self.viewing_trash = false;
-            self.current_dir = prev;
+        if let Some((prev_dir, prev_trash)) = self.back_stack.pop() {
+            self.forward_stack
+                .push((self.current_dir.clone(), self.viewing_trash));
+            self.viewing_trash = prev_trash;
+            self.current_dir = prev_dir;
             self.selected_path = None;
+            self.input_mode = ActiveInput::None;
+            self.transient_notice = None;
+            self.reload(cx);
+            cx.notify();
+        }
+    }
+
+    fn go_forward(&mut self, cx: &mut Context<Self>) {
+        if let Some((next_dir, next_trash)) = self.forward_stack.pop() {
+            self.back_stack
+                .push((self.current_dir.clone(), self.viewing_trash));
+            self.viewing_trash = next_trash;
+            self.current_dir = next_dir;
+            self.selected_path = None;
+            self.input_mode = ActiveInput::None;
+            self.transient_notice = None;
             self.reload(cx);
             cx.notify();
         }
@@ -127,15 +194,28 @@ impl FilesApp {
             self.navigate_to(files::home_dir(), false, cx);
             return;
         }
-        if let Some(parent) = self.current_dir.parent().map(PathBuf::from) {
+        if let Some(parent) = self.current_dir.parent().map(PathBuf::from)
+            && parent != self.current_dir
+        {
             self.navigate_to(parent, false, cx);
         }
     }
 
+    fn toggle_sort(&mut self, field: FileSortField, cx: &mut Context<Self>) {
+        if self.sort_field == field {
+            self.sort_ascending = !self.sort_ascending;
+        } else {
+            self.sort_field = field;
+            self.sort_ascending = !matches!(field, FileSortField::Modified | FileSortField::Size);
+        }
+        files::sort_entries(&mut self.entries, self.sort_field, self.sort_ascending);
+        cx.notify();
+    }
+
     fn perform_undo(&mut self, cx: &mut Context<Self>) {
         match self.undo.undo() {
-            Ok(msg) => self.status_line = msg,
-            Err(err) => self.status_line = err,
+            Ok(msg) => self.transient_notice = Some(msg),
+            Err(err) => self.transient_notice = Some(err),
         }
         self.reload(cx);
         cx.notify();
@@ -150,34 +230,64 @@ impl FilesApp {
                 self.undo.push(FileUndoStep::Trash {
                     original: path.clone(),
                 });
-                self.status_line = format!(
-                    "已移至废纸篓: {}（Ctrl+Z 可撤销）",
+                self.transient_notice = Some(format!(
+                    "已移至废纸篓：{}",
                     path.file_name().unwrap_or_default().to_string_lossy()
-                );
+                ));
                 self.selected_path = None;
                 self.reload(cx);
             }
-            Err(err) => self.status_line = err,
+            Err(err) => self.transient_notice = Some(err),
         }
         cx.notify();
     }
 
-    fn submit_input(&mut self, cx: &mut Context<Self>) {
+    fn restore_selected_trash(&mut self, cx: &mut Context<Self>) {
+        let Some(orig) = self.selected_path.clone() else {
+            return;
+        };
+        match files::restore_from_trash(&orig) {
+            Ok(p) => {
+                self.transient_notice = Some(format!(
+                    "已放回原处：{}",
+                    p.file_name().unwrap_or_default().to_string_lossy()
+                ));
+                self.selected_path = None;
+            }
+            Err(err) => self.transient_notice = Some(err),
+        }
+        self.reload(cx);
+        cx.notify();
+    }
+
+    fn begin_rename_selected(&mut self, cx: &mut Context<Self>) {
+        if let Some(sel) = self.selected_path.clone() {
+            self.modal_input = sel
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string();
+            self.input_mode = ActiveInput::Rename(sel);
+            cx.notify();
+        }
+    }
+
+    fn submit_modal(&mut self, cx: &mut Context<Self>) {
         let mode = self.input_mode.clone();
-        let text = self.input_text.trim().to_string();
+        let text = self.modal_input.trim().to_string();
         match mode {
             ActiveInput::NewFolder => {
                 if !text.is_empty() {
                     match files::create_folder(&self.current_dir, &text) {
                         Ok(created) => {
-                            self.status_line = format!("已新建文件夹: {text}");
+                            self.transient_notice = None;
                             self.selected_path = Some(created);
                         }
-                        Err(err) => self.status_line = err,
+                        Err(err) => self.transient_notice = Some(err),
                     }
                 }
                 self.input_mode = ActiveInput::None;
-                self.input_text.clear();
+                self.modal_input.clear();
                 self.reload(cx);
             }
             ActiveInput::Rename(orig) => {
@@ -190,67 +300,147 @@ impl FilesApp {
                                     previous: orig,
                                 });
                             }
-                            self.status_line = format!("已重命名为: {text}（Ctrl+Z 可撤销）");
+                            self.transient_notice = None;
                             self.selected_path = Some(renamed);
                         }
-                        Err(err) => self.status_line = err,
+                        Err(err) => self.transient_notice = Some(err),
                     }
                 }
                 self.input_mode = ActiveInput::None;
-                self.input_text.clear();
+                self.modal_input.clear();
                 self.reload(cx);
             }
-            ActiveInput::Filter | ActiveInput::None => {}
+            ActiveInput::Search | ActiveInput::None => {
+                self.input_mode = ActiveInput::None;
+            }
         }
         cx.notify();
     }
 
-    fn on_key_down(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    fn step_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if self.viewing_trash {
+            if self.trash_items.is_empty() {
+                return;
+            }
+            let cur = self
+                .selected_path
+                .as_ref()
+                .and_then(|sel| self.trash_items.iter().position(|t| &t.original_path == sel))
+                .unwrap_or(0);
+            let next = (cur as isize + delta).clamp(0, self.trash_items.len() as isize - 1) as usize;
+            self.selected_path = Some(self.trash_items[next].original_path.clone());
+            cx.notify();
+            return;
+        }
+        let list = self.visible_entries();
+        if list.is_empty() {
+            return;
+        }
+        let cur = self
+            .selected_path
+            .as_ref()
+            .and_then(|sel| list.iter().position(|e| &e.path == sel))
+            .unwrap_or(0);
+        let next = (cur as isize + delta).clamp(0, list.len() as isize - 1) as usize;
+        self.selected_path = Some(list[next].path.clone());
+        cx.notify();
+    }
+
+    fn activate_selected(&mut self, cx: &mut Context<Self>) {
+        let Some(sel) = self.selected_path.clone() else {
+            return;
+        };
+        if self.viewing_trash {
+            self.restore_selected_trash(cx);
+            return;
+        }
+        if sel.is_dir() {
+            self.navigate_to(sel, false, cx);
+        } else if let Err(err) = files::open_with_default_app(&sel) {
+            self.transient_notice = Some(err);
+            cx.notify();
+        }
+    }
+
+    fn on_key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = ev.keystroke.key.as_str();
-        if ev.keystroke.modifiers.control && key.eq_ignore_ascii_case("z") {
+        let ctrl = ev.keystroke.modifiers.control;
+        let shift = ev.keystroke.modifiers.shift;
+
+        if ctrl && (key.eq_ignore_ascii_case("w") || key.eq_ignore_ascii_case("q")) {
+            self.store.update(cx, |s, _| s.files_handle = None);
+            window.remove_window();
+            return;
+        }
+        if ctrl && key.eq_ignore_ascii_case("z") {
             self.perform_undo(cx);
             return;
         }
-        if self.input_mode != ActiveInput::None {
-            match key {
-                "escape" => {
-                    self.input_mode = ActiveInput::None;
-                    self.input_text.clear();
-                    cx.notify();
-                }
-                "enter" => self.submit_input(cx),
-                "backspace" => {
-                    self.input_text.pop();
-                    cx.notify();
-                }
-                _ => {
-                    if !ev.keystroke.modifiers.control
-                        && !ev.keystroke.modifiers.alt
-                        && let Some(ch) = ev.keystroke.key_char.as_deref()
-                        && !ch.chars().all(|c| c.is_control())
-                    {
-                        self.input_text.push_str(ch);
-                        cx.notify();
-                    }
-                }
-            }
+        if ctrl && key.eq_ignore_ascii_case("h") {
+            let store = self.store.clone();
+            store.update(cx, |s, cx| s.toggle_hidden_files(cx));
             return;
         }
-        match key {
-            "delete" => self.trash_selected(cx),
-            "f2" => {
-                if let Some(sel) = self.selected_path.clone() {
-                    self.input_text = sel
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .to_string();
-                    self.input_mode = ActiveInput::Rename(sel);
+        if ctrl && key.eq_ignore_ascii_case("f") {
+            self.input_mode = ActiveInput::Search;
+            cx.notify();
+            return;
+        }
+        if ctrl && shift && key.eq_ignore_ascii_case("n") && !self.viewing_trash {
+            self.input_mode = ActiveInput::NewFolder;
+            self.modal_input.clear();
+            cx.notify();
+            return;
+        }
+
+        match &self.input_mode {
+            ActiveInput::Search => match apply_text_key(&mut self.search_query, ev) {
+                KeyEditResult::Escape => {
+                    if !self.search_query.is_empty() {
+                        self.search_query.clear();
+                    } else {
+                        self.input_mode = ActiveInput::None;
+                    }
                     cx.notify();
                 }
+                KeyEditResult::Submit => {
+                    self.input_mode = ActiveInput::None;
+                    cx.notify();
+                }
+                KeyEditResult::Changed => cx.notify(),
+                KeyEditResult::Ignored => {}
+            },
+            ActiveInput::NewFolder | ActiveInput::Rename(_) => {
+                match apply_text_key(&mut self.modal_input, ev) {
+                    KeyEditResult::Escape => {
+                        self.input_mode = ActiveInput::None;
+                        self.modal_input.clear();
+                        cx.notify();
+                    }
+                    KeyEditResult::Submit => self.submit_modal(cx),
+                    KeyEditResult::Changed => cx.notify(),
+                    KeyEditResult::Ignored => {}
+                }
             }
-            "backspace" => self.go_up(cx),
-            _ => {}
+            ActiveInput::None => match key {
+                "/" => {
+                    self.input_mode = ActiveInput::Search;
+                    cx.notify();
+                }
+                "escape" if !self.search_query.is_empty() => {
+                    self.search_query.clear();
+                    cx.notify();
+                }
+                "up" => self.step_selection(-1, cx),
+                "down" => self.step_selection(1, cx),
+                "left" if self.view_mode == ViewMode::Icons => self.step_selection(-1, cx),
+                "right" if self.view_mode == ViewMode::Icons => self.step_selection(1, cx),
+                "enter" => self.activate_selected(cx),
+                "delete" if !self.viewing_trash => self.trash_selected(cx),
+                "f2" if !self.viewing_trash => self.begin_rename_selected(cx),
+                "backspace" => self.go_up(cx),
+                _ => {}
+            },
         }
     }
 }
@@ -265,11 +455,11 @@ pub fn open_files_app(
     store: Entity<ShellStore>,
     cx: &mut App,
 ) -> gpui::Task<anyhow::Result<gpui::WindowHandle<FilesApp>>> {
-    let bounds = Bounds::centered(None, size(px(900.0), px(580.0)), cx);
+    let bounds = Bounds::centered(None, size(px(960.0), px(600.0)), cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
-            title: Some(SharedString::from("Files · TandemOS")),
+            title: Some(SharedString::from("文件")),
             appears_transparent: true,
             traffic_light_position: None,
         }),
@@ -284,464 +474,1280 @@ pub fn open_files_app(
     })
 }
 
+impl FilesApp {
+    fn render_sidebar(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
+        let favorites: Vec<PlaceItem> = self
+            .places
+            .iter()
+            .filter(|p| p.section == PlaceSection::Favorites)
+            .cloned()
+            .collect();
+        let locations: Vec<PlaceItem> = self
+            .places
+            .iter()
+            .filter(|p| p.section == PlaceSection::Locations)
+            .cloned()
+            .collect();
+
+        let render_place = |place: PlaceItem, tokens: &ThemeTokens, cx: &mut Context<Self>| {
+            let active = if place.is_trash {
+                self.viewing_trash
+            } else {
+                !self.viewing_trash && self.current_dir == place.path
+            };
+            let path = place.path.clone();
+            let is_trash = place.is_trash;
+            let is_root = place.id == "root";
+            let badge = if is_trash && self.trash_count > 0 {
+                Some(self.trash_count.to_string())
+            } else {
+                None
+            };
+            let fg = if active {
+                tokens.accent_text
+            } else {
+                tokens.text_primary
+            };
+            let icon_tint = if active {
+                tokens.accent_text
+            } else if tokens.dark {
+                0x60A5FAFF
+            } else {
+                0x007AFFFF
+            };
+            let hover = tokens.pill_hover_bg;
+
+            div()
+                .id(place.id)
+                .px(px(9.0))
+                .py(px(6.5))
+                .rounded(px(9.0))
+                .bg(rgba(if active {
+                    tokens.accent_fill
+                } else {
+                    0x00000000
+                }))
+                .hover(move |s| s.bg(rgba(hover)))
+                .cursor_pointer()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.navigate_to(path.clone(), is_trash, cx);
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(sidebar_place_glyph(is_trash, is_root, icon_tint))
+                        .child(
+                            div()
+                                .text_size(px(12.5))
+                                .font_weight(if active {
+                                    FontWeight::MEDIUM
+                                } else {
+                                    FontWeight::NORMAL
+                                })
+                                .text_color(rgba(fg))
+                                .child(place.label),
+                        ),
+                )
+                .children(badge.map(|cnt| {
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(rgba(tokens.text_muted))
+                        .child(cnt)
+                }))
+        };
+
+        div()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(sidebar_section_title("个人收藏", tokens))
+                    .children(
+                        favorites
+                            .into_iter()
+                            .map(|p| render_place(p, tokens, cx)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(sidebar_section_title("位置", tokens))
+                    .children(
+                        locations
+                            .into_iter()
+                            .map(|p| render_place(p, tokens, cx)),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn render_toolbar(
+        &self,
+        show_hidden: bool,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let can_back = !self.back_stack.is_empty();
+        let can_fwd = !self.forward_stack.is_empty();
+        let has_selected = self.selected_path.is_some();
+        let undo_available = self.undo.available();
+        let search_focused = self.input_mode == ActiveInput::Search;
+        let has_query = !self.search_query.is_empty();
+        let store_hidden = self.store.clone();
+
+        let nav_pair = div()
+            .flex()
+            .items_center()
+            .rounded(px(8.0))
+            .bg(rgba(tokens.pill_inactive_bg))
+            .border_1()
+            .border_color(rgba(tokens.hairline))
+            .overflow_hidden()
+            .child(nav_arrow_btn(
+                "f-nav-back",
+                "‹",
+                can_back,
+                tokens,
+                cx.listener(|this, _, _, cx| this.go_back(cx)),
+            ))
+            .child(div().w(px(1.0)).h(px(16.0)).bg(rgba(tokens.hairline)))
+            .child(nav_arrow_btn(
+                "f-nav-fwd",
+                "›",
+                can_fwd,
+                tokens,
+                cx.listener(|this, _, _, cx| this.go_forward(cx)),
+            ));
+
+        let view_switcher = segmented_bar(
+            vec![
+                seg_tab(
+                    "f-view-list",
+                    "列表",
+                    self.view_mode == ViewMode::List,
+                    tokens,
+                    cx.listener(|this, _, _, cx| {
+                        this.view_mode = ViewMode::List;
+                        cx.notify();
+                    }),
+                )
+                .into_any_element(),
+                seg_tab(
+                    "f-view-icons",
+                    "图标",
+                    self.view_mode == ViewMode::Icons,
+                    tokens,
+                    cx.listener(|this, _, _, cx| {
+                        this.view_mode = ViewMode::Icons;
+                        cx.notify();
+                    }),
+                )
+                .into_any_element(),
+            ],
+            tokens,
+        );
+
+        let mut actions = div().flex().items_center().gap(px(6.0));
+        if self.viewing_trash {
+            if has_selected {
+                actions = actions.child(action_button(
+                    "f-restore-sel",
+                    "放回原处",
+                    true,
+                    tokens,
+                    cx.listener(|this, _, _, cx| this.restore_selected_trash(cx)),
+                ));
+            }
+        } else {
+            actions = actions.child(action_button(
+                "f-new-folder",
+                "新建文件夹",
+                false,
+                tokens,
+                cx.listener(|this, _, _, cx| {
+                    this.input_mode = ActiveInput::NewFolder;
+                    this.modal_input.clear();
+                    cx.notify();
+                }),
+            ));
+            if has_selected {
+                actions = actions
+                    .child(action_button(
+                        "f-rename",
+                        "重命名",
+                        false,
+                        tokens,
+                        cx.listener(|this, _, _, cx| this.begin_rename_selected(cx)),
+                    ))
+                    .child(action_button(
+                        "f-trash",
+                        "移至废纸篓",
+                        false,
+                        tokens,
+                        cx.listener(|this, _, _, cx| this.trash_selected(cx)),
+                    ));
+            }
+        }
+        if undo_available {
+            actions = actions.child(action_button(
+                "f-undo",
+                "撤销",
+                false,
+                tokens,
+                cx.listener(|this, _, _, cx| this.perform_undo(cx)),
+            ));
+        }
+
+        let search_border = if search_focused {
+            if tokens.dark { 0x0A84FFAA } else { 0x007AFF88 }
+        } else {
+            tokens.hairline
+        };
+
+        let search_box = div()
+            .id("f-search-field")
+            .w(px(172.0))
+            .h(px(28.0))
+            .px(px(10.0))
+            .rounded(px(8.0))
+            .bg(rgba(tokens.pill_inactive_bg))
+            .border_1()
+            .border_color(rgba(search_border))
+            .cursor_pointer()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(6.0))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.input_mode = ActiveInput::Search;
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .flex()
+                    .items_center()
+                    .text_size(px(12.0))
+                    .text_color(rgba(if has_query || search_focused {
+                        tokens.text_primary
+                    } else {
+                        tokens.text_muted
+                    }))
+                    .child(if has_query {
+                        self.search_query.clone()
+                    } else if search_focused {
+                        String::new()
+                    } else {
+                        "搜索".to_string()
+                    })
+                    .when(search_focused, |el| {
+                        el.child(
+                            div()
+                                .ml(px(1.0))
+                                .w(px(1.5))
+                                .h(px(13.0))
+                                .bg(rgba(if tokens.dark { 0x0A84FFFF } else { 0x007AFFFF })),
+                        )
+                    }),
+            )
+            .children(has_query.then(|| {
+                div()
+                    .id("f-search-clear")
+                    .px(px(3.0))
+                    .text_size(px(12.0))
+                    .text_color(rgba(tokens.text_muted))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.search_query.clear();
+                        cx.notify();
+                    }))
+                    .child("×")
+            }));
+
+        let hidden_pill = div()
+            .id("f-toggle-hidden")
+            .px(px(7.5))
+            .h(px(28.0))
+            .rounded(px(8.0))
+            .bg(rgba(if show_hidden {
+                tokens.accent_fill
+            } else {
+                tokens.pill_inactive_bg
+            }))
+            .border_1()
+            .border_color(rgba(tokens.hairline))
+            .hover(|s| s.bg(rgba(tokens.pill_hover_bg)))
+            .cursor_pointer()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(11.5))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(rgba(if show_hidden {
+                tokens.accent_text
+            } else {
+                tokens.text_muted
+            }))
+            .on_click(move |_, _, cx| {
+                store_hidden.update(cx, |s, cx| s.toggle_hidden_files(cx));
+            })
+            .child(".*");
+
+        div()
+            .w_full()
+            .h(px(44.0))
+            .flex_shrink_0()
+            .px(px(14.0))
+            .border_b_1()
+            .border_color(rgba(tokens.hairline))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(10.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(nav_pair)
+                    .when(!self.viewing_trash, |el| el.child(view_switcher))
+                    .child(actions),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(hidden_pill)
+                    .when(!self.viewing_trash, |el| el.child(search_box)),
+            )
+            .into_any_element()
+    }
+
+    fn render_inline_editor(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let label = match &self.input_mode {
+            ActiveInput::NewFolder => "新建文件夹",
+            ActiveInput::Rename(_) => "重命名",
+            ActiveInput::None | ActiveInput::Search => return None,
+        };
+        let field_bg = if tokens.dark { 0x0E1320FF } else { 0xFFFFFFFF };
+        let caret_col = if tokens.dark { 0x0A84FFFF } else { 0x007AFFFF };
+
+        Some(
+            div()
+                .w_full()
+                .flex_shrink_0()
+                .px(px(16.0))
+                .py(px(8.0))
+                .bg(rgba(tokens.widget_bg))
+                .border_b_1()
+                .border_color(rgba(tokens.hairline))
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgba(tokens.text_secondary))
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .w(px(260.0))
+                        .h(px(28.0))
+                        .px(px(10.0))
+                        .rounded(px(7.0))
+                        .bg(rgba(field_bg))
+                        .border_1()
+                        .border_color(rgba(caret_col))
+                        .flex()
+                        .items_center()
+                        .text_size(px(12.5))
+                        .text_color(rgba(tokens.text_primary))
+                        .child(self.modal_input.clone())
+                        .child(div().ml(px(1.0)).w(px(1.5)).h(px(14.0)).bg(rgba(caret_col))),
+                )
+                .child(action_button(
+                    "f-modal-ok",
+                    "确定",
+                    true,
+                    tokens,
+                    cx.listener(|this, _, _, cx| this.submit_modal(cx)),
+                ))
+                .child(action_button(
+                    "f-modal-cancel",
+                    "取消",
+                    false,
+                    tokens,
+                    cx.listener(|this, _, _, cx| {
+                        this.input_mode = ActiveInput::None;
+                        this.modal_input.clear();
+                        cx.notify();
+                    }),
+                ))
+                .into_any_element(),
+        )
+    }
+
+    fn render_list_view(
+        &self,
+        entries: Vec<FileEntry>,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let sort_arrow = |field: FileSortField| -> &'static str {
+            if self.sort_field != field {
+                ""
+            } else if self.sort_ascending {
+                " ↑"
+            } else {
+                " ↓"
+            }
+        };
+
+        let col_hdr = |id: &'static str,
+                       title: &str,
+                       field: FileSortField,
+                       width: Option<f32>,
+                       align_right: bool,
+                       cx: &mut Context<Self>| {
+            let active = self.sort_field == field;
+            let text = format!("{title}{}", sort_arrow(field));
+            let base = div()
+                .id(id)
+                .cursor_pointer()
+                .flex()
+                .items_center()
+                .when(align_right, |el| el.justify_end())
+                .text_size(px(11.5))
+                .font_weight(if active {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::MEDIUM
+                })
+                .text_color(rgba(if active {
+                    tokens.text_primary
+                } else {
+                    tokens.text_muted
+                }))
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_sort(field, cx)))
+                .child(text);
+            if let Some(w) = width {
+                base.w(px(w)).flex_shrink_0()
+            } else {
+                base.flex_1().min_w_0()
+            }
+        };
+
+        let header = div()
+            .w_full()
+            .h(px(28.0))
+            .flex_shrink_0()
+            .px(px(16.0))
+            .border_b_1()
+            .border_color(rgba(tokens.hairline))
+            .flex()
+            .items_center()
+            .gap(px(12.0))
+            .child(col_hdr("f-col-name", "名称", FileSortField::Name, None, false, cx))
+            .child(col_hdr(
+                "f-col-mod",
+                "修改日期",
+                FileSortField::Modified,
+                Some(132.0),
+                false,
+                cx,
+            ))
+            .child(col_hdr(
+                "f-col-size",
+                "大小",
+                FileSortField::Size,
+                Some(84.0),
+                true,
+                cx,
+            ))
+            .child(col_hdr(
+                "f-col-kind",
+                "种类",
+                FileSortField::Kind,
+                Some(104.0),
+                false,
+                cx,
+            ));
+
+        if entries.is_empty() {
+            return div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(header)
+                .child(render_empty_message(
+                    if self.search_query.is_empty() {
+                        "此文件夹为空"
+                    } else {
+                        "无匹配项目"
+                    },
+                    tokens,
+                ))
+                .into_any_element();
+        }
+
+        let zebra_tint = if tokens.dark {
+            0xFFFFFF06
+        } else {
+            0x0F172A05
+        };
+
+        let rows: Vec<AnyElement> = entries
+            .into_iter()
+            .enumerate()
+            .map(|(idx, entry)| {
+                let is_sel = self.selected_path.as_ref() == Some(&entry.path);
+                let path_click = entry.path.clone();
+                let is_dir = entry.is_dir;
+                let cat = entry.category();
+                let size_str = entry.size_label();
+                let mod_str = entry.modified_label();
+                let kind_str = entry.kind_label();
+
+                let row_bg = if is_sel {
+                    tokens.accent_fill
+                } else if idx % 2 == 1 {
+                    zebra_tint
+                } else {
+                    0x00000000
+                };
+                let primary_fg = if is_sel {
+                    tokens.accent_text
+                } else {
+                    tokens.text_primary
+                };
+                let secondary_fg = if is_sel {
+                    tokens.accent_text
+                } else {
+                    tokens.text_muted
+                };
+
+                div()
+                    .id(("file-list-row", idx))
+                    .w_full()
+                    .h(px(30.0))
+                    .flex_shrink_0()
+                    .px(px(16.0))
+                    .bg(rgba(row_bg))
+                    .hover(|s| s.bg(rgba(tokens.pill_hover_bg)))
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.0))
+                    .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                        this.transient_notice = None;
+                        if ev.click_count() >= 2 {
+                            if is_dir {
+                                this.navigate_to(path_click.clone(), false, cx);
+                            } else if let Err(err) = files::open_with_default_app(&path_click) {
+                                this.transient_notice = Some(err);
+                                cx.notify();
+                            }
+                        } else {
+                            this.selected_path = Some(path_click.clone());
+                            cx.notify();
+                        }
+                    }))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap(px(9.0))
+                            .child(mini_entry_icon(cat, tokens))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .text_size(px(12.5))
+                                    .text_color(rgba(primary_fg))
+                                    .child(entry.name),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w(px(132.0))
+                            .flex_shrink_0()
+                            .text_size(px(11.5))
+                            .text_color(rgba(secondary_fg))
+                            .child(mod_str),
+                    )
+                    .child(
+                        div()
+                            .w(px(84.0))
+                            .flex_shrink_0()
+                            .flex()
+                            .justify_end()
+                            .text_size(px(11.5))
+                            .text_color(rgba(secondary_fg))
+                            .child(size_str),
+                    )
+                    .child(
+                        div()
+                            .w(px(104.0))
+                            .flex_shrink_0()
+                            .overflow_hidden()
+                            .text_size(px(11.5))
+                            .text_color(rgba(secondary_fg))
+                            .child(kind_str),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(header)
+            .child(
+                div()
+                    .id("files-list-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(div().w_full().flex_shrink_0().flex().flex_col().children(rows)),
+            )
+            .into_any_element()
+    }
+
+    fn render_icon_grid_view(
+        &self,
+        entries: Vec<FileEntry>,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if entries.is_empty() {
+            return render_empty_message(
+                if self.search_query.is_empty() {
+                    "此文件夹为空"
+                } else {
+                    "无匹配项目"
+                },
+                tokens,
+            );
+        }
+
+        const COLS: usize = 5;
+        let grid_rows: Vec<AnyElement> = entries
+            .chunks(COLS)
+            .enumerate()
+            .map(|(row_idx, chunk)| {
+                let mut row = div().w_full().flex_shrink_0().flex().gap(px(10.0)).children(
+                    chunk.iter().enumerate().map(|(col_idx, entry)| {
+                        let idx = row_idx * COLS + col_idx;
+                        let is_sel = self.selected_path.as_ref() == Some(&entry.path);
+                        let path_click = entry.path.clone();
+                        let is_dir = entry.is_dir;
+                        let cat = entry.category();
+                        let ext_hint = entry.extension.to_ascii_uppercase();
+
+                        div()
+                            .id(("file-grid-tile", idx))
+                            .flex_1()
+                            .min_w_0()
+                            .py(px(12.0))
+                            .px(px(8.0))
+                            .rounded(px(11.0))
+                            .bg(rgba(if is_sel {
+                                tokens.accent_fill
+                            } else {
+                                0x00000000
+                            }))
+                            .hover(|s| s.bg(rgba(tokens.pill_hover_bg)))
+                            .cursor_pointer()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap(px(7.0))
+                            .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                                this.transient_notice = None;
+                                if ev.click_count() >= 2 {
+                                    if is_dir {
+                                        this.navigate_to(path_click.clone(), false, cx);
+                                    } else if let Err(err) = files::open_with_default_app(&path_click)
+                                    {
+                                        this.transient_notice = Some(err);
+                                        cx.notify();
+                                    }
+                                } else {
+                                    this.selected_path = Some(path_click.clone());
+                                    cx.notify();
+                                }
+                            }))
+                            .child(large_entry_icon(cat, &ext_hint, tokens))
+                            .child(
+                                div()
+                                    .max_w_full()
+                                    .px(px(4.0))
+                                    .overflow_hidden()
+                                    .text_size(px(12.0))
+                                    .text_color(rgba(if is_sel {
+                                        tokens.accent_text
+                                    } else {
+                                        tokens.text_primary
+                                    }))
+                                    .child(truncate_middle(&entry.name, 18)),
+                            )
+                    }),
+                );
+                for _ in chunk.len()..COLS {
+                    row = row.child(div().flex_1().min_w_0());
+                }
+                row.into_any_element()
+            })
+            .collect();
+
+        div()
+            .id("files-grid-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p(px(16.0))
+            .child(
+                div()
+                    .w_full()
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .children(grid_rows),
+            )
+            .into_any_element()
+    }
+
+    fn render_trash_view(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
+        if self.trash_items.is_empty() {
+            return render_empty_message("废纸篓为空", tokens);
+        }
+
+        let rows: Vec<AnyElement> = self
+            .trash_items
+            .iter()
+            .enumerate()
+            .map(|(idx, item)| {
+                let orig = item.original_path.clone();
+                let orig_restore = item.original_path.clone();
+                let is_sel = self.selected_path.as_ref() == Some(&item.original_path);
+                let parent_display = item
+                    .original_path
+                    .parent()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default();
+
+                div()
+                    .id(("trash-row", idx))
+                    .w_full()
+                    .flex_shrink_0()
+                    .px(px(16.0))
+                    .py(px(9.0))
+                    .border_b_1()
+                    .border_color(rgba(tokens.hairline))
+                    .bg(rgba(if is_sel {
+                        tokens.accent_fill
+                    } else {
+                        0x00000000
+                    }))
+                    .hover(|s| s.bg(rgba(tokens.pill_hover_bg)))
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.0))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.selected_path = Some(orig.clone());
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgba(if is_sel {
+                                        tokens.accent_text
+                                    } else {
+                                        tokens.text_primary
+                                    }))
+                                    .child(item.trash_name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(rgba(tokens.text_muted))
+                                    .overflow_hidden()
+                                    .child(parent_display),
+                            ),
+                    )
+                    .child(action_button(
+                        ("trash-putback", idx),
+                        "放回原处",
+                        false,
+                        tokens,
+                        cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            match files::restore_from_trash(&orig_restore) {
+                                Ok(p) => {
+                                    this.transient_notice = Some(format!(
+                                        "已放回原处：{}",
+                                        p.file_name().unwrap_or_default().to_string_lossy()
+                                    ));
+                                    if this.selected_path.as_ref() == Some(&orig_restore) {
+                                        this.selected_path = None;
+                                    }
+                                }
+                                Err(err) => this.transient_notice = Some(err),
+                            }
+                            this.reload(cx);
+                            cx.notify();
+                        }),
+                    ))
+                    .into_any_element()
+            })
+            .collect();
+
+        div()
+            .id("files-trash-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .child(div().w_full().flex_shrink_0().flex().flex_col().children(rows))
+            .into_any_element()
+    }
+
+    fn render_path_footer(
+        &self,
+        visible_count: usize,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let left_crumbs: AnyElement = if self.viewing_trash {
+            div()
+                .text_size(px(11.0))
+                .text_color(rgba(tokens.text_muted))
+                .child("废纸篓")
+                .into_any_element()
+        } else {
+            let crumbs = files::path_breadcrumbs(&self.current_dir, &files::home_dir());
+            let total = crumbs.len();
+            let mut bar = div().flex().items_center().gap(px(4.0)).overflow_hidden();
+            for (idx, (label, target)) in crumbs.into_iter().enumerate() {
+                if idx > 0 {
+                    bar = bar.child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(rgba(tokens.text_muted))
+                            .child("›"),
+                    );
+                }
+                let is_last = idx + 1 == total;
+                bar = bar.child(
+                    div()
+                        .id(("f-crumb", idx))
+                        .px(px(4.0))
+                        .py(px(1.5))
+                        .rounded(px(5.0))
+                        .hover(|s| s.bg(rgba(tokens.pill_hover_bg)))
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.navigate_to(target.clone(), false, cx);
+                        }))
+                        .child(
+                            div()
+                                .w(px(8.0))
+                                .h(px(6.5))
+                                .rounded(px(1.8))
+                                .bg(rgba(if tokens.dark { 0x60A5FACC } else { 0x3B9EFFCC })),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .font_weight(if is_last {
+                                    FontWeight::MEDIUM
+                                } else {
+                                    FontWeight::NORMAL
+                                })
+                                .text_color(rgba(if is_last {
+                                    tokens.text_primary
+                                } else {
+                                    tokens.text_secondary
+                                }))
+                                .child(label),
+                        ),
+                );
+            }
+            bar.into_any_element()
+        };
+
+        let right_summary = if let Some(notice) = &self.transient_notice {
+            notice.clone()
+        } else if self.selected_path.is_some() {
+            format!("已选定 1 项，共 {visible_count} 项")
+        } else {
+            format!("{visible_count} 项")
+        };
+
+        div()
+            .w_full()
+            .h(px(26.0))
+            .flex_shrink_0()
+            .px(px(14.0))
+            .border_t_1()
+            .border_color(rgba(tokens.hairline))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(12.0))
+            .child(left_crumbs)
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(11.0))
+                    .text_color(rgba(tokens.text_muted))
+                    .child(right_summary),
+            )
+            .into_any_element()
+    }
+}
+
 impl Render for FilesApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.store.read(cx);
         let tokens = state.tokens();
         let controls_style = state.window_controls_style();
         let show_hidden = state.settings.show_hidden_files;
-
-        // Submit compositor-level NATIVE_FROST glass behind top titlebar + left sidebar
-        glass_util::submit_split_window_frost(window, WINDOW_HEADER_HEIGHT, 196.0, &tokens);
-
-        let canvas_bg = rgba(tokens.window_canvas_bg);
-        let sidebar_bg = rgba(glass_util::compositor_overlay_tint(
-            tokens.sidebar_frost.tint_rgba,
-            true,
-        ));
         let store_close = self.store.clone();
-        let store_hidden = self.store.clone();
 
-        let filter_needle = if self.input_mode == ActiveInput::Filter {
-            self.input_text.trim().to_ascii_lowercase()
+        let header_title =
+            files::display_folder_title(&self.current_dir, self.viewing_trash, &self.places);
+        let visible = self.visible_entries();
+        let visible_count = if self.viewing_trash {
+            self.trash_items.len()
         } else {
-            String::new()
+            visible.len()
         };
-        let visible_entries: Vec<FileEntry> = self
-            .entries
-            .iter()
-            .filter(|e| {
-                filter_needle.is_empty()
-                    || e.name.to_ascii_lowercase().contains(&filter_needle)
-            })
-            .take(80)
-            .cloned()
-            .collect();
 
-        let header_title = if self.viewing_trash {
-            "Files · 废纸篓".to_string()
+        let sidebar = self.render_sidebar(&tokens, cx);
+        let toolbar = self.render_toolbar(show_hidden, &tokens, cx);
+        let inline_editor = self.render_inline_editor(&tokens, cx);
+        let content = if self.viewing_trash {
+            self.render_trash_view(&tokens, cx)
         } else {
-            format!(
-                "Files · {}",
-                self.current_dir
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("/")
-            )
+            match self.view_mode {
+                ViewMode::List => self.render_list_view(visible, &tokens, cx),
+                ViewMode::Icons => self.render_icon_grid_view(visible, &tokens, cx),
+            }
         };
-        let undo_available = self.undo.available();
-        let undo_label = self.undo.label();
-        let has_selected = self.selected_path.is_some();
+        let footer = self.render_path_footer(visible_count, &tokens, cx);
 
-        div()
-            .relative()
-            .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(Self::on_key_down))
+        let main_body = div()
             .size_full()
-            .rounded(px(tokens.window_radius))
-            .border_1()
-            .border_color(rgba(glass_util::glass_outer_border(tokens.dark)))
-            .overflow_hidden()
             .flex()
             .flex_col()
-            .text_color(rgba(tokens.text_primary))
-            // Independent full-width V4 Window Header across the entire top
-            .child(
-                div()
-                    .w_full()
-                    .bg(sidebar_bg)
-                    .border_b_1()
-                    .border_color(rgba(tokens.hairline))
-                    .child(window_header(
-                        "files-hdr",
-                        header_title,
-                        controls_style,
-                        &tokens,
-                        move |_, window, cx| {
-                            store_close.update(cx, |s, _| s.files_handle = None);
-                            window.remove_window();
-                        },
-                    )),
-            )
-            // Left-right split body below the top titlebar
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    // Left frosted Places sidebar
-                    .child(
-                        div()
-                            .w(px(196.0))
-                            .h_full()
-                            .bg(sidebar_bg)
-                            .border_r_1()
-                            .border_color(rgba(tokens.hairline))
-                            .px(px(12.0))
-                            .py(px(10.0))
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.0))
-                            .child(
-                                div()
-                                    .px(px(8.0))
-                                    .pb(px(4.0))
-                                    .text_size(px(11.0))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgba(tokens.text_muted))
-                                    .child("位置"),
-                            )
-                            .children(self.places.clone().into_iter().map(|place| {
-                                let active = if place.is_trash {
-                                    self.viewing_trash
-                                } else {
-                                    !self.viewing_trash && self.current_dir == place.path
-                                };
-                                let path = place.path.clone();
-                                let is_trash = place.is_trash;
-                                div()
-                                    .id(place.id)
-                                    .px(px(10.0))
-                                    .py(px(7.0))
-                                    .rounded(px(10.0))
-                                    .bg(rgba(if active {
-                                        tokens.accent_fill
-                                    } else {
-                                        0x00000000
-                                    }))
-                                    .text_color(rgba(if active {
-                                        tokens.accent_text
-                                    } else {
-                                        tokens.text_secondary
-                                    }))
-                                    .hover(|s| s.bg(rgba(tokens.pill_hover_bg)))
-                                    .cursor_pointer()
-                                    .text_size(px(12.5))
-                                    .font_weight(if active {
-                                        gpui::FontWeight::MEDIUM
-                                    } else {
-                                        gpui::FontWeight::NORMAL
-                                    })
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.navigate_to(path.clone(), is_trash, cx);
-                                    }))
-                                    .child(place.label)
-                            })),
-                    )
-                    // Main content area
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .bg(canvas_bg)
-                            .flex()
-                            .flex_col()
-                            // Toolbar
-                            .child(
-                                div()
-                                    .px(px(14.0))
-                                    .py(px(8.0))
-                                    .border_b_1()
-                                    .border_color(rgba(tokens.hairline))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(8.0))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.0))
-                                    .child(tool_btn("f-back", "←", &tokens, cx.listener(|this, _, _, cx| this.go_back(cx))))
-                                    .child(tool_btn("f-up", "↑", &tokens, cx.listener(|this, _, _, cx| this.go_up(cx))))
-                                    .child(
-                                        div()
-                                            .px(px(8.0))
-                                            .text_size(px(11.5))
-                                            .text_color(rgba(tokens.text_muted))
-                                            .child(if self.viewing_trash {
-                                                "trash:///".to_string()
-                                            } else {
-                                                self.current_dir.display().to_string()
-                                            }),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.0))
-                                    .child(tool_btn(
-                                        "f-filter",
-                                        "筛选",
-                                        &tokens,
-                                        cx.listener(|this, _, _, cx| {
-                                            this.input_mode = ActiveInput::Filter;
-                                            this.input_text.clear();
-                                            cx.notify();
-                                        }),
-                                    ))
-                                    .children((!self.viewing_trash).then(|| {
-                                        tool_btn(
-                                            "f-newdir",
-                                            "+ 文件夹",
-                                            &tokens,
-                                            cx.listener(|this, _, _, cx| {
-                                                this.input_mode = ActiveInput::NewFolder;
-                                                this.input_text.clear();
-                                                cx.notify();
-                                            }),
-                                        )
-                                    }))
-                                    .children((!self.viewing_trash && has_selected).then(|| {
-                                        tool_btn(
-                                            "f-rename",
-                                            "重命名",
-                                            &tokens,
-                                            cx.listener(|this, _, _, cx| {
-                                                if let Some(sel) = this.selected_path.clone() {
-                                                    this.input_text = sel
-                                                        .file_name()
-                                                        .unwrap_or_default()
-                                                        .to_string_lossy()
-                                                        .to_string();
-                                                    this.input_mode = ActiveInput::Rename(sel);
-                                                    cx.notify();
-                                                }
-                                            }),
-                                        )
-                                    }))
-                                    .children((!self.viewing_trash && has_selected).then(|| {
-                                        tool_btn(
-                                            "f-trash",
-                                            "移至废纸篓",
-                                            &tokens,
-                                            cx.listener(|this, _, _, cx| this.trash_selected(cx)),
-                                        )
-                                    }))
-                                    .children(undo_available.then(|| {
-                                        tool_btn(
-                                            "f-undo",
-                                            undo_label,
-                                            &tokens,
-                                            cx.listener(|this, _, _, cx| this.perform_undo(cx)),
-                                        )
-                                    }))
-                                    .child(tool_btn(
-                                        "f-hidden",
-                                        if show_hidden { "隐藏.*" } else { "显示.*" },
-                                        &tokens,
-                                        move |_, _, cx| {
-                                            store_hidden.update(cx, |s, cx| s.toggle_hidden_files(cx));
-                                        },
-                                    )),
-                            ),
-                    )
-                    // Inline prompt bar (Filter / New Folder / Rename)
-                    .children((self.input_mode != ActiveInput::None).then(|| {
-                        let prompt = match &self.input_mode {
-                            ActiveInput::Filter => "实时筛选当前目录：",
-                            ActiveInput::NewFolder => "新建文件夹名称（Enter 确认 / Esc 取消）：",
-                            ActiveInput::Rename(_) => "输入新名称（Enter 确认 / Esc 取消）：",
-                            ActiveInput::None => "",
-                        };
-                        div()
-                            .px(px(14.0))
-                            .py(px(7.0))
-                            .bg(rgba(tokens.card_glass.tint_rgba))
-                            .border_b_1()
-                            .border_color(rgba(tokens.hairline))
-                            .flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .text_size(px(12.0))
-                            .child(div().text_color(rgba(tokens.text_muted)).child(prompt))
-                            .child(
-                                div()
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .child(format!("{}▏", self.input_text)),
-                            )
-                    }))
-                    // File / Trash listing
-                    .child(if self.viewing_trash {
-                        div()
-                            .flex_1()
-                            .p(px(10.0))
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.0))
-                            .overflow_hidden()
-                            .children(self.trash_items.clone().into_iter().enumerate().map(|(i, item)| {
-                                let orig = item.original_path.clone();
-                                div()
-                                    .id(("trash-row", i))
-                                    .px(px(12.0))
-                                    .py(px(8.0))
-                                    .rounded(px(10.0))
-                                    .hover(|s| s.bg(rgba(tokens.pill_hover_bg)))
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_col()
-                                            .child(div().text_size(px(12.5)).child(item.trash_name))
-                                            .child(
-                                                div()
-                                                    .text_size(px(11.0))
-                                                    .text_color(rgba(tokens.text_muted))
-                                                    .child(orig.display().to_string()),
-                                            ),
-                                    )
-                                    .child(tool_btn(
-                                        "trash-restore",
-                                        "还原",
-                                        &tokens,
-                                        cx.listener(move |this, _, _, cx| {
-                                            match files::restore_from_trash(&orig) {
-                                                Ok(p) => {
-                                                    this.status_line =
-                                                        format!("已还原: {}", p.display())
-                                                }
-                                                Err(err) => this.status_line = err,
-                                            }
-                                            this.reload(cx);
-                                            cx.notify();
-                                        }),
-                                    ))
-                            }))
-                    } else {
-                        div()
-                            .flex_1()
-                            .p(px(10.0))
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.0))
-                            .overflow_hidden()
-                            .children(visible_entries.into_iter().enumerate().map(|(i, entry)| {
-                                let is_sel = self.selected_path.as_ref() == Some(&entry.path);
-                                let path_click = entry.path.clone();
-                                let is_dir = entry.is_dir;
-                                let tag = if is_dir { "DIR" } else { "FILE" };
-                                div()
-                                    .id(("file-row", i))
-                                    .px(px(10.0))
-                                    .py(px(6.5))
-                                    .rounded(px(9.0))
-                                    .bg(rgba(if is_sel {
-                                        tokens.accent_fill
-                                    } else {
-                                        0x00000000
-                                    }))
-                                    .hover(|s| s.bg(rgba(tokens.pill_hover_bg)))
-                                    .cursor_pointer()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
-                                        if ev.click_count() >= 2 {
-                                            if is_dir {
-                                                this.navigate_to(path_click.clone(), false, cx);
-                                            } else if let Err(err) =
-                                                files::open_with_default_app(&path_click)
-                                            {
-                                                this.status_line = err;
-                                                cx.notify();
-                                            }
-                                        } else {
-                                            this.selected_path = Some(path_click.clone());
-                                            cx.notify();
-                                        }
-                                    }))
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(8.0))
-                                            .child(
-                                                div()
-                                                    .px(px(5.0))
-                                                    .py(px(1.5))
-                                                    .rounded(px(5.0))
-                                                    .bg(rgba(tokens.pill_inactive_bg))
-                                                    .text_size(px(9.5))
-                                                    .text_color(rgba(if is_sel {
-                                                        tokens.accent_text
-                                                    } else {
-                                                        tokens.text_muted
-                                                    }))
-                                                    .child(tag),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_size(px(12.5))
-                                                    .text_color(rgba(if is_sel {
-                                                        tokens.accent_text
-                                                    } else {
-                                                        tokens.text_primary
-                                                    }))
-                                                    .child(entry.name.clone()),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(11.0))
-                                            .text_color(rgba(if is_sel {
-                                                tokens.accent_text
-                                            } else {
-                                                tokens.text_muted
-                                            }))
-                                            .child(entry.size_label()),
-                                    )
-                            }))
-                    })
-                    // Status footer
-                    .child(
-                        div()
-                            .px(px(14.0))
-                            .py(px(6.0))
-                            .border_t_1()
-                            .border_color(rgba(tokens.hairline))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .text_size(px(11.0))
-                            .text_color(rgba(tokens.text_muted))
-                            .child(if self.status_line.is_empty() {
-                                format!("共 {} 项 · 双击进入/打开 · F2 重命名 · Del 进废纸篓 · Ctrl+Z 撤销", self.entries.len())
-                            } else {
-                                self.status_line.clone()
-                            }),
-                    ),
-                    ),
-            )
-            .children(window_resize_handles("files"))
+            .child(toolbar)
+            .children(inline_editor)
+            .child(content)
+            .child(footer)
+            .into_any_element();
+
+        app_shell_layout(
+            window,
+            "files",
+            header_title,
+            "",
+            188.0,
+            controls_style,
+            &tokens,
+            sidebar,
+            main_body,
+            move |_, window, cx| {
+                store_close.update(cx, |s, _| s.files_handle = None);
+                window.remove_window();
+            },
+        )
+        .track_focus(&self.focus_handle)
+        .on_key_down(cx.listener(Self::on_key_down))
     }
 }
 
-fn tool_btn<F>(
-    id: &'static str,
-    label: &'static str,
-    tokens: &tandem_core::theme::ThemeTokens,
+fn sidebar_section_title(title: &'static str, tokens: &ThemeTokens) -> Div {
+    div()
+        .px(px(9.0))
+        .pb(px(2.0))
+        .text_size(px(11.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgba(tokens.text_muted))
+        .child(title)
+}
+
+fn sidebar_place_glyph(is_trash: bool, is_root: bool, tint: u32) -> Div {
+    if is_trash {
+        return div()
+            .w(px(13.0))
+            .h(px(13.0))
+            .rounded(px(3.0))
+            .border_1()
+            .border_color(rgba(tint))
+            .flex()
+            .items_start()
+            .justify_center()
+            .child(div().mt(px(1.5)).w(px(7.0)).h(px(1.5)).bg(rgba(tint)));
+    }
+    if is_root {
+        return div()
+            .w(px(13.0))
+            .h(px(11.0))
+            .rounded(px(2.5))
+            .border_1()
+            .border_color(rgba(tint))
+            .flex()
+            .items_end()
+            .justify_end()
+            .p(px(1.5))
+            .child(div().w(px(2.5)).h(px(2.5)).rounded_full().bg(rgba(tint)));
+    }
+    div()
+        .w(px(14.0))
+        .h(px(11.5))
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .w(px(6.0))
+                .h(px(2.5))
+                .rounded_t(px(1.5))
+                .bg(rgba(tint)),
+        )
+        .child(
+            div()
+                .w(px(14.0))
+                .h(px(9.0))
+                .rounded(px(2.2))
+                .bg(rgba(tint)),
+        )
+}
+
+fn nav_arrow_btn<F>(
+    id: impl Into<ElementId>,
+    glyph: &'static str,
+    enabled: bool,
+    tokens: &ThemeTokens,
     on_click: F,
 ) -> impl IntoElement
 where
-    F: Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+    F: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 {
+    let fg = if enabled {
+        tokens.text_primary
+    } else {
+        tokens.text_muted
+    };
     div()
         .id(id)
-        .px(px(9.0))
-        .py(px(4.0))
-        .rounded(px(8.0))
-        .bg(rgba(tokens.pill_inactive_bg))
-        .hover(|s| s.bg(rgba(tokens.pill_hover_bg)))
+        .w(px(27.0))
+        .h(px(26.0))
+        .when(enabled, |el| {
+            el.cursor_pointer()
+                .hover(|s| s.bg(rgba(tokens.pill_hover_bg)))
+                .on_click(on_click)
+        })
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(px(14.0))
+        .text_color(rgba(fg))
+        .child(glyph)
+}
+
+fn category_accent(cat: FileCategory, dark: bool) -> u32 {
+    match cat {
+        FileCategory::Folder => {
+            if dark {
+                0x56A8F5FF
+            } else {
+                0x3694F2FF
+            }
+        }
+        FileCategory::Code => 0x0EA5E9FF,
+        FileCategory::Document => 0x64748BFF,
+        FileCategory::Pdf => 0xE11D48FF,
+        FileCategory::Image => 0x8B5CF6FF,
+        FileCategory::Video => 0x7C3AEDFF,
+        FileCategory::Audio => 0xEC4899FF,
+        FileCategory::Archive => 0xD97706FF,
+        FileCategory::Config => 0x0D9488FF,
+        FileCategory::Other => 0x94A3B8FF,
+    }
+}
+
+/// Crisp 16x14 geometric Finder icon for List View (sky-blue folder or porcelain sheet).
+fn mini_entry_icon(cat: FileCategory, tokens: &ThemeTokens) -> Div {
+    let accent = category_accent(cat, tokens.dark);
+    if cat == FileCategory::Folder {
+        let tab_col = if tokens.dark { 0x3B82F6FF } else { 0x2B7DE9FF };
+        return div()
+            .w(px(16.0))
+            .h(px(13.0))
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .w(px(7.0))
+                    .h(px(2.5))
+                    .rounded_t(px(1.5))
+                    .bg(rgba(tab_col)),
+            )
+            .child(
+                div()
+                    .w(px(16.0))
+                    .h(px(10.5))
+                    .rounded(px(2.4))
+                    .bg(rgba(accent)),
+            );
+    }
+
+    let paper = if tokens.dark { 0x1E2638FF } else { 0xFFFFFFFF };
+    let border = if tokens.dark { 0xFFFFFF2A } else { 0x0F172A26 };
+    div()
+        .w(px(13.0))
+        .h(px(15.5))
+        .flex_shrink_0()
+        .rounded(px(2.5))
+        .bg(rgba(paper))
         .border_1()
-        .border_color(rgba(tokens.hairline))
-        .cursor_pointer()
-        .text_size(px(11.5))
-        .text_color(rgba(tokens.text_primary))
-        .on_click(on_click)
-        .child(label)
+        .border_color(rgba(border))
+        .flex()
+        .items_start()
+        .justify_end()
+        .p(px(1.5))
+        .child(div().w(px(3.5)).h(px(3.5)).rounded(px(1.0)).bg(rgba(accent)))
+}
+
+/// Dimensional 52x42 Finder icon for Icon Grid View.
+fn large_entry_icon(cat: FileCategory, ext_upper: &str, tokens: &ThemeTokens) -> Div {
+    let accent = category_accent(cat, tokens.dark);
+    if cat == FileCategory::Folder {
+        let back_col = if tokens.dark { 0x2563EBFF } else { 0x2278E3FF };
+        return div()
+            .w(px(52.0))
+            .h(px(41.0))
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .w(px(21.0))
+                    .h(px(6.0))
+                    .rounded_t(px(4.0))
+                    .bg(rgba(back_col)),
+            )
+            .child(
+                div()
+                    .w(px(52.0))
+                    .h(px(35.0))
+                    .rounded(px(6.5))
+                    .bg(rgba(accent))
+                    .border_t_1()
+                    .border_color(rgba(0xFFFFFF44)),
+            );
+    }
+
+    let paper = if tokens.dark { 0x1A2234FF } else { 0xFFFFFFFF };
+    let border = if tokens.dark { 0xFFFFFF28 } else { 0x0F172A20 };
+    let short_ext: String = ext_upper.chars().take(4).collect();
+    div()
+        .w(px(38.0))
+        .h(px(46.0))
+        .rounded(px(5.5))
+        .bg(rgba(paper))
+        .border_1()
+        .border_color(rgba(border))
+        .p(px(4.0))
+        .flex()
+        .flex_col()
+        .justify_between()
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .justify_end()
+                .child(div().w(px(7.0)).h(px(7.0)).rounded(px(2.0)).bg(rgba(accent))),
+        )
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .justify_center()
+                .text_size(px(8.5))
+                .font_weight(FontWeight::BOLD)
+                .text_color(if short_ext.is_empty() {
+                    rgb(0x94A3B8)
+                } else {
+                    rgba(accent)
+                })
+                .child(if short_ext.is_empty() {
+                    "DOC".to_string()
+                } else {
+                    short_ext
+                }),
+        )
+}
+
+fn render_empty_message(text: &'static str, tokens: &ThemeTokens) -> AnyElement {
+    div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(px(13.0))
+        .text_color(rgba(tokens.text_muted))
+        .child(text)
+        .into_any_element()
+}
+
+fn truncate_middle(s: &str, max_chars: usize) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() <= max_chars {
+        return s.to_string();
+    }
+    let head = (max_chars.saturating_sub(1)) / 2;
+    let tail = max_chars.saturating_sub(1) - head;
+    let prefix: String = chars[..head].iter().collect();
+    let suffix: String = chars[chars.len() - tail..].iter().collect();
+    format!("{prefix}…{suffix}")
 }
